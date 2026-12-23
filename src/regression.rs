@@ -1,6 +1,8 @@
 use crate::{adapter, drivers, installer, stage, trust};
 use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -35,6 +37,112 @@ fn sample(product: &str, version: &str) -> Vec<u8> {
     bytes
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeContract {
+    version: String,
+    main_files: usize,
+    models: usize,
+    model_codes: Vec<String>,
+    package_files: BTreeMap<String, usize>,
+    components: BTreeMap<String, Vec<String>>,
+    interfaces: Vec<String>,
+}
+
+fn runtime_contracts() -> Vec<RuntimeContract> {
+    serde_json::from_str(include_str!("../compatibility/runtimes.json"))
+        .expect("invalid embedded runtime catalog")
+}
+
+fn manifest_differences(manifest: &installer::Manifest, contract: &RuntimeContract) -> Vec<String> {
+    let mut differences = Vec::new();
+    if contract.package_files.get("main") != Some(&contract.main_files) {
+        differences.push(format!(
+            "合同 mainFiles={} 与 packageFiles.main={:?} 不一致",
+            contract.main_files,
+            contract.package_files.get("main")
+        ));
+    }
+    if contract.models != contract.model_codes.len() {
+        differences.push(format!(
+            "合同 models={} 与 modelCodes 数量 {} 不一致",
+            contract.models,
+            contract.model_codes.len()
+        ));
+    }
+    let actual: BTreeMap<_, _> = manifest
+        .packages
+        .iter()
+        .map(|package| (package.name.as_str(), package.files.len()))
+        .collect();
+    for (name, expected) in &contract.package_files {
+        match actual.get(name.as_str()) {
+            Some(count) if count == expected => {}
+            Some(count) => differences.push(format!("组件包 {name} 文件数 {count}，合同 {expected}")),
+            None => differences.push(format!("组件包 {name} 缺失（合同 {expected} 个文件）")),
+        }
+    }
+    for (name, count) in &actual {
+        if !contract.package_files.contains_key(*name) {
+            differences.push(format!("组件包 {name} 不在合同（{count} 个文件）"));
+        }
+    }
+    let models = manifest.models.as_deref().unwrap_or_default();
+    let missing = contract
+        .model_codes
+        .iter()
+        .filter(|code| !models.iter().any(|model| model.eq_ignore_ascii_case(code)))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        differences.push(format!("机型缺失 {}", missing.join("、")));
+    }
+    let extra = models
+        .iter()
+        .filter(|model| {
+            !contract
+                .model_codes
+                .iter()
+                .any(|code| code.eq_ignore_ascii_case(model))
+        })
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !extra.is_empty() {
+        differences.push(format!("机型新增 {}", extra.join("、")));
+    }
+    for (archive, required) in &contract.components {
+        let Some(package) = manifest
+            .packages
+            .iter()
+            .find(|package| package.name.as_str() == archive.as_str())
+        else {
+            continue;
+        };
+        let missing = required
+            .iter()
+            .filter(|member| {
+                !package
+                    .files
+                    .iter()
+                    .any(|file| file.eq_ignore_ascii_case(member.as_str()))
+            })
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            differences.push(format!("组件 {archive} 缺少 {}", missing.join("、")));
+        }
+    }
+    differences
+}
+
+fn interface_missing<'a>(code: &str, interfaces: &'a [String]) -> Vec<&'a str> {
+    interfaces
+        .iter()
+        .filter(|marker| !code.contains(marker.as_str()))
+        .map(String::as_str)
+        .collect()
+}
+
 #[test]
 fn installer_requires_expected_product_records_and_components() {
     let primary = adapter::primary();
@@ -57,6 +165,84 @@ fn installer_requires_expected_product_records_and_components() {
             "offset {offset}"
         );
     }
+}
+
+#[test]
+fn runtime_contracts_cover_adapter_components() {
+    for contract in runtime_contracts() {
+        assert_eq!(contract.package_files["main"], contract.main_files);
+        assert_eq!(contract.model_codes.len(), contract.models);
+        let packages: Vec<_> = contract
+            .package_files
+            .keys()
+            .map(|name| installer::Package {
+                name: name.clone(),
+                files: contract.components.get(name).cloned().unwrap_or_default(),
+                destination: Some(match name.as_str() {
+                    "main" | "dependences" => {
+                        "\x24{defaultInstallDir}\\\x24{productVersion}".to_owned()
+                    }
+                    "shellExt" => {
+                        "\x24{defaultInstallDir}\\\x24{productVersion}\\MiSmartShare".to_owned()
+                    }
+                    _ => String::new(),
+                }),
+            })
+            .collect();
+        let package = installer::Installer {
+            manifest: installer::Manifest {
+                product_name: "XiaomiPCManager".to_owned(),
+                product_version: contract.version,
+                main_app_name: "XiaomiPCManager.exe".to_owned(),
+                packages,
+                models: Some(contract.model_codes),
+            },
+            archives: BTreeMap::new(),
+        };
+        assert_eq!(adapter::components(&package).unwrap().len(), 15);
+    }
+}
+
+#[test]
+fn upstream_rejects_same_count_replacements() {
+    let contract = RuntimeContract {
+        version: "6.0.2.47".to_owned(),
+        main_files: 2,
+        models: 2,
+        model_codes: vec!["TM2420".to_owned(), "TM2421".to_owned()],
+        package_files: BTreeMap::from([("main".to_owned(), 2)]),
+        components: BTreeMap::from([(
+            "main".to_owned(),
+            vec!["XiaomiPCManager.exe".to_owned(), "XiaomiHost.exe".to_owned()],
+        )]),
+        interfaces: vec!["get_workLoad_mode".to_owned()],
+    };
+    let manifest = installer::Manifest {
+        product_name: "XiaomiPCManager".to_owned(),
+        product_version: "6.0.2.47".to_owned(),
+        main_app_name: "XiaomiPCManager.exe".to_owned(),
+        packages: vec![installer::Package {
+            name: "main".to_owned(),
+            files: vec!["XiaomiPCManager.exe".to_owned(), "decoy.exe".to_owned()],
+            destination: Some("\x24{defaultInstallDir}\\\x24{productVersion}".to_owned()),
+        }],
+        models: Some(vec!["TM2420".to_owned(), "TM9999".to_owned()]),
+    };
+    assert_eq!(manifest.packages[0].files.len(), contract.main_files);
+    assert_eq!(manifest.models.as_ref().unwrap().len(), contract.models);
+    assert_eq!(
+        manifest_differences(&manifest, &contract),
+        [
+            "机型缺失 TM2421",
+            "机型新增 TM9999",
+            "组件 main 缺少 XiaomiHost.exe",
+        ]
+    );
+    assert_eq!(
+        interface_missing("nothing", &contract.interfaces),
+        ["get_workLoad_mode"]
+    );
+    assert!(interface_missing("call get_workLoad_mode now", &contract.interfaces).is_empty());
 }
 
 #[test]
@@ -91,64 +277,57 @@ fn upstream() -> Result<()> {
     let (mut input, _) = trust::open_verified(Path::new(&path))?;
     let package = installer::parse(&mut input)?;
     let version = &package.manifest.product_version;
+    let profile = adapter::profile(version).context("unadapted version; no deployment")?;
+    ensure!(
+        std::env::var("HF_EXPECT_RUNTIME")? == profile.version,
+        "runtime changed"
+    );
+    let contract = runtime_contracts()
+        .into_iter()
+        .find(|item| item.version == profile.version)
+        .with_context(|| format!("缺少 {} 的上游合同", profile.version))?;
     let root = std::env::temp_dir().join(format!("hf-audit-{}", std::process::id()));
     std::fs::create_dir(&root)?;
     let result = (|| -> Result<()> {
         let script = "dist/static/js/main.js";
         stage::unpack(&mut input, &package, "main", &root, &[script.to_owned()])?;
         let code = std::fs::read_to_string(root.join(script))?;
-        let required = [
-            "padshare.coop.dropToPad",
-            "padshare.share.start",
-            "desktop.open",
-            "netcollab.connect",
-            "relayBox.clipboardSync.getSwitch",
-            "handoff.getSwitch",
-            "featureSettings.getFeature",
-            "get_workLoad_mode",
-            "get_ac_power_status",
-            "set_workLoad_mode",
-            "get_first_set_powersave",
-        ];
-        let missing = required
-            .iter()
-            .filter(|method| !code.contains(**method))
-            .collect::<Vec<_>>();
+        let missing = interface_missing(&code, &contract.interfaces);
         println!(
             "runtime={version} interface markers={} missing={missing:?}",
-            required.len()
-        );
-        let profile = adapter::profile(version).context("unadapted version; no deployment")?;
-        ensure!(
-            std::env::var("HF_EXPECT_RUNTIME")? == profile.version,
-            "runtime changed"
+            contract.interfaces.len()
         );
         let components = adapter::components(&package)?;
-        let main = package
+        let models = package.manifest.models.as_deref().unwrap_or_default();
+        let inventory = package
             .manifest
             .packages
             .iter()
-            .find(|item| item.name == "main")
-            .unwrap();
-        let models = package.manifest.models.as_ref().unwrap();
-        let catalog: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../compatibility/runtimes.json"))?;
-        let baseline = catalog
-            .iter()
-            .find(|entry| entry["version"] == profile.version)
-            .unwrap();
+            .map(|item| format!("{}={}", item.name, item.files.len()))
+            .collect::<Vec<_>>()
+            .join(" ");
         println!(
-            "adapter={} main={} models={} components={}",
+            "adapter={} packages=[{inventory}] models={} [{}] components={} [{}] required={}",
             profile.id,
-            main.files.len(),
             models.len(),
-            components.len()
+            models.join(","),
+            components.len(),
+            components
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+                .join(","),
+            contract.components.values().map(Vec::len).sum::<usize>()
         );
+        let mut differences = manifest_differences(&package.manifest, &contract);
+        if !missing.is_empty() {
+            differences.push(format!("接口标志缺失 {}", missing.join("、")));
+        }
         ensure!(
-            baseline["mainFiles"] == main.files.len() && baseline["models"] == models.len(),
-            "package inventory changed"
+            differences.is_empty(),
+            "上游合同差异：\n{}",
+            differences.join("\n")
         );
-        ensure!(missing.is_empty(), "review upstream interface changes");
         let runtime = root.join("runtime");
         let ids = [
             "host",

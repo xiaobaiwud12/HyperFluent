@@ -8,6 +8,10 @@ $oldSource = $env:HF_INSPECT_INSTALLER
 $oldTarget = $env:HF_EXPECT_RUNTIME
 Push-Location "$PSScriptRoot/.."
 try {
+    cargo test --release --locked --bin hyperfluent-core regression::upstream_rejects_same_count_replacements -- --exact
+    if ($LASTEXITCODE -ne 0) {
+        throw "同数替换回归失败：$Version"
+    }
     $env:HF_INSPECT_INSTALLER = $source
     $env:HF_EXPECT_RUNTIME = $Version
     $output = cargo test --release --locked --bin hyperfluent-core regression::upstream -- --exact --ignored --nocapture | Tee-Object -Variable results
