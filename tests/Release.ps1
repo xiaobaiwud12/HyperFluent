@@ -46,9 +46,24 @@ try {
     }
     $remoteHead = $source
     $existingRef = "refs/tags/$tag"
+    $releaseTags = @('v0.6.3', $tag)
+    $verifyRun = [pscustomobject]@{
+        id=456; head_branch='main'; head_sha=$source; path='.github/workflows/release.yml'
+        event='workflow_dispatch'; run_attempt=1; status='completed'; conclusion='success'
+    }
+    $verifyArtifact = [pscustomobject]@{ name="verified-$tag-1"; expired=$false; expires_at=$artifact.expires_at }
+    $verifyReceipt = [pscustomobject]@{
+        status='passed'; tag=$tag; releaseId=77; manifest=$manifest; baseline=$baseline
+        verificationRunId='456'; verificationAttempt='1'; verifiedAt=$manifest.createdAt
+    }
     function gh {
         if ($args[0] -eq 'run' -and $args[1] -eq 'download') {
             $destination = $args[-1]
+            if ($args[2] -eq '456' -and $destination -eq (Join-Path $folder.FullName 'verification-456-1')) {
+                [IO.Directory]::CreateDirectory($destination) | Out-Null
+                $verifyReceipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$destination/verification.json"
+                return
+            }
             if ($destination -ne (Join-Path $folder.FullName 'tested')) { throw 'Unexpected download path' }
             New-Item -ItemType Directory -Path $destination | Out-Null
             Copy-Item -LiteralPath $msi,$zip,$path -Destination $destination
@@ -58,6 +73,11 @@ try {
         switch ($args[1]) {
             'repos/example/project/commits/main' { $remoteHead }
             "repos/example/project/git/matching-refs/tags/$tag" { @{ref=$existingRef} | ConvertTo-Json }
+            'repos/example/project/releases?per_page=100' { $releaseTags }
+            'repos/example/project/actions/runs/456' { $verifyRun | ConvertTo-Json }
+            "repos/example/project/actions/runs/456/artifacts?name=verified-$tag-1" {
+                @{artifacts=@($verifyArtifact)} | ConvertTo-Json
+            }
             "repos/example/project/actions/runs/$($runRecord.id)" { $runRecord | ConvertTo-Json }
             "repos/example/project/actions/runs/$($runRecord.id)/artifacts?name=windows-x64-$source-$attempt" {
                 @{artifacts=@($artifact)} | ConvertTo-Json
@@ -89,6 +109,8 @@ try {
     $checkTarget = { Assert-NewReleaseTarget 'example/project' $source $tag }
     Reject 'Existing tag' $checkTarget
     $existingRef = "refs/tags/$($tag)0"
+    Reject 'Existing release without matching tag' $checkTarget
+    $releaseTags = @('v0.6.3', "$($tag)0")
     $remoteHead = 'b' * 40
     Reject 'Remote main has moved' $checkTarget
     $remoteHead = $source
@@ -121,6 +143,11 @@ try {
     Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path '0.6.5' $run $source $attempt }
     Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path $version '124' $source $attempt }
     Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path $version $run $source '3' }
+    $manifest.schema = @()
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $path
+    Reject '构建清单' $verify
+    $manifest.schema = 2
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $path
     [IO.File]::WriteAllText($msi, 'wrong')
     Reject '发行资产与构建清单不一致' $verify
     [IO.File]::WriteAllText($msi, 'first')
@@ -132,6 +159,24 @@ try {
     Reject '发行资产集合不匹配' $verify
     Remove-Item -LiteralPath $extra
     & $verify
+    $checkVerification = { Get-ReleaseVerification 'example/project' $tag '456' $source $folder.FullName | Out-Null }
+    & $checkVerification
+    $verifyRun.conclusion = 'failure'
+    Reject 'workflow did not pass' $checkVerification
+    $verifyRun.conclusion = 'success'
+    $verifyArtifact.expired = $true
+    Reject 'expired workflow artifact' $checkVerification
+    $verifyArtifact.expired = $false
+    $verifyReceipt.verificationAttempt = '2'
+    Reject 'verification receipt' $checkVerification
+    $verifyReceipt.verificationAttempt = '1'
+    $verifyReceipt.status = @()
+    Reject 'verification receipt' $checkVerification
+    $verifyReceipt.status = 'passed'
+    $verifyReceipt.releaseId = @()
+    Reject 'verification receipt' $checkVerification
+    $verifyReceipt.releaseId = 77
+    & $checkVerification
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate "v$version" $null }
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate 'v0.6.5-rc.1' $null }
@@ -152,6 +197,9 @@ try {
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
             if (($test.baseKey -eq '11-device') -ne ($test.key -eq '11-device')) { throw 'Incorrect guest role' }
             if ($test.key -eq '11-update') {
+                $receipt.schema = @()
+                Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt.schema = 2
                 foreach ($field in 'status','sourceCommit','sourceRunId','sourceAttempt','version','scenario','runtime','previous','phase','tag') {
                     $original = $receipt.$field
                     $receipt.$field='other'
@@ -175,9 +223,12 @@ try {
         } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
         $check = { Assert-Acceptance $record $manifest $phase $baseline $tag $publication }
         & $check
-        $record.status = @()
-        Reject 'upgrade baseline' $check
-        $record.status = 'passed'
+        foreach ($field in 'schema','status') {
+            $original = $record.$field
+            $record.$field = @()
+            Reject 'upgrade baseline' $check
+            $record.$field = $original
+        }
         foreach ($field in 'status','sourceCommit','sourceRunId','sourceAttempt','version','phase','tag','baseline') {
             $original = $record.$field
             $record.$field = 'changed'
@@ -213,6 +264,8 @@ try {
         } else {
             foreach ($field in 'releaseId','verificationRunId','verificationAttempt') {
                 $record.$field = 99
+                Reject 'Publication identity changed' $check
+                $record.$field = @()
                 Reject 'Publication identity changed' $check
                 $record.$field = $publication.$field
             }
