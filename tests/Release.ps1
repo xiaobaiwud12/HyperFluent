@@ -182,6 +182,16 @@ try {
         installers = @{ '6.0.2.47' = 'primary.exe'; '6.0.0.39' = 'compatible.exe' }
         redist = 'VcRedist.exe'
     }
+    # A private mock with only the ordinary Win11 role and its saved receipts.
+    $lab = $folder.CreateSubdirectory('mock lab').FullName
+    $packages = $folder.CreateSubdirectory('packages').FullName
+    Copy-Item -LiteralPath $msi,$zip,$path -Destination $packages
+    $settings.bases = @{ '11' = 'ordinary' }
+    $settings.baselines = $lab
+    $settings | ConvertTo-Json | Set-Content "$lab/inputs.json"
+    Set-Content "$lab/previous.msi" 'previous'
+    Set-Content "$lab/update-$run-$attempt-0.6.3.dll" 'fixture'
+    $previous = @{name='previous.msi'; version='0.6.3'; tag_name='v0.6.3'; digest=(Get-FileHash "$lab/previous.msi").Hash.ToLowerInvariant()}
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate "v$version" $null }
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate 'v0.6.5-rc.1' $null }
     foreach ($phase in 'candidate','published') {
@@ -205,6 +215,12 @@ try {
                 guest=@{receipt=$line; name="$prefix-$($test.key)"; baseKey=$test.baseKey}
             }
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
+            if ($phase -eq 'candidate' -and $test.baseKey -eq '11') {
+                $saved = $receipt.PSObject.Copy()
+                if ($test.upgrade) { $saved.previous = $previous.digest }
+                $directory = [IO.Directory]::CreateDirectory("$lab/$($receipt.guest.name)")
+                $saved | ConvertTo-Json -Depth 6 | Set-Content "$directory/acceptance-receipt.json"
+            }
             $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
             if ($test.upgrade) {
                 $expected = if ($test.key -eq '11-update') {
@@ -331,6 +347,42 @@ try {
         & $check
         if ($phase -eq 'candidate') { $candidateRecord = $record | ConvertTo-Json -Depth 6 -Compress }
         Write-Host "PASS $phase matrix recovered: $($guests.Count) guest results"
+    }
+
+    & {
+        $checked = [Collections.Generic.List[string]]::new()
+        function git { $source }
+        function Check-Base {
+            if ($args[1] -ne 'check' -or $args[2] -ne '11' -or $args[4] -ne 'ordinary') { throw "Unexpected guest: $args" }
+            $checked.Add($args[4])
+        }
+        function pwsh {
+            if ($args[2] -notlike '*/Check-Upstream.ps1' -or $args[4] -ne 'primary.exe') { throw "Unexpected command: $args" }
+            $checked.Add($args[6])
+        }
+        Set-Alias -Name (Join-Path $lab 'py/Scripts/python.exe') -Value Check-Base
+        $runner = "$eng/Run-WindowsLab.ps1"
+        $options = @{Lab=$lab; Packages=$packages; Manifest="$packages/release-manifest.json"; Baseline=$previous; Tag=$tag; AcceptXiaomiTerms=$true}
+        $preRun = { & $runner @options -Phase candidate -BaseKey '11' }
+        $verified = @(& $preRun 6>&1 | Where-Object { "$_" -like 'Verified *' })
+        if ($verified.Count -ne 7 -or ($checked -join ',') -cne 'ordinary,6.0.2.47') { throw 'Wrong Win11 pre-run scope' }
+        if (Test-Path "$lab/candidate.json") { throw 'Pre-run wrote an acceptance summary' }
+        Write-Host 'PASS candidate pre-run: 7 verified ordinary Win11 receipts'
+        Reject 'only available for candidate' { & $runner @options -Phase published -BaseKey '11' }
+        Reject 'No candidate cases' { & $runner @options -Phase candidate -BaseKey '11-clean' }
+        Reject 'BaseKey' { & $runner @options -Phase candidate -BaseKey '' }
+        try {
+            & $runner @options -Phase candidate -BaseKey '11' -Output "$lab/candidate.json"
+            throw 'Pre-run accepted an output path'
+        } catch [Management.Automation.ParameterBindingException] {
+            if ($_.FullyQualifiedErrorId -notlike 'AmbiguousParameterSet,*') { throw }
+        }
+        Reject 'Missing inputs.json bases.10' { & $runner @options -Phase candidate -Output "$lab/candidate.json" }
+        $last = "$lab/$tag-$run-$attempt-candidate-11-update/acceptance-receipt.json"
+        $wrong = Get-Content $last -Raw | ConvertFrom-Json
+        $wrong.guest.baseKey = '11-oem'
+        $wrong | ConvertTo-Json -Depth 6 | Set-Content $last
+        Reject 'mismatched guest receipt: 11-update' $preRun
     }
 
     $testEnv = @{
