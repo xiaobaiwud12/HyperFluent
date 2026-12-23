@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import lab
 
@@ -93,6 +94,37 @@ class LabRoles(unittest.TestCase):
         self.check("account")
         with self.assertRaises(ValueError):
             self.check("takeover")
+
+    def test_managed_upgrade_is_diagnostic_only(self):
+        settings = guest("11", "managed-upgrade")
+        self.assertEqual(settings.base_key, "11")
+        self.write_base("26100", "HF BASE READY 26100")
+        settings.base = settings.packages = self.base
+        settings.version, settings.tier = "0.6.4", "primary"
+        settings.previous, settings.installer, settings.redist = "stable.msi", "original.exe", "vc.exe"
+        settings.img, settings.discard = "qemu-img", False
+        manifest = {"sourceCommit": "product", "sourceRunId": "123", "sourceAttempt": "1"}
+        (self.base / "release-manifest.json").write_text(json.dumps(manifest))
+        target = self.base / "diag-test"
+        target.mkdir()
+        with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+              patch.object(lab, "write_receipt") as receipt, patch.object(lab.subprocess, "run"),
+              patch.object(lab.subprocess, "check_output", return_value="scripts")):
+            launch.return_value = "HF DIAGNOSTIC PASS managed-upgrade 0.6.4 26100\n"
+            lab.run_checks(settings, target)
+            files = disc.call_args.args[2]
+            self.assertEqual(files["Source.txt"], b"diagnostic scripts=scripts product=product run=123 attempt=1")
+            self.assertEqual(files["Previous.msi"], Path(settings.previous))
+            self.assertEqual(files["Candidate.msi"], self.base / "HyperFluent-0.6.4-win-x64.msi")
+            self.assertEqual(files["Xiaomi.exe"], Path(settings.installer))
+            self.assertEqual(files["VcRedist.exe"], Path(settings.redist))
+            self.assertEqual(files["Runtime.txt"], b"6.0.2.47")
+            self.assertIn("ManagedUpgrade.ps1", files)
+            self.assertNotIn("Offline.dll", files)
+            launch.return_value = "HF PASS managed-upgrade 0.6.4 26100\n"
+            with self.assertRaises(RuntimeError):
+                lab.run_checks(settings, target)
+            receipt.assert_not_called()
 
 
 if __name__ == "__main__":

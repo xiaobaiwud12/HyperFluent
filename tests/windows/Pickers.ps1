@@ -2,6 +2,7 @@ Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class PickerWindow {
     [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr handle, uint flags);
 }
 '@
 
@@ -56,10 +57,13 @@ $app = Start-Process "$env:ProgramFiles\HyperFluent\App\HyperFluent.Desktop.exe"
     $share = Wait-For 'share nav' { Find-Control $window ShareNav }
     $share.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $split = Wait-For 'send files' { Find-Control $window '选择文件' -ByName }
+    # UIA may expose the InputSite child. GA_ROOT resolves the top-level owner before the picker opens.
+    $ownerHwnd = [PickerWindow]::GetAncestor([IntPtr]$window.Current.NativeWindowHandle, 2)
+    Require ($ownerHwnd -ne [IntPtr]::Zero) "$level picker owner hwnd=$ownerHwnd"
     $split.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $picker = File-Dialog $desktop
     Invoke-Control $picker 'Cancel' -ByName
-    Wait-For 'picker closed' { [PickerWindow]::GetForegroundWindow() -eq $window.Current.NativeWindowHandle } | Out-Null
+    Wait-For 'picker closed' { [PickerWindow]::GetForegroundWindow() -eq $ownerHwnd } | Out-Null
     Start-Sleep -Milliseconds 700
     Wait-For 'cancel keeps selection empty' { (Find-Control $window FileTitle).Current.Name -eq '拖入文件或文件夹' } | Out-Null
     Write-Stage "ok $level cancel"

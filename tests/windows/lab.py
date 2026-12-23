@@ -206,6 +206,7 @@ def check_base(settings):
 
 def run_checks(settings, target):
     base = check_base(settings)
+    diagnostic = settings.scenario == "managed-upgrade"
     build = settings.build
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
@@ -219,10 +220,16 @@ def run_checks(settings, target):
         "Candidate.msi": packages / (prefix + ".msi"),
         "Candidate.zip": packages / (prefix + ".zip"),
     }
-    if settings.scenario == "lifecycle":
+    if settings.scenario in ("lifecycle", "update", "managed-upgrade"):
         files["Previous.msi"] = Path(settings.previous)
+    if diagnostic:
+        files["ManagedUpgrade.ps1"] = b"\xef\xbb\xbf" + (HERE / "ManagedUpgrade.ps1").read_bytes()
+        manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
+        script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
+        source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
+                  f"run={manifest['sourceRunId']} attempt={manifest['sourceAttempt']}")
+        files["Source.txt"] = source.encode("ascii")
     if settings.scenario == "update":
-        files["Previous.msi"] = Path(settings.previous)
         files["Offline.dll"] = Path(settings.fixture)
         files["Update.ps1"] = b"\xef\xbb\xbf" + (HERE / "Update.ps1").read_bytes()
     settings.runtime = None
@@ -240,9 +247,11 @@ def run_checks(settings, target):
                     str(base / "disk.qcow2"), str(target / "disk.qcow2")], check=True)
     shutil.copyfile(base / "vars.fd", target / "vars.fd")
     messages = launch(settings, target, [target / "test.iso"])
-    if "HF FAIL" in messages or messages.splitlines()[-1:] != [f"HF PASS {settings.scenario} {settings.version} {build}"]:
-        raise RuntimeError("Missing complete guest receipt")
-    write_receipt(target, settings, build, packages, messages)
+    marker = "HF DIAGNOSTIC PASS" if diagnostic else "HF PASS"
+    if "HF FAIL" in messages or messages.splitlines()[-1:] != [f"{marker} {settings.scenario} {settings.version} {build}"]:
+        raise RuntimeError("Missing complete guest result")
+    if not diagnostic:
+        write_receipt(target, settings, build, packages, messages)
     if settings.discard:
         (target / "test.iso").unlink()
         (target / "disk.qcow2").unlink()
@@ -268,8 +277,16 @@ def main():
     parser.add_argument("--redist")
     parser.add_argument("--webview")
     parser.add_argument("--version")
-    parser.add_argument("--scenario", choices=["lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover", "coexist", "update"], default="lifecycle")
+    parser.add_argument("--scenario", choices=[
+        "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
+        "coexist", "update", "managed-upgrade",
+    ], default="lifecycle")
     settings = parser.parse_args()
+    if settings.scenario == "managed-upgrade":
+        if (settings.action != "run" or settings.os != "11" or settings.tier != "primary"
+                or settings.version != "0.6.4" or not settings.redist or settings.fixture
+                or not settings.name or not Path(settings.name).name.startswith("diag-")):
+            parser.error("managed-upgrade requires a diag- name, run 11, primary, 0.6.4, --redist and no fixture")
     configure_guest(settings)
     if settings.action == "check":
         if not settings.base:
@@ -280,11 +297,11 @@ def main():
         parser.error("prepare and run require --name")
     if settings.action == "run":
         required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
-        if settings.scenario in ("lifecycle", "update"):
+        if settings.scenario in ("lifecycle", "update", "managed-upgrade"):
             required["--previous"] = settings.previous
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
-        if settings.scenario in ("managed", "account", "device", "takeover", "coexist"):
+        if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade"):
             required["--installer"] = settings.installer
             required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
         if settings.scenario == "coexist":
