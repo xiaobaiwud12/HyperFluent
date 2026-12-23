@@ -1193,6 +1193,14 @@ public sealed partial class MainWindow : Window
                     "直接发送时，接收设备可能把子文件放在同一目录。" });
             content = panel;
         }
+        if (quickSelection != null)
+        {
+            content = new ScrollViewer
+            {
+                Content = content is string text ? new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } : content,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+        }
         if (!await Confirm($"发送到 {name}", content, "发送", quickSelection == null ? Root.XamlRoot : quickScroll.XamlRoot)) return;
         string? staged = null;
         if (png != null)
