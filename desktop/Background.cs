@@ -166,6 +166,7 @@ public sealed partial class MainWindow
         UpdateWindow(quickWindow);
         UpdateWindow(clipboard);
         UpdateWindow(exitPrompt);
+        UpdateWindow(osdWindow);
         if (notificationWindow != null) ((FrameworkElement)notificationWindow.Content).RequestedTheme = Root.RequestedTheme;
         UpdateWindow(trayMenuHost);
     }
