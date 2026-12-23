@@ -10,10 +10,13 @@ public sealed partial class MainWindow
     {
         internal readonly SendCreation Creation = creation;
         internal readonly HashSet<int>? Existing = existing;
-        internal readonly TextBlock Status = new() { Text = "正在创建传输任务…", TextWrapping = TextWrapping.Wrap };
+        internal readonly TextBlock Status = new() { Text = "正在创建传输任务…", TextWrapping = TextWrapping.Wrap,
+            FontSize = 12, Opacity = 0.7 };
+        internal readonly TextBlock Percentage = new() { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center };
         internal readonly ProgressBar Progress = new() { Maximum = 1, IsIndeterminate = true };
         internal readonly TextBlock Detail = new();
-        internal readonly Button Action = new() { Content = "取消传输", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+        internal readonly Button Action = new() { Content = "取消传输", IsEnabled = false, CornerRadius = new CornerRadius(7) };
         internal int? TaskId;
         internal int? Nonce;
         internal bool Finished;
@@ -25,13 +28,14 @@ public sealed partial class MainWindow
             Progress.IsIndeterminate = false;
             Progress.Visibility = success ? Visibility.Visible : Visibility.Collapsed;
             Progress.Value = success ? 1 : 0;
+            Percentage.Text = success ? $"{Progress.Value:P0}" : "";
             Detail.Text = "";
             Action.Content = retry ? "重新选择设备" : "完成";
             Action.IsEnabled = true;
         }
     }
 
-    private void BeginQuickSend(SendCreation creation, HashSet<int>? existing)
+    private void BeginQuickSend(SendCreation creation, HashSet<int>? existing, string icon)
     {
         var send = quickSend = new QuickSend(creation, existing);
         quickWindow!.Title = "小米互传 · 发送文件";
@@ -49,14 +53,15 @@ public sealed partial class MainWindow
             else if (send.TaskId is int task && taskDetails.TryGetValue((creation.Device, task), out var transfer))
                 await Execute(() => CancelTransfer(transfer, $"发送至 {creation.Name}", quickScroll.XamlRoot));
         };
-        var view = new HyperlinkButton { Content = "查看全部任务", HorizontalAlignment = HorizontalAlignment.Center };
-        view.Click += (_, _) => OpenReceivedTasks();
-        quickSendArea.Content = new StackPanel
+        var top = Compact.Summary(Art.Icon(icon, 30), creation.Name, send.Status);
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(send.Percentage, 2);
+        top.Children.Add(send.Percentage);
+        var bottom = Compact.Pair(send.Detail, send.Action);
+        quickSendArea.Content = new Grid
         {
-            Spacing = 10,
-            Children = { new TextBlock { Text = $"发送至 {creation.Name}", FontSize = 17,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
-                send.Status, send.Progress, send.Detail, send.Action, view }
+            Style = (Style)Root.Resources["CompactPanel"], Padding = new Thickness(11, 9, 11, 10),
+            Children = { new StackPanel { Spacing = 7, Children = { top, send.Progress, bottom } } }
         };
     }
 
@@ -75,7 +80,8 @@ public sealed partial class MainWindow
         {
             send.Progress.IsIndeterminate = false;
             send.Progress.Value = value.Fraction;
-            send.Detail.Text = FormatProgress(value);
+            send.Percentage.Text = $"{value.Fraction:P0}";
+            send.Detail.Text = TransferAmounts(value.Current, value.Total);
         }
         send.Action.IsEnabled = taskDetails.TryGetValue(id.Key, out var transfer) && transfer.Id.Direction == 0 &&
             transfer.Id.Nonce == send.Nonce && transfer.Cancel.IsEnabled;

@@ -14,9 +14,10 @@ public sealed partial class MainWindow
     private sealed class ToastCard(int seconds)
     {
         internal readonly Grid Card = new();
+        internal readonly StackPanel Body = new() { Spacing = 6 };
         internal readonly TextBlock Title = new() { VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
-        internal readonly Button Close = new();
+        internal readonly Button Close = Compact.Tool("\uE711", "关闭通知");
         internal CheckBox? Option;
         internal readonly TextBlock Detail = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 4,
             TextTrimming = TextTrimming.CharacterEllipsis };
@@ -44,23 +45,22 @@ public sealed partial class MainWindow
         Action? open, params (string Label, Action Invoke)[] commands) =>
         BuildToast(previous, icon, title, detail, seconds, open, null, commands);
 
-    private ToastCard BuildToast(ToastCard? previous, string icon, string title, string detail, int? seconds,
-        Action? open, CheckBox? option, params (string Label, Action Invoke)[] commands)
+    private ToastCard CreateToast(string icon, string title, string detail, int? seconds,
+        Action? open, params (string Label, Action Invoke)[] commands)
     {
-        var toast = new ToastCard(seconds.GetValueOrDefault()) { Option = option };
+        var toast = new ToastCard(seconds.GetValueOrDefault());
         var card = toast.Card;
-        card.Style = (Style)Root.Resources["Panel"];
-        card.Padding = new Thickness(14, 10, 14, 14);
+        card.Style = (Style)Root.Resources["CompactPanel"];
+        card.Padding = new Thickness(12, 6, 12, 12);
         card.PointerEntered += (_, _) => toast.Hovered = true;
         card.PointerExited += (_, _) => toast.Hovered = false;
-        var body = new StackPanel { Spacing = 8 };
-        var header = new Grid { ColumnSpacing = 8 };
+        var header = new Grid { ColumnSpacing = 6 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var heading = new Grid { ColumnSpacing = 10 };
+        var heading = new Grid { ColumnSpacing = 6, Margin = new Thickness(2, 0, 0, 0) };
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         heading.ColumnDefinitions.Add(new ColumnDefinition());
-        heading.Children.Add(Art.Icon(icon, 26));
+        heading.Children.Add(Art.Icon(icon, 19));
         toast.Title.Text = title;
         toast.Title.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         Grid.SetColumn(toast.Title, 1);
@@ -83,9 +83,6 @@ public sealed partial class MainWindow
             header.Children.Add(link);
         }
         var close = toast.Close;
-        close.Content = new FontIcon { Glyph = "\uE711", FontSize = 12 };
-        close.Style = subtle;
-        AutomationProperties.SetName(close, "关闭通知");
         close.Click += (_, _) =>
         {
             if (toast.CloseRequested != null) toast.CloseRequested();
@@ -93,21 +90,20 @@ public sealed partial class MainWindow
         };
         Grid.SetColumn(close, 1);
         header.Children.Add(close);
-        body.Children.Add(header);
+        toast.Body.Children.Add(header);
+        card.Children.Add(toast.Body);
         toast.Detail.Text = detail;
         ToolTipService.SetToolTip(toast.Detail, detail);
-        body.Children.Add(toast.Detail);
-        if (option != null) body.Children.Add(option);
         if (seconds == 0)
         {
             toast.Detail.MaxLines = 1;
             toast.Progress.Visibility = Visibility.Visible;
             toast.Progress.IsIndeterminate = true;
-            body.Children.Add(toast.Progress);
         }
         foreach (var (label, invoke) in commands)
         {
-            var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(7) };
             if (commands.Length > 1 && toast.Actions.Children.Count == 0)
                 button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
             button.Click += (_, _) => { if (toasts.Contains(toast)) invoke(); };
@@ -115,8 +111,23 @@ public sealed partial class MainWindow
             toast.Actions.ColumnDefinitions.Add(new ColumnDefinition());
             toast.Actions.Children.Add(button);
         }
-        if (commands.Length != 0) body.Children.Add(toast.Actions);
-        card.Children.Add(body);
+        return toast;
+    }
+
+    private ToastCard BuildToast(ToastCard? previous, string icon, string title, string detail, int? seconds,
+        Action? open, CheckBox? option, params (string Label, Action Invoke)[] commands)
+    {
+        var toast = CreateToast(icon, title, detail, seconds, open, commands);
+        toast.Body.Children.Add(toast.Detail);
+        toast.Option = option;
+        if (option != null) toast.Body.Children.Add(option);
+        if (seconds == 0) toast.Body.Children.Add(toast.Progress);
+        if (commands.Length != 0) toast.Body.Children.Add(toast.Actions);
+        return PresentToast(previous, toast);
+    }
+
+    private ToastCard PresentToast(ToastCard? previous, ToastCard toast)
+    {
         int index = previous == null ? -1 : toasts.IndexOf(previous);
         if (index < 0) toasts.Insert(0, toast);
         else toasts[index] = toast;

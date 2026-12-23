@@ -1096,6 +1096,9 @@ public sealed partial class MainWindow : Window
         }
         var result = await manager.InvokeAsync("midrop.getCachedDeviceList", new { });
         if (!RadiosReady) return;
+        var receivers = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
+        receivers.ColumnDefinitions.Add(new ColumnDefinition());
+        receivers.ColumnDefinitions.Add(new ColumnDefinition());
         foreach (var device in result.GetProperty("devices").EnumerateArray())
         {
             if (device.TryGetProperty("offline", out var offline) && offline.ValueKind == JsonValueKind.True)
@@ -1106,26 +1109,37 @@ public sealed partial class MainWindow : Window
             {
                 "0" or "5" => "laptop", "1" or "3" => "phone", "2" or "4" => "tablet", _ => "devices"
             };
-            Button Target(SendSelection? selection)
+            void ConnectTarget(Button target, SendSelection? selection)
             {
-                var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-                content.Children.Add(Art.Icon(icon, 30));
-                content.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-                var target = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(18, 14, 18, 14) };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, $"发送到 {name}");
-                target.Click += async (_, _) => await Execute(() => SendFiles(id, name, selection));
-                return target;
+                target.Click += async (_, _) => await Execute(() => SendFiles(id, name, icon, selection));
             }
-            DeviceList.Children.Add(Target(null));
-            if (quickFiles != null) quickTargets.Children.Add(Target(quickFiles));
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            content.Children.Add(Art.Icon(icon, 30));
+            content.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+            var target = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(18, 14, 18, 14) };
+            ConnectTarget(target, null);
+            DeviceList.Children.Add(target);
+            if (quickFiles != null)
+            {
+                var button = QuickReceiver(icon, name);
+                ConnectTarget(button, quickFiles);
+                int index = receivers.Children.Count;
+                if (index % 2 == 0) receivers.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumn(button, index % 2);
+                Grid.SetRow(button, index / 2);
+                receivers.Children.Add(button);
+            }
         }
+        if (receivers.Children.Count > 0) quickTargets.Children.Add(receivers);
         var discovery = await manager.InvokeAsync("midrop.getDeviceDiscoveryStatus", new { });
         if (!RadiosReady) return;
         int scope = discovery.GetProperty("status").GetInt32();
         string range = scope switch { 0 => "接收已关闭", 1 => "仅接收同账号文件", 2 => "允许所有人发送", _ => $"接收范围未知 ({scope})" };
         Report($"{range}  ·  " + (DeviceList.Children.Count == 0
             ? "暂无接收方。请在对方设备上打开小米互传。" : "点击设备发送文件"));
+        if (receivers.Children.Count > 0) quickHint.Text = $"选择接收设备 · {range}";
     }
 
     private static void CheckFiles(IReadOnlyList<string> files)
@@ -1137,7 +1151,7 @@ public sealed partial class MainWindow : Window
                 throw new IOException($"所选项目没有可用的本地路径 {path}");
     }
 
-    private async Task SendFiles(uint id, string name, SendSelection? quickSelection)
+    private async Task SendFiles(uint id, string name, string icon, SendSelection? quickSelection)
     {
         if (creatingSend != null)
             throw new InvalidOperationException($"正在为{creatingSend.Name}创建传输任务，请稍后再试。");
@@ -1215,7 +1229,7 @@ public sealed partial class MainWindow : Window
                         .Select(item => item.GetProperty("taskId").GetInt32()).ToHashSet();
                 }
                 if (quickFiles != quickSelection) return;
-                BeginQuickSend(creation, existing);
+                BeginQuickSend(creation, existing, icon);
             }
             if (manager.Listening)
             {

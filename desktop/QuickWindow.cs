@@ -16,15 +16,16 @@ public sealed partial class MainWindow
     private System.Drawing.Point? quickAnchor;
     private SendSelection? quickFiles;
     private readonly ContentControl quickSendArea = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-    private readonly StackPanel quickPicker = new() { Spacing = 10 };
+    private readonly StackPanel quickPicker = new() { Spacing = 4 };
     private QuickSend? quickSend;
-    private readonly TextBlock quickHint = new() { TextWrapping = TextWrapping.Wrap };
+    private TextBlock quickHint = new();
     private readonly StackPanel quickTargets = new() { Spacing = 6 };
     private readonly StackPanel quickDevices = new() { Spacing = 6 };
     private readonly StackPanel quickSettings = new() { Spacing = 8 };
     private string quickPage = "home";
     private string? quickDevice;
     private readonly ScrollViewer quickScroll = new();
+    private readonly ContentControl quickHeader = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly InfoBar quickNotice = new();
     private readonly StackPanel quickBody = new() { Spacing = 8, Padding = new Thickness(20) };
 
@@ -90,6 +91,12 @@ public sealed partial class MainWindow
         quickFiles = selection;
         quickTiles.Clear();
         quickSend = null;
+        if (quickHeader.Content != null)
+        {
+            Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(quickWindow!.AppWindow.Id)
+                .ClearRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption);
+            quickHeader.Content = null;
+        }
         quickSendArea.Content = null;
         quickPicker.Children.Clear();
         quickBody.Children.Clear();
@@ -100,8 +107,14 @@ public sealed partial class MainWindow
             App.SetWindowIcon(window);
             quickWindow = window;
             quickScroll.Content = quickBody;
-            window.Content = quickScroll;
-            quickScroll.KeyDown += QuickKeyDown;
+            var host = new Grid();
+            host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            host.RowDefinitions.Add(new RowDefinition());
+            host.Children.Add(quickHeader);
+            Grid.SetRow(quickScroll, 1);
+            host.Children.Add(quickScroll);
+            window.Content = host;
+            host.KeyDown += QuickKeyDown;
             window.Activated += (_, args) =>
             {
                 if (window != quickWindow) return;
@@ -116,10 +129,12 @@ public sealed partial class MainWindow
             window.Closed += (_, _) =>
             {
                 dismissInactiveQuick = false;
-                quickScroll.KeyDown -= QuickKeyDown;
+                host.KeyDown -= QuickKeyDown;
                 if (window == cameraPromptWindow) cameraPromptWindow = null;
                 selectedEarphone = null;
                 window.Content = null;
+                host.Children.Clear();
+                quickHeader.Content = null;
                 quickScroll.Content = null;
                 quickWindow = null;
                 quickTiles.Clear();
@@ -141,7 +156,7 @@ public sealed partial class MainWindow
         var presenter = (OverlappedPresenter)current.AppWindow.Presenter;
         bool panel = selection == null && page == "home";
         presenter.IsResizable = !panel;
-        presenter.SetBorderAndTitleBar(true, !panel);
+        presenter.SetBorderAndTitleBar(true, selection == null && !panel);
         quickAnchor = anchor;
         var point = anchor ?? System.Windows.Forms.Cursor.Position;
         var display = DisplayArea.GetFromPoint(new PointInt32(point.X, point.Y), DisplayAreaFallback.Nearest);
@@ -150,14 +165,16 @@ public sealed partial class MainWindow
         double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(current)) / 96.0;
         int Pixels(int dips) => (int)Math.Round(dips * scale, MidpointRounding.AwayFromZero);
         int margin = selection == null ? Pixels(20) : 16;
-        var bounds = TrayPanelPlacement.Bounds(monitor, display.WorkArea, anchor,
-            Pixels(selection == null ? 328 : 450), Pixels(selection == null ? 568 : 460), margin);
+        var size = selection == null ? new SizeInt32(Pixels(328), Pixels(568))
+            : Compact.WindowSize(current, Pixels(344), Pixels(252));
+        var bounds = TrayPanelPlacement.Bounds(monitor, display.WorkArea, anchor, size.Width, size.Height, margin);
         presenter.PreferredMinimumWidth = bounds.Width;
         current.AppWindow.MoveAndResize(bounds);
         current.Title = selection == null ? "HyperFluent · 控制中心" : "小米互传 · 选择接收设备";
         current.AppWindow.TitleBar.PreferredTheme = AppWindow.TitleBar.PreferredTheme;
-        quickScroll.RequestedTheme = Root.RequestedTheme;
-        quickBody.Padding = new Thickness(selection == null ? 12 : 20);
+        ((Grid)current.Content).RequestedTheme = Root.RequestedTheme;
+        quickBody.Padding = selection == null ? new Thickness(12) : new Thickness(12, 6, 12, 10);
+        quickBody.Spacing = selection == null ? 8 : 6;
         quickScroll.ChangeView(null, 0, null, true);
         if (selection == null)
         {
@@ -165,31 +182,43 @@ public sealed partial class MainWindow
             OpenQuickPage(page);
             return;
         }
+        var tasks = Compact.Tool("\uE8A5", "查看全部任务");
+        tasks.Click += (_, _) => { if (!Busy.IsActive) OpenReceivedTasks(); };
+        var header = Compact.Header(current, "share", "小米互传", tasks);
+        header.Margin = new Thickness(14, 8, 12, 0);
+        quickHeader.Content = header;
         quickBody.Children.Add(quickNotice);
-        var heading = new Grid { ColumnSpacing = 12 };
-        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        heading.ColumnDefinitions.Add(new ColumnDefinition());
-        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var icon = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
         var detail = new TextBlock { Style = (Style)Root.Resources["Detail"] };
-        var summary = new StackPanel { Spacing = 3 };
-        summary.Children.Add(new TextBlock { Text = $"发送 {selection.Paths.Length} 项",
-            FontSize = 23, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        summary.Children.Add(detail);
-        Grid.SetColumn(summary, 1);
-        heading.Children.Add(icon);
-        heading.Children.Add(summary);
+        string title = selection.Paths.Length == 1 ? selection.Names : $"{selection.Paths.Length} 项 · {selection.Names}";
+        var heading = Compact.Summary(icon, title, detail);
+        heading.Style = (Style)Root.Resources["CompactPanel"];
         quickBody.Children.Add(heading);
-        quickBody.Children.Add(new TextBlock { Text = selection.Names,
-            TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
-        quickHint.Text = "正在获取附近设备…";
-        quickPicker.Children.Add(quickHint);
+        quickHint = new TextBlock { Text = "正在获取附近设备…", VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var nearby = new Grid { Margin = new Thickness(6, 0, 0, 0), ColumnSpacing = 4 };
+        nearby.ColumnDefinitions.Add(new ColumnDefinition());
+        nearby.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nearby.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nearby.Children.Add(quickHint);
+        var view = Compact.Tool("\uE8A7", "在小米互传中查看");
+        view.Click += (_, _) =>
+        {
+            var files = quickFiles!;
+            quickFiles = null;
+            Reopen([]);
+            SetSelection(files.Paths.Length == 0 ? null : files);
+        };
+        Grid.SetColumn(view, 1);
+        nearby.Children.Add(view);
+        var refresh = Compact.Tool("\uE72C", "刷新附近设备");
+        refresh.Click += async (_, _) => await Execute(() => LoadTargets());
+        Grid.SetColumn(refresh, 2);
+        nearby.Children.Add(refresh);
+        quickPicker.Children.Add(nearby);
         quickPicker.Children.Add(quickTargets);
         quickSendArea.Content = quickPicker;
         quickBody.Children.Add(quickSendArea);
-        var view = new Button { Content = "在小米互传中查看", HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 9, 12, 9) };
-        view.Click += (_, _) => { quickFiles = null; Reopen([]); SetSelection(selection.Paths.Length == 0 ? null : selection); };
-        quickPicker.Children.Add(view);
         ActivateQuickWindow();
         await Execute(async () =>
         {
@@ -197,16 +226,25 @@ public sealed partial class MainWindow
             UpdateFnKWatcher();
             if (current != quickWindow) return;
             if (selection.Png == null) CheckFiles(selection.Paths);
-            selection.ShowSummary(icon, detail);
+            selection.ShowSummary(icon, detail, 36);
             await LoadTargets();
-            if (current == quickWindow && !manager.Listening)
-            {
-                var refresh = new Button { Content = new FontIcon { Glyph = "\uE72C", FontSize = 15 }, HorizontalAlignment = HorizontalAlignment.Right };
-                AutomationProperties.SetName(refresh, "刷新附近设备");
-                refresh.Click += async (_, _) => await Execute(() => LoadTargets());
-                quickPicker.Children.Insert(0, refresh);
-            }
         });
+    }
+
+    private Button QuickReceiver(string icon, string name)
+    {
+        string kind = icon switch { "laptop" => "电脑", "phone" => "手机", "tablet" => "平板", _ => "设备" };
+        var label = new TextBlock { Text = name, TextAlignment = TextAlignment.Center,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var caption = new TextBlock { Text = kind, TextAlignment = TextAlignment.Center, FontSize = 12, Opacity = 0.7 };
+        var button = new Button
+        {
+            Style = (Style)Root.Resources["QuickTile"], HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(5, 9, 5, 8),
+            Content = new StackPanel { Spacing = 3, Children = { Art.Icon(icon, 30), label, caption } }
+        };
+        ToolTipService.SetToolTip(button, name);
+        return button;
     }
 
     private Button QuickLink(string text, string glyph, Action action) =>

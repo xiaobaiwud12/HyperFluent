@@ -21,16 +21,16 @@ public sealed partial class MainWindow
             scan?.Cancel();
         }
 
-        internal async void ShowSummary(ContentControl icon, TextBlock detail)
+        internal async void ShowSummary(ContentControl icon, TextBlock detail, int iconSize = 44)
         {
-            icon.Content = Art.Icon("file", 44);
+            icon.Content = Art.Icon("file", iconSize);
             detail.Text = "正在计算大小…";
             var pending = statistics ??= MeasureAsync();
             (string Icon, string Detail) result;
             try { result = await pending; }
             catch (OperationCanceledException) when (pending.IsCanceled) { return; }
             if (pending != statistics) return;
-            icon.Content = Art.Icon(result.Icon, 44);
+            icon.Content = Art.Icon(result.Icon, iconSize);
             detail.Text = result.Detail;
         }
 
