@@ -1,17 +1,19 @@
 function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
     foreach ($os in '10','11') {
-        $scenarios = if ($Phase -eq 'published') {
+        $cases = if ($Phase -eq 'published') {
             if ($os -eq '10') { 'lifecycle' } else { 'lifecycle','update' }
         } else {
             'clean','interrupt','lifecycle','managed','takeover','coexist'
-            if ($os -eq '11') { 'device','account','pickers','update' }
+            if ($os -eq '10') { 'managed-primary' } else { 'device','account','pickers','update' }
         }
-        foreach ($scenario in $scenarios) {
-            $tier = if ($os -eq '10' -and $scenario -eq 'managed') { 'compatible' }
+        foreach ($case in $cases) {
+            $key = "$os-$case"
+            $scenario = if ($case -eq 'managed-primary') { 'managed' } else { $case }
+            $tier = if ($key -eq '10-managed') { 'compatible' }
                 elseif ($scenario -in 'managed','account','device','takeover','coexist') { 'primary' }
             [pscustomobject]@{
-                key = "$os-$scenario"
+                key = $key
                 baseKey = if ($scenario -eq 'device') { "$os-device" }
                     elseif ($scenario -in 'takeover','coexist') { "$os-oem" } else { $os }
                 phase = $Phase
@@ -24,6 +26,17 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
             }
         }
     }
+}
+
+function Get-LabInputArguments($Test, $Settings, $Previous, $Fixture, $Baseline) {
+    if ($Test.upgrade) { '--previous', $Previous }
+    if ($Test.scenario -eq 'update') { '--fixture', $Fixture }
+    # The v0.6.3 MSI loads VCRUNTIME140.dll in PrepareInstall on both systems.
+    if ($Test.key -in '10-managed','10-lifecycle' -or ($Test.upgrade -and $Baseline.tag_name -ceq 'v0.6.3')) {
+        '--redist', $Settings.redist
+    }
+    if ($Test.runtime) { '--installer', $Settings.installers.($Test.runtime), '--tier', $Test.tier, '--accept-xiaomi-terms' }
+    if ($Test.scenario -eq 'coexist') { '--webview', $Settings.webview }
 }
 
 function Assert-EvidenceTime($CreatedAt, $CompletedAt = $CreatedAt) {

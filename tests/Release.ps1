@@ -178,6 +178,10 @@ try {
     $verifyReceipt.releaseId = 77
     & $checkVerification
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
+    $settings = @{
+        installers = @{ '6.0.2.47' = 'primary.exe'; '6.0.0.39' = 'compatible.exe' }
+        redist = 'VcRedist.exe'
+    }
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate "v$version" $null }
     Reject 'Wrong tag' { Get-LabPrefix $manifest candidate 'v0.6.5-rc.1' $null }
     foreach ($phase in 'candidate','published') {
@@ -185,7 +189,12 @@ try {
             @{releaseId=77; verificationRunId='456'; verificationAttempt='1'; verifiedAt=$created}
         }
         $prefix = Get-LabPrefix $manifest $phase $tag $publication
-        $guests = foreach ($test in Get-LabCases $phase) {
+        $cases = @(Get-LabCases $phase)
+        $upgrades = @($cases | Where-Object upgrade | ForEach-Object key)
+        if (Compare-Object @('10-lifecycle','11-lifecycle','11-update') $upgrades -CaseSensitive) {
+            throw "Wrong upgrade matrix: $phase"
+        }
+        $guests = foreach ($test in $cases) {
             $line = "HF PASS $($test.scenario) $version $($test.build)"
             $receipt = [pscustomobject]@{
                 schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; assets=$manifest.assets
@@ -196,6 +205,30 @@ try {
                 guest=@{receipt=$line; name="$prefix-$($test.key)"; baseKey=$test.baseKey}
             }
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
+            $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
+            if ($test.upgrade) {
+                $expected = if ($test.key -eq '11-update') {
+                    '--previous previous.msi --fixture offline.dll --redist VcRedist.exe'
+                } else {
+                    '--previous previous.msi --redist VcRedist.exe'
+                }
+                if (($inputs -join ' ') -cne $expected) { throw "Wrong upgrade inputs: $phase $($test.key)" }
+            } elseif ($test.key -ne '10-managed' -and $inputs -contains '--redist') {
+                throw "Unexpected VC runtime: $phase $($test.key)"
+            }
+            if ($test.key -in '10-managed','10-managed-primary') {
+                $expected = if ($test.key -eq '10-managed') {
+                    '--redist VcRedist.exe --installer compatible.exe --tier compatible --accept-xiaomi-terms'
+                } else {
+                    '--installer primary.exe --tier primary --accept-xiaomi-terms'
+                }
+                if ($test.scenario -cne 'managed' -or $test.os -cne '10' -or ($inputs -join ' ') -cne $expected) {
+                    throw "Wrong independent deployment inputs: $($test.key)"
+                }
+                $receipt.runtime = if ($test.key -eq '10-managed') { '6.0.2.47' } else { '6.0.0.39' }
+                Reject "mismatched guest receipt: $($test.key)" { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt.runtime = $test.runtime
+            }
             $expectedBase = switch ($test.key) {
                 { $_ -in '10-takeover','10-coexist' } { '10-oem' }
                 { $_ -in '11-takeover','11-coexist' } { '11-oem' }
@@ -225,7 +258,7 @@ try {
             @{key=$test.key; baseKey=$receipt.guest.baseKey; name=$receipt.guest.name; receipt=$line
                 runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
         }
-        $expectedCount = if ($phase -eq 'candidate') { 16 } else { 3 }
+        $expectedCount = if ($phase -eq 'candidate') { 17 } else { 3 }
         if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
         $record = @{
             schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; version=$version
@@ -274,6 +307,15 @@ try {
         Reject 'upgrade baseline' $check
         $record.baselineDigest=$baseline.digest
         if ($phase -eq 'candidate') {
+            $primary = $record.guests | Where-Object key -ceq '10-managed-primary'
+            $compatible = $record.guests | Where-Object key -ceq '10-managed'
+            if ($primary.runtime -cne '6.0.2.47' -or $compatible.runtime -cne '6.0.0.39') { throw 'Win10 managed pair missing' }
+            $primary.runtime = $compatible.runtime
+            Reject 'Invalid guest result: 10-managed-primary' $check
+            $primary.runtime = '6.0.2.47'
+            $record.guests = @($guests | Where-Object key -cne '10-managed-primary')
+            Reject 'Windows acceptance matrix incomplete' $check
+            $record.guests = $guests
             $record.upstream=@()
             Reject 'Upstream installer checks incomplete' $check
             $record.upstream=$catalog.version
