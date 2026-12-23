@@ -17,7 +17,7 @@ function Install-Msi([string]$Name, [string]$Action = '/i', [int[]]$Expected = @
     $process = Start-Process -FilePath msiexec.exe -ArgumentList "$Action $package /qn /norestart /L*v $log" -PassThru -WindowStyle Hidden
     if (!$process.WaitForExit(900000)) { throw "Installer timeout $Name $Action" }
     if ($Action -eq '/x') {
-        $level = Select-String -LiteralPath $log -Pattern '\bUILevel = (\d+)\s*$' | Select-Object -Last 1
+        $level = Select-String -LiteralPath $log -CaseSensitive -Pattern '\bUILevel = (\d+)\s*$' | Select-Object -Last 1
         if ($level) {
             Write-Stage "msi uninstall$suffix UILevel=$($level.Matches[0].Groups[1].Value)"
         }
@@ -87,6 +87,8 @@ $prefs = 'HKCU:\Software\HyperFluent'
 $sentinel = "$env:USERPROFILE\Downloads\manual.txt"
 $phase = "$lab\restart.txt"
 Write-Stage "start $scenario $version $build"
+$licenses = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL")
+Require ([bool]($licenses | Where-Object { $_.LicenseStatus -eq 1 -or $_.GracePeriodRemaining -gt 0 })) 'Windows license or evaluation period active'
 function Install-VcRuntime {
     $prereq = Start-Process "$PSScriptRoot\VcRedist.exe" -ArgumentList '/install /quiet /norestart' -PassThru -Wait -WindowStyle Hidden
     Require ($prereq.ExitCode -eq 0) "VC runtime prerequisite: $($prereq.ExitCode)"

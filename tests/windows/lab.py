@@ -156,11 +156,17 @@ def launch(settings, target, discs):
     return (target / "serial.log").read_text(encoding="ascii", errors="replace")
 
 
+def check_base(settings):
+    base = Path(settings.base).resolve(strict=True)
+    messages = (base / "serial.log").read_text(encoding="ascii", errors="replace")
+    if (base / "ready").read_text(encoding="ascii") != settings.build or settings.ready not in messages.splitlines():
+        raise ValueError(f"Incorrect base guest {base.name}: expected {settings.ready}")
+    return base
+
+
 def run_checks(settings, target):
-    base = Path(settings.base).resolve()
-    build = "19044" if settings.os == "10" else "26100"
-    if (base / "ready").read_text(encoding="ascii") != build:
-        raise ValueError("Incorrect base guest")
+    base = check_base(settings)
+    build = settings.build
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
     files = {
@@ -204,14 +210,14 @@ def run_checks(settings, target):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["prepare", "run"])
+    parser.add_argument("action", choices=["prepare", "check", "run"])
     parser.add_argument("os", choices=["10", "11"])
     parser.add_argument("--accept-evaluation-terms", action="store_true")
     parser.add_argument("--accept-xiaomi-terms", action="store_true")
     parser.add_argument("--accel", default="whpx" if os.name == "nt" else "kvm")
     parser.add_argument("--cpu")
     parser.add_argument("--timeout", type=int, default=2400)
-    parser.add_argument("--name", required=True)
+    parser.add_argument("--name")
     parser.add_argument("--base")
     parser.add_argument("--packages")
     parser.add_argument("--previous")
@@ -226,6 +232,15 @@ def main():
     settings = parser.parse_args()
     # The OEM device service needs the separator. Boot and Guest must agree on one exact ID.
     settings.serial = "HyperFluent/Disposable" if settings.scenario == "device" else "HyperFluentDisposable"
+    settings.build = "19044" if settings.os == "10" else "26100"
+    settings.ready = f"HF BASE READY {settings.build}" + (" device" if settings.scenario == "device" else "")
+    if settings.action == "check":
+        if not settings.base:
+            parser.error("check requires --base")
+        check_base(settings)
+        return
+    if not settings.name:
+        parser.error("prepare and run require --name")
     if settings.action == "run":
         required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
         if settings.scenario in ("lifecycle", "update"):
@@ -253,10 +268,9 @@ def main():
             messages = launch(settings, target, discs)
         finally:
             (target / "setup.iso").unlink()
-        build = "19044" if settings.os == "10" else "26100"
-        if f"HF BASE READY {build}" not in messages:
-            raise RuntimeError(f"Expected Windows {build} setup receipt")
-        (target / "ready").write_text(build, encoding="ascii")
+        if settings.ready not in messages.splitlines():
+            raise RuntimeError(f"Expected Windows setup receipt: {settings.ready}")
+        (target / "ready").write_text(settings.build, encoding="ascii")
     else:
         run_checks(settings, target)
 

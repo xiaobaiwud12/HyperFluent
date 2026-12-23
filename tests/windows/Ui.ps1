@@ -6,31 +6,42 @@ using System.Runtime.InteropServices;
 public static class LabInput {
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, int extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(int handle);
+    [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(long point);
+    [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr handle, uint flags);
 }
 '@
 }
 
 function Click-Setup($Window, [int]$Left, [int]$Top) {
+    if ($scenario -in 'takeover','coexist') { Decline-Prompt 'Networks' }
     $rect = $Window.Current.BoundingRectangle
     if ($rect.Width -lt 900 -or $rect.Height -lt 580) { throw "Unexpected setup layout: $rect" }
-    [LabInput]::SetForegroundWindow($Window.Current.NativeWindowHandle) | Out-Null
+    $handle = $Window.Current.NativeWindowHandle
+    [LabInput]::SetForegroundWindow($handle) | Out-Null
     if ($Left -lt 0) { $Left += $rect.Width }
     if ($Top -lt 0) { $Top += $rect.Height }
-    [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($rect.Left+$Left, $rect.Top+$Top)
+    $point = [System.Drawing.Point]::new($rect.Left+$Left, $rect.Top+$Top)
+    $packed = ([long]$point.Y -shl 32) -bor $point.X
+    Wait-For 'unobstructed setup click in foreground app' {
+        [LabInput]::GetForegroundWindow().ToInt64() -eq $handle -and
+            [LabInput]::GetAncestor([LabInput]::WindowFromPoint($packed),2).ToInt64() -eq $handle
+    } | Out-Null
+    [System.Windows.Forms.Cursor]::Position = $point
     [LabInput]::mouse_event(2,0,0,0,0)
     [LabInput]::mouse_event(4,0,0,0,0)
 }
 
-function Decline-LocationPrompt {
+function Decline-Prompt([string]$Name) {
     $desktopRoot = [System.Windows.Automation.AutomationElement]::RootElement
     $prompt = $desktopRoot.FindFirst([System.Windows.Automation.TreeScope]::Children,
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,
-            'Let Windows and apps access your location?'))
+            $Name))
     if (!$prompt) { return }
     $deny = Find-Control $prompt 'No' -ByName
     if ($deny -and $deny.Current.IsEnabled) {
         $deny.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        Write-Stage 'location prompt declined in disposable guest'
+        Write-Stage "declined guest prompt: $Name"
     }
 }
 
@@ -88,7 +99,9 @@ function Invoke-Control($Parent, [string]$Key, [switch]$ByName) {
 
 function Wait-Step($Parent, [int]$Step) {
     Wait-For "setup step $Step" {
-        if ($build -eq 26100 -and $Step -eq 6 -and $scenario -in 'takeover','coexist') { Decline-LocationPrompt }
+        if ($build -eq 26100 -and $Step -eq 6 -and $scenario -in 'takeover','coexist') {
+            Decline-Prompt 'Let Windows and apps access your location?'
+        }
         $draft = (Get-ItemProperty -LiteralPath $prefs -Name SetupDraft -ErrorAction SilentlyContinue).SetupDraft
         if (!$draft -or ($draft | ConvertFrom-Json).Step -ne $Step) { return }
         if ($build -eq 19044) { return $Parent.Current.IsEnabled }

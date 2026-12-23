@@ -12,7 +12,8 @@ try {
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy RemoteSigned -File C:\HyperFluentLab\Boot.ps1'
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User 'LabUser'
     Register-ScheduledTask -TaskName HyperFluentLab -User 'LabUser' -Action $action -Trigger $trigger -RunLevel Highest | Out-Null
-    $serial.WriteLine("HF BASE READY $([Environment]::OSVersion.Version.Build)")
+    $role = if ('__LAB_SERIAL__' -ceq 'HyperFluent/Disposable') { ' device' }
+    $serial.WriteLine("HF BASE READY $([Environment]::OSVersion.Version.Build)$role")
 }
 catch {
     $serial.WriteLine("HF FAIL Init: $($_.Exception.Message)")

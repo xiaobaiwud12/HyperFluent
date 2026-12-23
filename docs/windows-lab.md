@@ -75,11 +75,11 @@ try {
 4. 用 `qemu-img create -f qcow2 ... 80G` 新建 `disk.qcow2`，并复制根目录的 `vars.fd`。
 5. 首次启动从安装媒体引导；`Unattend.xml` 创建 EFI/MSR/主分区，安装镜像索引 1，建立 `LabUser` 管理员和自动登录。
 6. 首次登录执行 `Init.ps1`，注册登录时运行的 `HyperFluentLab` 计划任务，输出 `HF BASE READY <build>` 后关机。
-7. 只在收到对应 `HF BASE READY 19044` 或 `HF BASE READY 26100` 后写 `ready`；`setup.iso` 在 `finally` 中删除。
+7. 核对构建号及串口中的制备标识，设备服务专用盘必须有独立的 `HF BASE READY 26100 device` 行。来宾正常关机后才写 `ready`，最后清理 `setup.iso`。
 
 `run` 会：
 
-1. 校验 `base/ready` 必须等于 `19044`（os 10）或 `26100`（os 11），否则报 `Incorrect base guest`。
+1. 同时校验 `base/ready` 的构建号和基础盘 `serial.log` 中对应的制备标识。可用 `check 11 --scenario device --base device-base11` 单独预检，错盘在制盘和启动前阻断。只有旧探针结果、手工复制了 `ready` 的盘不满足此条件。进入来宾后先核对 Windows 许可或剩余宽限期，再执行安装。
 2. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
 3. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP；按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
 4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志；通过时要求最后出现 `HF PASS <scenario> <version> <build>`，并且 QEMU 事件中有 `guest-shutdown`。
@@ -201,7 +201,7 @@ target.mkdir()
 - `lab.py` 只读取 `win10.iso`/`win11.iso` 两个文件名；`win11-enterprise.iso` 不会被自动使用。脚本没有下载、签名、edition 或许可校验。
 - 没有 TPM/Secure Boot；Win11 消费版媒体的可用性未验证。26100 基础盘的来源 edition 未记录。
 - `-display none`、`-monitor none` 意味着没有可见控制台，不能手工点安装界面；只能看 `screen.png`、`failure.png`、`serial.log`、`events.log`、`qemu.log`，或重新运行。
-- UI 自动化依赖窗口布局和控件树；19044 使用固定坐标点击，DPI、主题、语言或布局变化都可能破坏。`Wait-For` 超时会直接失败，不自动重试。
+- 19044 的首次配置使用固定布局点击。接管和共存时尝试拒绝系统 `Networks` 发现提示，每次点击都先核对前台窗口和目标点所属根窗口。找不到控件、焦点错误或遮挡会中止；保留截图确认具体阶段。共存要求从授权后至配置提交始终为同一原版宿主，接管检查 `--owner-pid` 与当前桌面客户端一致，二者均须回读模块选择并核对服务、驱动和用户资料。
 - `AutoLogon` 只有 8 次登录额度；长期反复启动同一个基础盘后可能不再自动登录，表现为串口无输出或超时。此时应重建基础盘，而不是把超时当成通过。
 - `prepare` 在启动后 2–12 秒内反复发送空格键，以通过安装介质的“按任意键从 CD 启动”；这是现有实现，慢机器/快机器上的边界未单独验证。
 - 超时是整次启动的 2400 秒；没有分阶段超时。被 `stop` 或超时杀掉的 QEMU 不会产生 guest shutdown 事件，因此没有完整 receipt。

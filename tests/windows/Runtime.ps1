@@ -136,10 +136,13 @@ function Start-OfficialClient {
     Invoke-Control $window '同意' -ByName
     Wait-For 'official interconnect host after consent' {
         if ($client.HasExited) { throw "Original client exited $($client.ExitCode)" }
-        if ($build -eq 26100) { Decline-LocationPrompt }
+        if ($build -eq 26100) { Decline-Prompt 'Let Windows and apps access your location?' }
         [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1'
     } 120 | Out-Null
     Write-Stage 'ok official client started interconnect'
+    $hostProcess = @(Get-Process MiSmartShareHost)
+    Require ($hostProcess.Count -eq 1 -and $hostProcess[0].Path -eq "$official\MiSmartShare\MiSmartShareHost.exe") 'single official interconnect host before setup'
+    return $hostProcess[0]
 }
 
 function Test-Official {
@@ -166,7 +169,9 @@ function Test-Official {
     [IO.Directory]::CreateDirectory((Split-Path $accountFile)) | Out-Null
     [IO.File]::WriteAllText($accountFile,'preserve')
     $mode = if ($scenario -eq 'takeover') { '接管互联' } else { '与原版共存' }
-    if ($scenario -eq 'coexist') { Start-OfficialClient }
+    if ($build -eq 19044) { Decline-Prompt 'Networks' }
+    Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'original client and interconnect host initially closed'
+    if ($scenario -eq 'coexist') { $originalHost = Start-OfficialClient }
     Write-Stage "official processes: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
     $desktop = Start-Process $exe -PassThru
     $window = App-Window $desktop
@@ -174,7 +179,7 @@ function Test-Official {
     Invoke-Control $window SetupNext
     Wait-Step $window 1
     if ($scenario -eq 'coexist') {
-        $advanced = Find-Control $window '继续由原版管家运行互联' -ByName
+        $advanced = Wait-For 'coexist expander' { Find-Control $window '继续由原版管家运行互联' -ByName }
         $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         $button = Wait-For 'coexist option' { Find-Control $window '保留原版入口（高级）' -ByName }
         $button.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
@@ -185,6 +190,9 @@ function Test-Official {
         Wait-Step $window $step
     }
     Write-Stage "before verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
+    if ($scenario -eq 'takeover') {
+        Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'takeover ready without competing client or host'
+    }
     Invoke-Control $window SetupNext
     if ($scenario -eq 'takeover') { Invoke-Control $window '确认开启' -ByName }
     try { Wait-Step $window 6 }
@@ -199,13 +207,21 @@ function Test-Official {
             ForEach-Object { Write-Stage "event $($_.ProviderName) $($_.Id) $($_.Properties[0].Value)" }
         throw
     }
+    $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
+    Require ($null -ne $draft.Selection) "module selection read back, enabled=$($draft.Selection.Count)"
     Invoke-Control $window SetupNext
     Wait-For 'official setup commit' {
         $record = Get-ItemProperty -LiteralPath $prefs
         $record.SetupMode -eq $mode -and $record.RuntimeVersion -eq $runtime -and !$record.SetupDraft
     } | Out-Null
     Write-Stage 'ok official mode committed'
-    Require ([bool](Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'active interconnect host'
+    $active = @(Get-CimInstance Win32_Process -Filter "Name='MiSmartShareHost.exe'")
+    Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$official\MiSmartShare\MiSmartShareHost.exe") 'single active official host executable'
+    if ($scenario -eq 'coexist') {
+        Require (!$originalHost.HasExited -and $originalHost.Id -eq $active[0].ProcessId) 'coexist retained original interconnect host'
+    } else {
+        Require ($active[0].CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)") 'takeover host owned by desktop'
+    }
     Require ([bool](Get-Process XiaomiPCManager -ErrorAction SilentlyContinue) -eq ($scenario -eq 'coexist')) 'expected original client ownership'
     $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     Set-ItemProperty $startup HyperFluent ('"' + $exe + '" --background')
