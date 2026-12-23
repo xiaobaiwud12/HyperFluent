@@ -53,21 +53,28 @@ function Assert-Installed {
     Require ((Get-Content $sentinel -Raw) -eq 'preserve') 'user file preserved'
 }
 function Set-SendLink([string]$Target) {
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
+    # WScript uses the system code page for .lnk paths on the en-US guest.
+    $temporary = Join-Path (Split-Path $sendTo) ([guid]::NewGuid().ToString() + '.lnk')
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($temporary)
     $shortcut.TargetPath = $Target
     $shortcut.WorkingDirectory = Split-Path $Target
     $shortcut.Arguments = '--send'
     $shortcut.Save()
+    [IO.File]::Move($temporary, $sendTo)
+}
+function Get-SendLink {
+    $folder = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $sendTo))
+    $folder.ParseName((Split-Path $sendTo -Leaf)).GetLink
 }
 function Test-SendLink([string]$Target) {
     if (!(Test-Path -LiteralPath $sendTo)) { return $false }
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
-    $shortcut.TargetPath -eq $Target -and $shortcut.WorkingDirectory -eq (Split-Path $Target) -and $shortcut.Arguments -ceq '--send'
+    $shortcut = Get-SendLink
+    $shortcut.Path -eq $Target -and $shortcut.WorkingDirectory -eq (Split-Path $Target) -and $shortcut.Arguments -ceq '--send'
 }
 
 function Test-SendEntry([string]$Target) {
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
-    $process = Start-Process -FilePath $shortcut.TargetPath -ArgumentList ('--send', ('"' + $sentinel + '"')) -PassThru
+    $shortcut = Get-SendLink
+    $process = Start-Process -FilePath $shortcut.Path -ArgumentList ('--send', ('"' + $sentinel + '"')) -PassThru
     $window = App-Window $process
     Require ($window -ne $null) 'SendTo entry launches the desktop window'
     if (!$process.HasExited) {
