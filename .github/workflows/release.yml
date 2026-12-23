@@ -1,0 +1,132 @@
+name: Publish and verify
+run-name: '${{ inputs.channel }} v${{ inputs.version }} / RC ${{ inputs.rc_number }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 三段版本号，如 0.6.4
+        required: true
+        type: string
+      rc_number:
+        description: 已验收的 RC 序号
+        required: true
+        type: string
+      channel:
+        description: stable 将公开正式版，必须已通过候选发布后复验
+        required: true
+        type: choice
+        default: candidate
+        options: [candidate, verify-candidate, stable]
+
+permissions: {}
+
+concurrency:
+  group: hyperfluent-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.channel != 'verify-candidate'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      manifest: ${{ steps.release.outputs.manifest }}
+      baseline: ${{ steps.release.outputs.baseline }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate lab evidence and publish the tested assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          RC_NUMBER: ${{ inputs.rc_number }}
+          HF_ACCEPTANCE: ${{ vars[inputs.channel == 'candidate' && 'HF_LAB_CANDIDATE' || 'HF_LAB_STABLE'] }}
+        shell: pwsh
+        run: ./eng/Publish-Release.ps1 -Channel $env:CHANNEL -Version $env:VERSION -RcNumber $env:RC_NUMBER
+
+  recover:
+    if: github.ref == 'refs/heads/main' && inputs.channel == 'verify-candidate'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      manifest: ${{ steps.release.outputs.manifest }}
+      baseline: ${{ steps.release.outputs.baseline }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check an existing RC against the original acceptance
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RC_NUMBER: ${{ inputs.rc_number }}
+          HF_ACCEPTANCE: ${{ vars.HF_LAB_CANDIDATE }}
+        shell: pwsh
+        run: ./eng/Publish-Release.ps1 -Channel candidate -VerifyOnly -Version $env:VERSION -RcNumber $env:RC_NUMBER
+
+  verify:
+    needs: [publish, recover]
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || needs.recover.result == 'success') }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.publish.outputs.tag || needs.recover.outputs.tag }}
+      MANIFEST: ${{ needs.publish.outputs.manifest || needs.recover.outputs.manifest }}
+      BASELINE: ${{ needs.publish.outputs.baseline || needs.recover.outputs.baseline }}
+      RELEASE_ID: ${{ needs.publish.outputs.release_id || needs.recover.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Match public metadata to the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./eng/Acceptance.ps1
+          $release = Get-PublishedRelease $env:GITHUB_REPOSITORY ($env:MANIFEST | ConvertFrom-Json) $env:TAG
+          if ([string]$release.id -cne $env:RELEASE_ID) { throw 'Release changed' }
+          $release | ConvertTo-Json -Depth 20 | Set-Content release.json -Encoding utf8
+      - name: Download through the production updater and compare MSI and ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = $env:MANIFEST | ConvertFrom-Json
+          $env:MANIFEST | Set-Content manifest.json -Encoding utf8
+          dotnet run --project tests/Updates -c Release -p:RestoreLockedMode=true -- --release release.json downloads $build.version
+          ./eng/Verify-ReleaseAssets.ps1 downloads manifest.json $build.version $build.sourceRunId $env:GITHUB_SHA $build.sourceAttempt
+          ./installer/VerifyLayout.ps1 -Zip "downloads/HyperFluent-$($build.version)-win-x64.zip" -Destination layout
+          [ordered]@{
+            status='passed'; tag=$env:TAG; releaseId=[long]$env:RELEASE_ID; manifest=$build; baseline=($env:BASELINE | ConvertFrom-Json)
+            verificationRunId=$env:GITHUB_RUN_ID; verificationAttempt=$env:GITHUB_RUN_ATTEMPT
+            verifiedAt=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          } | ConvertTo-Json -Depth 8 | Set-Content verification.json -Encoding utf8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-${{ env.TAG }}-${{ github.run_attempt }}
+          path: verification.json
+          if-no-files-found: error
+          retention-days: 30

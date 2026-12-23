@@ -12,6 +12,7 @@ try {
     }
     pwsh -NoLogo -NoProfile -File ./tests/Clients.ps1
     pwsh -NoLogo -NoProfile -File ./tests/Drivers.ps1
+    pwsh -NoLogo -NoProfile -File ./tests/Release.ps1
     if ($PackageDirectory) {
         & ./publish.ps1 -Destination $PackageDirectory
         $zip = Join-Path $PackageDirectory "HyperFluent-$current-win-x64.zip"

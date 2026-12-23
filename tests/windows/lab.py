@@ -43,7 +43,8 @@ def write_receipt(target, settings, build, packages, guest_output):
         path = packages / f"HyperFluent-{settings.version}-win-x64.{extension}"
         assets.append({"name": path.name, "size": path.stat().st_size, "sha256": sha256(path)})
     receipt = {
-        "schema": 1,
+        "schema": 2,
+        "completedAt": int(time.time()),
         "status": "passed",
         "phase": os.environ.get("HF_LAB_PHASE"),
         "tag": os.environ.get("HF_RELEASE_TAG"),
@@ -51,6 +52,7 @@ def write_receipt(target, settings, build, packages, guest_output):
         "version": settings.version,
         "sourceCommit": source_commit(),
         "sourceRunId": os.environ.get("HF_SOURCE_RUN_ID"),
+        "sourceAttempt": os.environ.get("HF_SOURCE_ATTEMPT"),
         "os": {"requested": settings.os, "build": build},
         "guest": {"name": settings.name, "receipt": guest_output.splitlines()[-1]},
         "runtime": settings.runtime,
