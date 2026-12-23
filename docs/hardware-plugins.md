@@ -87,6 +87,12 @@ return new HardwareState(mode, choices);
 | 6.0.2.47 | 4.1.1.870 | 包含 TM2420、TM2431 | TM2431 固定进现代组 |
 | 6.0.0.39 | 4.1.1.726 | 不含 TM2420、TM2431 | TM2431 取决于能力返回；TM2429、TM2430 虽也在现代组名单中，仍优先走 P58/P59 |
 
+**已有独立部署的设备服务补装条件**
+
+- 0.6.3 的 MSI 和 ZIP 共用当前用户的配置，没有通用的旧桌面版本标记。启动时在补写偏好前读取原有 `SetupMode`、`RuntimeVersion` 和 `SetupDraft`。只有已完成独立部署、保存版本与当前运行时一致、无需进入向导且尚未处理过引导的配置才进入检查。后台、右键发送和控制中心可保留资格，提示时机为首次打开主窗口。
+- [DeviceServiceStatus](../desktop/DeviceServiceStatus.cs) 用 `XiaomiModes.DetectModel()` 的结果匹配[当前版本目录](../compatibility/runtimes.json)的 `modelCodes`。仅已验证的托管运行时、当前版本无原版客户端且服务为 `missing` 时可提示。已停止的托管服务可手动启用。接管和共存沿用原厂管理，`external` 仅说明服务属于其他安装，无法据此判断运行状态。
+- 启用前重新读取服务并比对机型、运行时、归属和状态。需要原包时，缓存须匹配本程序的下载记录，再由核心 `inspect` 复核签名、版本、适配器和原包机型清单。缓存失效时保留原文件，另选原包或明确选择临时下载。已注册的服务不能重复部署。
+
 按原厂 `PerformanceModeMapping.GetVisibleModes` 的顺序，取首个命中的组。现代能力指 `is_support_longbatterylife_and_intelligent` 返回支持。
 
 | 机型或能力 | 额定交流电 | 非额定交流电 | 电池 |

@@ -6,9 +6,18 @@ namespace HyperFluent.Desktop;
 
 internal sealed class InstallerPackage : IDisposable
 {
-    private static string OfficialUrl => RuntimeProfile.For(ManagerRuntime.Version).Download;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
     internal static string CachePath => InstallerCache.Location(ManagerRuntime.Version);
+
+    internal static string? OwnedCachePath()
+    {
+        string version = ManagerRuntime.Version;
+        string path = InstallerCache.Location(version);
+        if (!File.Exists(path)) return null;
+        if (InstallerCache.OwnedDownload(version) == null)
+            throw new InvalidDataException("缓存与下载记录不匹配。");
+        return path;
+    }
 
     internal string FilePath { get; }
     internal string SourcePath { get; }
@@ -36,8 +45,9 @@ internal sealed class InstallerPackage : IDisposable
     }
 
     internal static async Task<InstallerPackage> OpenAsync(string? source, IProgress<(string Label, int? Percent)> progress,
-        CancellationToken token)
+        CancellationToken token, bool cacheDownload = true)
     {
+        var runtime = RuntimeProfile.For(ManagerRuntime.Version);
         async Task<JsonElement> Inspect(string path)
         {
             token.ThrowIfCancellationRequested();
@@ -46,8 +56,10 @@ internal sealed class InstallerPackage : IDisposable
             string version = report.GetProperty("runtime").GetString()!;
             if (report.GetProperty("adapter").ValueKind == JsonValueKind.Null)
                 throw new InvalidDataException($"已识别小米电脑管家 {version}，但尚未适配。请选择 {ManagerRuntime.Version}。未安装任何组件。");
-            if (version != ManagerRuntime.Version)
-                throw new InvalidDataException($"此安装包为 {version}，与当前选择的 {ManagerRuntime.Version} 不符。未安装任何组件。");
+            if (runtime.Version != ManagerRuntime.Version)
+                throw new InvalidOperationException("运行时版本已变化，请重新选择安装包。");
+            if (version != runtime.Version)
+                throw new InvalidDataException($"此安装包为 {version}，与当前选择的 {runtime.Version} 不符。未安装任何组件。");
             return report;
         }
 
@@ -55,7 +67,7 @@ internal sealed class InstallerPackage : IDisposable
             return new InstallerPackage(source, await Inspect(source), null);
         if (source != null && !Path.GetExtension(source).Equals(".zip", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("请选择小米电脑管家 EXE 或 ZIP 安装包。");
-        if (source == null && File.Exists(CachePath))
+        if (source == null && cacheDownload && File.Exists(CachePath))
             throw new IOException($"下载目录中已有同名安装包，请先选择该文件，或移走后再下载。\n{CachePath}");
 
         token.ThrowIfCancellationRequested();
@@ -64,7 +76,7 @@ internal sealed class InstallerPackage : IDisposable
         bool keepTemporary = false;
         try
         {
-            bool direct = source == null && OfficialUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+            bool direct = source == null && runtime.Download.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
             using (var archive = source == null
                 ? new FileStream(direct ? path : Path.Combine(directory.FullName, "download.zip"), FileMode.CreateNew, FileAccess.ReadWrite,
                     FileShare.None, 81920, direct ? FileOptions.Asynchronous : FileOptions.DeleteOnClose | FileOptions.Asynchronous)
@@ -77,7 +89,7 @@ internal sealed class InstallerPackage : IDisposable
                     timeout.CancelAfter(TimeSpan.FromMinutes(15));
                     try
                     {
-                        using var response = await Client.GetAsync(OfficialUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                        using var response = await Client.GetAsync(runtime.Download, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                         if (response.StatusCode != HttpStatusCode.OK)
                             throw new IOException($"小米官方下载返回 HTTP {(int)response.StatusCode}，可改用本地安装包。");
                         using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
@@ -102,10 +114,10 @@ internal sealed class InstallerPackage : IDisposable
             }
             var report = await Inspect(path);
             token.ThrowIfCancellationRequested();
-            if (source == null)
+            if (source == null && cacheDownload)
             {
-                InstallerCache.StoreDownload(path, ManagerRuntime.Version);
-                return new InstallerPackage(CachePath, report, null);
+                InstallerCache.StoreDownload(path, runtime.Version);
+                return new InstallerPackage(InstallerCache.Location(runtime.Version), report, null);
             }
             var package = new InstallerPackage(path, report, directory, source);
             keepTemporary = true;
