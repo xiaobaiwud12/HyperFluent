@@ -209,11 +209,15 @@ fn run() -> Result<()> {
             with_account || args[0] == "deploy-account",
             with_device,
         )?;
-        if with_account {
-            services::run(profile, "start", &["MiService".to_owned()])?;
-        }
-        if with_device {
-            services::run(profile, "start", &["MiDeviceService".to_owned()])?;
+        if with_account || with_device {
+            let mut targets = Vec::new();
+            if with_account {
+                targets.push("MiService".to_owned());
+            }
+            if with_device {
+                targets.push("MiDeviceService".to_owned());
+            }
+            services::run(profile, "start", &targets)?;
         }
     }
     if matches!(args[0].as_str(), "setup" | "setup-drivers") {

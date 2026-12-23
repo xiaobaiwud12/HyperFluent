@@ -10,6 +10,7 @@ try {
     foreach ($project in 'Modes','Panel','Diagnostics','Updates') {
         dotnet run --project "tests/$project" -c Release -p:RestoreLockedMode=true
     }
+    pwsh -NoLogo -NoProfile -File ./tests/Clients.ps1
     pwsh -NoLogo -NoProfile -File ./tests/Drivers.ps1
     if ($PackageDirectory) {
         & ./publish.ps1 -Destination $PackageDirectory

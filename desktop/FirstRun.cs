@@ -62,7 +62,7 @@ public sealed partial class MainWindow
         localView = local;
         var visibility = local ? Visibility.Collapsed : Visibility.Visible;
         HomeNav.Visibility = ComputerNav.Visibility = DevicesNav.Visibility = FeaturesNav.Visibility = RuntimeNav.Visibility = visibility;
-        AccountHeading.Visibility = AccountCard.Visibility = FeatureManagement.Visibility = OsdSettings.Visibility = visibility;
+        AccountHeading.Visibility = AccountCard.Visibility = FeatureManagement.Visibility = visibility;
         IntegrationHeading.Visibility = ExtensionRow.Visibility = SendToRow.Visibility = visibility;
         StartupSettings.Visibility = local && !HasStartupTransfer ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -328,7 +328,7 @@ public sealed partial class MainWindow
                             if (manager.Services["MiDeviceService"] == "missing" && XiaomiModes.DetectModel() is { } model)
                             {
                                 if (RuntimePresent)
-                                    Note("如需性能档位，可在「组件 → 系统服务」中补装小米设备服务，无需重新部署。");
+                                    Note("如需性能档位和原厂热键提示，可在「组件 → 系统服务」中补装小米设备服务，无需重新部署。");
                                 else
                                 {
                                     setupPackage ??= await PrepareInstaller(setup.Source, this);
@@ -343,9 +343,9 @@ public sealed partial class MainWindow
                                         var device = new CheckBox { Content = "安装小米设备服务（MiDeviceService）", IsChecked = setup.InstallDeviceService };
                                         device.Click += (_, _) => { setup.InstallDeviceService = device.IsChecked == true; SaveSetup(); };
                                         SetupCards.Children.Add(device);
-                                        Note($"用于 {model} 的性能档位，随系统启动，无需安装账号服务。");
+                                        Note($"用于 {model} 的性能档位、原厂热键和屏幕提示，随系统启动，无需安装账号服务。");
                                     }
-                                    else Note($"此版本未列出 {model}，不安装性能档位所需的小米设备服务。");
+                                    else Note($"此版本未列出 {model}，不安装小米设备服务。");
                                 }
                             }
                         }

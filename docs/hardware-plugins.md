@@ -101,6 +101,17 @@ return new HardwareState(mode, choices);
 
 真机反馈请注明原包版本、TM 型号、部署方式和设备服务状态；接电和电池下分别记录按一次前后的实际档位、OSD 和界面读数。再确认原版运行时不会双切、托盘退出原版后能继续切档。不要附序列号。
 
+## 原厂热键和屏幕提示
+
+在小米 TM 机型上，由原厂 Windows 服务 `MiDeviceService` 通过 `OSDLauncher.exe` 启动用户会话中的 `OSDUtility.exe`。窗口、图像和淡入淡出由 `OSDUtility` 绘制，它还处理部分热键操作。以 6.0.2.47 为例，刷新率切换也受原厂提示总开关影响，因此不能用关闭总开关的办法去重。
+
+- 独立部署只选设备服务时，先验证原厂服务、启动器和提示程序，登记管家路径，再启动服务。账号服务仍可稍后单独添加。接管与共存不重写原版登记。
+- HyperFluent 不拉起第二份提示程序，不改原厂 OSD 开关，也不在 TM 机型轮询 CapsLock / NumLock。未启用设备服务时不会改用自绘提示。
+- **Fn+K 是例外**：两版原包的 `MiDeviceServiceEntry.dll` 在 `HandleRegResult` 收到按键后会枚举进程。没有 `XiaomiPcManager.exe` 和 `XiaomiPcManager2.exe` 时，跳过 `HandleFnKSwitch`；仅有 `OSDUtility.exe` 不满足此条件。检测到原版客户端后，还要通过原厂授权判断才会进入切档分支。
+- HyperFluent [处理按键](../desktop/HardwareControls.cs)和[写档前](../desktop/XiaomiModes.cs)都要求两个原版客户端均未运行，进程路径无法核对时也让出切档。档位变化通知只刷新界面，不重复切档。350 毫秒防抖只约束 HyperFluent，自身与原版之间没有跨进程互斥锁，原版启动或退出瞬间的交接仍需真机验证。
+
+两版原包检查覆盖 `OSDLauncher.exe` 与 `OSDUtility.exe` 的签名、提示程序版本、刷新率配置和锁定键资源清单。真实按键、硬件动作和屏幕提示须分别按[真机验收 K1–K3](hardware-acceptance.md)记录。
+
 ## 切换原版后的硬件设置
 
 在 HyperFluent 0.6.4 中，通过「更多原版工具」临时切换，保持 HyperFluent 运行，再从原版托盘退出。[切换流程](../desktop/MainWindow.xaml.cs)只交接互联，[停止操作](../desktop/ManagerRuntime.cs)针对自己启动的 `MiSmartShareHost`，不停止 `MiDeviceService`，也不写回旧硬件设置。关闭原版窗口不等于从托盘退出。这里不讨论重新部署、换版本或卸载。

@@ -55,7 +55,9 @@ public sealed partial class MainWindow
 
     private void UpdateOsd()
     {
-        if (Configuring || localView || !manager.Ready || manager.UseOfficialHost)
+        bool available = !xiaomiModes.Identified && !localView;
+        OsdSettings.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        if (!available || Configuring || !manager.Ready || manager.UseOfficialHost)
         {
             osdTimer.Stop();
             osdWindow?.AppWindow.Hide();

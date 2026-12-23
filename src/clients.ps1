@@ -5,7 +5,9 @@ $action = $env:HF_CLIENT_ACTION
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
 $products = @(
     @{ Name = 'XiaomiPCManager'; AppId = '35'; Version = $env:HF_RUNTIME_VERSION; InstallPath = $root }
-    @{ Name = 'MiService'; AppId = '2'; Version = $env:HF_ACCOUNT_VERSION; InstallPath = "$root\MiService" }
+    if ($env:HF_ACCOUNT_VERSION) {
+        @{ Name = 'MiService'; AppId = '2'; Version = $env:HF_ACCOUNT_VERSION; InstallPath = "$root\MiService" }
+    }
 )
 $pending = foreach ($product in $products) {
     $name = $product.Name

@@ -383,7 +383,7 @@
                             <Expander x:Name="StartupSettings" Header="启动与后台" Expanding="ExpandStartup" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel x:Name="StartupRows" Spacing="6"/>
                             </Expander>
-                            <Expander x:Name="OsdSettings" Header="OSD 通知" Expanding="ExpandOsd" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <Expander x:Name="OsdSettings" Header="OSD 通知" Visibility="Collapsed" Expanding="ExpandOsd" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel x:Name="OsdRows" Spacing="6"/>
                             </Expander>
                             <Grid Style="{StaticResource Panel}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Padding="20,12">

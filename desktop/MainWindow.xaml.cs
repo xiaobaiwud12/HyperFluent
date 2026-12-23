@@ -461,7 +461,7 @@ public sealed partial class MainWindow : Window
     {
         bool import = !File.Exists(Path.Combine(ManagerRuntime.Managed, "MiService", "MiDeviceService", "MiDeviceService.exe"));
         if (!await Confirm("启用小米设备服务",
-            $"为 {model} 启用性能档位。MiDeviceService 随系统启动，不更改帐号服务。已运行的管家服务需要重新启动才能识别设备服务。",
+            $"为 {model} 启用性能档位、原厂热键和屏幕提示。MiDeviceService 随系统启动，不更改账号服务。已运行的管家服务需要重新启动才能识别设备服务。",
             import ? "选择安装包" : "启用")) return;
         using var package = import ? await ChooseInstaller() : null;
         if (import && package == null) return;
@@ -478,7 +478,7 @@ public sealed partial class MainWindow : Window
         if (action != "start" && manager.OwnsHost)
             throw new InvalidOperationException("请先停止独立互联，再更改服务。");
         bool protectedRemoval = action == "remove" && services is ["MiService" or "MiDeviceService"];
-        string feature = services[0] == "MiService" ? "登录" : "性能档位";
+        string feature = services[0] == "MiService" ? "登录" : "性能档位、原厂热键和屏幕提示";
         string description = protectedRemoval ? $"将删除服务注册，{feature}功能将不可用。原厂保护的进程会继续运行至退出，可能需重启电脑才能完成移除。" :
             action == "start" ? "缺少的服务会通过小米签名程序注册，按需手动启动。" :
             "正在使用这些服务的连接和传输可能中断。移除服务后仍然保留程序文件。";

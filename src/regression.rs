@@ -290,7 +290,10 @@ fn upstream() -> Result<()> {
     std::fs::create_dir(&root)?;
     let result = (|| -> Result<()> {
         let script = "dist/static/js/main.js";
-        stage::unpack(&mut input, &package, "main", &root, &[script.to_owned()])?;
+        let files =
+            [script, "OSDLauncher.exe", "OSDUtility.exe", "MiDisFre.ini"].map(str::to_owned);
+        stage::unpack(&mut input, &package, "main", &root, &files)?;
+        crate::runtime::verify_osd(profile, &root)?;
         let code = std::fs::read_to_string(root.join(script))?;
         let missing = interface_missing(&code, &contract.interfaces);
         println!(

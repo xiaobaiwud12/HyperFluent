@@ -553,7 +553,7 @@ pub fn uninstall(
     let retained = parent.join(format!("{}-保留-{}", profile.version, std::process::id()));
     if apply {
         ensure!(!retained.try_exists()?, "保留目录已存在");
-        crate::progress::next("注销小米账号客户端登记");
+        crate::progress::next("移除托管的管家和账号组件登记");
         crate::runtime::clients(profile, "remove")?;
         let working = match fs::rename(&root, &retained) {
             Ok(()) => &retained,

@@ -70,26 +70,50 @@ pub(crate) fn verify_device_service(
     Ok([service, entry])
 }
 
+pub(crate) fn verify_osd(profile: Profile, root: &Path) -> Result<[std::fs::File; 2]> {
+    let utility = root.join("OSDUtility.exe");
+    let (osd, _) = trust::open_verified(&utility)?;
+    ensure!(
+        file_version(&utility)? == profile.version,
+        "小米屏幕提示组件版本不匹配"
+    );
+    let (launcher, _) = trust::open_verified(&root.join("OSDLauncher.exe"))?;
+    Ok([osd, launcher])
+}
+
 pub fn clients(profile: Profile, action: &str) -> Result<String> {
     ensure!(
         matches!(action, "status" | "register" | "remove"),
         "未知安装登记操作"
     );
     let root = managed(profile)?;
-    let system = crate::stage::system_directory()?;
-    let mut files = Vec::new();
+    let _service;
+    let _privacy;
     if action == "register" {
         verify(profile, &root)?;
         let service = root.join(r"MiService\MiService.exe");
-        files.push(trust::open_verified(&service)?);
+        _service = trust::open_verified(&service)?;
         ensure!(
             file_version(&service)? == profile.service,
             "账号服务版本不匹配"
         );
-        files.push(trust::open_verified(
-            &root.join(r"MiService\MiServicePrivacy.exe"),
-        )?);
+        _privacy = trust::open_verified(&root.join(r"MiService\MiServicePrivacy.exe"))?;
     }
+    client_records(profile, &root, action, profile.service)
+}
+
+pub(crate) fn register_manager(profile: Profile, root: &Path) -> Result<()> {
+    client_records(profile, root, "register", "")?;
+    Ok(())
+}
+
+fn client_records(
+    profile: Profile,
+    root: &Path,
+    action: &str,
+    account_version: &str,
+) -> Result<String> {
+    let system = crate::stage::system_directory()?;
     let output = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
         .current_dir(&system)
         .env(
@@ -97,7 +121,7 @@ pub fn clients(profile: Profile, action: &str) -> Result<String> {
             system.join(r"WindowsPowerShell\v1.0\Modules"),
         )
         .env("HF_RUNTIME_VERSION", profile.version)
-        .env("HF_ACCOUNT_VERSION", profile.service)
+        .env("HF_ACCOUNT_VERSION", account_version)
         .env("HF_MANAGED_ROOT", root)
         .env("HF_CLIENT_ACTION", action)
         .args([
