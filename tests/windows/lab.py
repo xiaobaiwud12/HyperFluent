@@ -1,0 +1,279 @@
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import time
+
+import pycdlib
+
+
+HERE = Path(__file__).resolve().parent
+
+
+def guest_script(name, serial):
+    script = (HERE / name).read_text(encoding="utf-8")
+    return script.replace("__LAB_SERIAL__", serial).encode("utf-8-sig")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def source_commit():
+    value = os.environ.get("HF_SOURCE_COMMIT")
+    if value:
+        return value
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=HERE.parents[1], text=True
+    ).strip()
+
+
+def write_receipt(target, settings, build, packages, guest_output):
+    assets = []
+    for extension in ("msi", "zip"):
+        path = packages / f"HyperFluent-{settings.version}-win-x64.{extension}"
+        assets.append({"name": path.name, "size": path.stat().st_size, "sha256": sha256(path)})
+    receipt = {
+        "schema": 1,
+        "status": "passed",
+        "phase": os.environ.get("HF_LAB_PHASE"),
+        "tag": os.environ.get("HF_RELEASE_TAG"),
+        "scenario": settings.scenario,
+        "version": settings.version,
+        "sourceCommit": source_commit(),
+        "sourceRunId": os.environ.get("HF_SOURCE_RUN_ID"),
+        "os": {"requested": settings.os, "build": build},
+        "guest": {"name": settings.name, "receipt": guest_output.splitlines()[-1]},
+        "runtime": settings.runtime,
+        "previous": sha256(Path(settings.previous)) if settings.previous else None,
+        "assets": assets,
+    }
+    (target / "acceptance-receipt.json").write_text(
+        json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def disc(output, label, files):
+    image = pycdlib.PyCdlib()
+    image.new(interchange_level=3, joliet=3, vol_ident=label)
+    for index, (name, content) in enumerate(files.items()):
+        entry = dict(iso_path=f"/DATA{index:04}.BIN;1", joliet_path="/" + name)
+        if isinstance(content, bytes):
+            image.add_fp(io.BytesIO(content), len(content), **entry)
+        else:
+            image.add_file(str(content), **entry)
+    image.write(str(output))
+    image.close()
+
+
+def prepare(settings, target):
+    if not settings.accept_evaluation_terms:
+        raise ValueError("Read and accept the Microsoft evaluation terms before provisioning")
+    source = Path(f"win{settings.os}.iso").resolve(strict=True)
+    password = secrets.token_hex(20) + "!Aa9"
+    answer = (HERE / "Unattend.xml").read_text(encoding="utf-8").replace("__LOCAL_PASSWORD__", password)
+    disc(target / "setup.iso", "HFSETUP", {
+        "Autounattend.xml": answer.encode(),
+        "Init.ps1": guest_script("Init.ps1", settings.serial),
+        "Boot.ps1": guest_script("Boot.ps1", settings.serial),
+    })
+    subprocess.run([settings.img, "create", "-f", "qcow2", str(target / "disk.qcow2"), "80G"], check=True)
+    shutil.copyfile("vars.fd", target / "vars.fd")
+    return [source, target / "setup.iso"]
+
+
+def launch(settings, target, discs):
+    cpu = settings.cpu or ("max" if settings.accel == "tcg" else
+                           "host,cet-ss=off" if settings.os == "10" and settings.accel == "whpx" else "host")
+    oem = settings.action == "run" and settings.scenario in ("takeover", "coexist", "device")
+    vendor, board = ("Xiaomi", "TM2420") if oem else ("QEMU", "HF-Board")
+    network = "user,model=e1000,restrict=on" if oem else "none"
+    command = [settings.exe, "-L", str(settings.share), "-machine", "q35", "-accel", settings.accel,
+               "-cpu", cpu, "-m", "6144", "-smp", "4",
+               "-display", "none", "-vga", "std", "-nic", network, "-qmp", "stdio", "-monitor", "none",
+               "-serial", "file:serial.log", "-smbios", f"type=1,manufacturer={vendor},product=HF-LAB,serial={settings.serial}",
+               "-smbios", f"type=2,manufacturer={vendor},product={board},serial=DisposableBoard",
+               "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={settings.share / 'edk2-x86_64-code.fd'}",
+               "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
+               "-drive", "file=disk.qcow2,format=qcow2,if=ide,index=0"]
+    for index, path in enumerate(discs, start=1):
+        command.extend(["-drive", f"file={path},format=raw,readonly=on,media=cdrom,if=ide,index={index}"])
+    if settings.action == "prepare":
+        command.extend(["-boot", "order=c,once=d"])
+    with (target / "qemu.log").open("wb") as errors, (target / "events.log").open("wb") as events:
+        with subprocess.Popen(command, cwd=target, stdin=subprocess.PIPE, stdout=events, bufsize=0,
+                              stderr=errors, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            def send(action, **arguments):
+                process.stdin.write(json.dumps(dict(execute=action, arguments=arguments)).encode() + b"\n")
+                process.stdin.flush()
+
+            try:
+                send("qmp_capabilities")
+                start = time.monotonic()
+                next_snapshot = 15
+                messages = ""
+                while process.poll() is None:
+                    elapsed = time.monotonic() - start
+                    if elapsed > settings.timeout:
+                        raise TimeoutError(f"Guest timeout after {settings.timeout}s")
+                    if (target / "stop").exists():
+                        raise InterruptedError("Requested stop")
+                    if (target / "serial.log").exists():
+                        current = (target / "serial.log").read_text(encoding="ascii", errors="replace")
+                        for line in current[len(messages):].splitlines():
+                            if line.startswith("HF "):
+                                print(line, flush=True)
+                        messages = current
+                        if "HF FAIL" in current:
+                            send("screendump", filename="failure.png", format="png")
+                            time.sleep(1)
+                            raise RuntimeError("Guest rejected the run")
+                    if settings.action == "prepare" and 2 < elapsed < 12:
+                        send("send-key", keys=[dict(type="qcode", data="spc")])
+                    if elapsed >= next_snapshot and "HF PASS " not in messages and "HF BASE READY " not in messages:
+                        send("screendump", filename="screen.png", format="png")
+                        next_snapshot = elapsed + 15
+                    time.sleep(0.7)
+                if process.returncode:
+                    raise RuntimeError(f"QEMU exited {process.returncode}: see {target / 'qemu.log'}")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+    events = [json.loads(line) for line in (target / "events.log").read_text().splitlines()]
+    if not any(event.get("event") == "SHUTDOWN" and event["data"]["reason"] == "guest-shutdown"
+               for event in events):
+        raise RuntimeError("Missing guest shutdown")
+    return (target / "serial.log").read_text(encoding="ascii", errors="replace")
+
+
+def check_base(settings):
+    base = Path(settings.base).resolve(strict=True)
+    messages = (base / "serial.log").read_text(encoding="ascii", errors="replace")
+    if (base / "ready").read_text(encoding="ascii") != settings.build or settings.ready not in messages.splitlines():
+        raise ValueError(f"Incorrect base guest {base.name}: expected {settings.ready}")
+    return base
+
+
+def run_checks(settings, target):
+    base = check_base(settings)
+    build = settings.build
+    packages = Path(settings.packages)
+    prefix = f"HyperFluent-{settings.version}-win-x64"
+    files = {
+        "Guest.ps1": guest_script("Guest.ps1", settings.serial),
+        "Ui.ps1": b"\xef\xbb\xbf" + (HERE / "Ui.ps1").read_bytes(),
+        "Runtime.ps1": b"\xef\xbb\xbf" + (HERE / "Runtime.ps1").read_bytes(),
+        "Pickers.ps1": b"\xef\xbb\xbf" + (HERE / "Pickers.ps1").read_bytes(),
+        "Version.txt": settings.version.encode("ascii"),
+        "Scenario.txt": settings.scenario.encode("ascii"),
+        "Candidate.msi": packages / (prefix + ".msi"),
+        "Candidate.zip": packages / (prefix + ".zip"),
+    }
+    if settings.scenario == "lifecycle":
+        files["Previous.msi"] = Path(settings.previous)
+    if settings.scenario == "update":
+        files["Previous.msi"] = Path(settings.previous)
+        files["Offline.dll"] = Path(settings.fixture)
+        files["Update.ps1"] = b"\xef\xbb\xbf" + (HERE / "Update.ps1").read_bytes()
+    settings.runtime = None
+    if settings.installer:
+        files["Xiaomi.exe"] = Path(settings.installer)
+        profiles = json.loads((HERE.parents[1] / "compatibility/runtimes.json").read_text(encoding="utf-8"))
+        settings.runtime = next(item["version"] for item in profiles if item["tier"] == settings.tier)
+        files["Runtime.txt"] = settings.runtime.encode()
+    if settings.redist:
+        files["VcRedist.exe"] = Path(settings.redist)
+    if settings.scenario == "coexist":
+        files["WebView.zip"] = Path(settings.webview)
+    disc(target / "test.iso", "HFTEST", files)
+    subprocess.run([settings.img, "create", "-f", "qcow2", "-F", "qcow2", "-b",
+                    str(base / "disk.qcow2"), str(target / "disk.qcow2")], check=True)
+    shutil.copyfile(base / "vars.fd", target / "vars.fd")
+    messages = launch(settings, target, [target / "test.iso"])
+    if "HF FAIL" in messages or messages.splitlines()[-1:] != [f"HF PASS {settings.scenario} {settings.version} {build}"]:
+        raise RuntimeError("Missing complete guest receipt")
+    write_receipt(target, settings, build, packages, messages)
+    if settings.discard:
+        (target / "test.iso").unlink()
+        (target / "disk.qcow2").unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["prepare", "check", "run"])
+    parser.add_argument("os", choices=["10", "11"])
+    parser.add_argument("--accept-evaluation-terms", action="store_true")
+    parser.add_argument("--accept-xiaomi-terms", action="store_true")
+    parser.add_argument("--accel", default="whpx" if os.name == "nt" else "kvm")
+    parser.add_argument("--cpu")
+    parser.add_argument("--timeout", type=int, default=2400)
+    parser.add_argument("--name")
+    parser.add_argument("--base")
+    parser.add_argument("--packages")
+    parser.add_argument("--previous")
+    parser.add_argument("--fixture")
+    parser.add_argument("--installer")
+    parser.add_argument("--tier", choices=["primary", "compatible"], default="primary")
+    parser.add_argument("--discard", action="store_true")
+    parser.add_argument("--redist")
+    parser.add_argument("--webview")
+    parser.add_argument("--version")
+    parser.add_argument("--scenario", choices=["lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover", "coexist", "update"], default="lifecycle")
+    settings = parser.parse_args()
+    # The OEM device service needs the separator. Boot and Guest must agree on one exact ID.
+    settings.serial = "HyperFluent/Disposable" if settings.scenario == "device" else "HyperFluentDisposable"
+    settings.build = "19044" if settings.os == "10" else "26100"
+    settings.ready = f"HF BASE READY {settings.build}" + (" device" if settings.scenario == "device" else "")
+    if settings.action == "check":
+        if not settings.base:
+            parser.error("check requires --base")
+        check_base(settings)
+        return
+    if not settings.name:
+        parser.error("prepare and run require --name")
+    if settings.action == "run":
+        required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
+        if settings.scenario in ("lifecycle", "update"):
+            required["--previous"] = settings.previous
+        if settings.scenario == "update":
+            required["--fixture"] = settings.fixture
+        if settings.scenario in ("managed", "account", "device", "takeover", "coexist"):
+            required["--installer"] = settings.installer
+            required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
+        if settings.scenario == "coexist":
+            required["--webview"] = settings.webview
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            raise ValueError("Missing required arguments: " + ", ".join(missing))
+    settings.exe = Path("qemu/qemu-system-x86_64.exe").resolve(strict=True)
+    settings.img = Path("qemu/qemu-img.exe").resolve(strict=True)
+    settings.share = Path("qemu/share").resolve(strict=True)
+    target = Path(settings.name).resolve()
+    if target.parent != Path.cwd() or target.exists():
+        raise ValueError("Choose a new lab subdirectory")
+    target.mkdir()
+    if settings.action == "prepare":
+        discs = prepare(settings, target)
+        try:
+            messages = launch(settings, target, discs)
+        finally:
+            (target / "setup.iso").unlink()
+        if settings.ready not in messages.splitlines():
+            raise RuntimeError(f"Expected Windows setup receipt: {settings.ready}")
+        (target / "ready").write_text(settings.build, encoding="ascii")
+    else:
+        run_checks(settings, target)
+
+
+if __name__ == "__main__":
+    main()
