@@ -7,10 +7,10 @@ namespace HyperFluent.Desktop;
 
 public sealed partial class MainWindow
 {
-    private const string LocalMode = "仅本地功能";
-    private const string StandaloneMode = "独立部署";
-    private const string TakeoverMode = "接管互联";
-    private const string CoexistMode = "与原版共存";
+    private const string LocalMode = DesktopLaunch.LocalMode;
+    private const string StandaloneMode = DesktopLaunch.StandaloneMode;
+    private const string TakeoverMode = DesktopLaunch.TakeoverMode;
+    private const string CoexistMode = DesktopLaunch.CoexistMode;
     private enum SetupStep { Environment, Mode, Source, Features, Plan, Account, Finish }
     private static readonly (string Title, string Icon)[] SetupPages =
     [
@@ -60,6 +60,7 @@ public sealed partial class MainWindow
     private void SetLocalView(bool local)
     {
         localView = local;
+        if (local) DeviceServiceLink.Visibility = Visibility.Collapsed;
         var visibility = local ? Visibility.Collapsed : Visibility.Visible;
         HomeNav.Visibility = ComputerNav.Visibility = DevicesNav.Visibility = FeaturesNav.Visibility = RuntimeNav.Visibility = visibility;
         AccountHeading.Visibility = AccountCard.Visibility = FeatureManagement.Visibility = visibility;
@@ -69,6 +70,9 @@ public sealed partial class MainWindow
 
     private void ShowSetup(string[] arguments)
     {
+        DeviceOffer.IsOpen = false;
+        checkDeviceUpgrade = false;
+        deviceReviewRequested = false;
         setupArguments = arguments;
         Nav.Visibility = Visibility.Collapsed;
         SetupView.Visibility = Visibility.Visible;
@@ -328,7 +332,9 @@ public sealed partial class MainWindow
                             if (manager.Services["MiDeviceService"] == "missing" && XiaomiModes.DetectModel() is { } model)
                             {
                                 if (RuntimePresent)
-                                    Note("如需性能档位和原厂热键提示，可在「组件 → 系统服务」中补装小米设备服务，无需重新部署。");
+                                    Note(RuntimeProfile.For(ManagerRuntime.Version).SupportsModel(model)
+                                        ? "如需性能档位和原厂热键提示，可在「组件 → 系统服务」中补装小米设备服务，无需重新部署。"
+                                        : $"此版本未列出 {model}，不安装小米设备服务。");
                                 else
                                 {
                                     setupPackage ??= await PrepareInstaller(setup.Source, this);
@@ -621,6 +627,7 @@ public sealed partial class MainWindow
             Registry.SetValue(Preferences, "KeepRunning", 1);
             background = true;
         }
+        CompleteDeviceGuide();
         Registry.SetValue(Preferences, "SetupMode", setup.Mode);
         if (!LocalSetup) Registry.SetValue(Preferences, "RuntimeVersion", ManagerRuntime.Version);
         using var preferences = Registry.CurrentUser.OpenSubKey(PreferencesPath, writable: true)!;
