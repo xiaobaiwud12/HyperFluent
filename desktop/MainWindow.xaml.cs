@@ -117,10 +117,12 @@ public sealed partial class MainWindow : Window
             deviceReviewRequested = launch.OpensMain && checkDeviceUpgrade;
             if (quick) return;
             await manager.ConnectAsync();
+            if (ExitPending) return;
             UpdateFnKWatcher();
             try { await RegisterDefaultExtension(startup); }
             catch (Exception error) when (IsOperationError(error))
             {
+                if (ExitPending) return;
                 if (startup) ShowToast(null, "warning", "互传右键菜单未更新", "点击查看 Windows 集成设置。", 6, () =>
                 {
                     Reopen([], false);
@@ -128,13 +130,14 @@ public sealed partial class MainWindow : Window
                 });
                 else Show($"互传右键菜单未更新 · {error.Message}", InfoBarSeverity.Warning);
             }
+            if (ExitPending) return;
             if (!startup)
             {
                 if (pinned == null || mode == null) CompleteDeviceGuide();
                 if (pinned == null) Registry.SetValue(Preferences, "RuntimeVersion", ManagerRuntime.Version);
                 if (mode == null) Registry.SetValue(Preferences, "SetupMode", manager.ManagedRuntime ? StandaloneMode : TakeoverMode);
                 await StartLoginShare();
-                _ = LoadRunningProfile();
+                if (!ExitPending) _ = LoadRunningProfile();
             }
             else if (manager.AwaitingAutomaticServices())
             {
@@ -143,6 +146,7 @@ public sealed partial class MainWindow : Window
             }
             else await StartLoginShare();
         });
+        if (ExitPending) return;
         if (quick && !configure)
         {
             if (Notice.IsOpen) Activate();
@@ -230,8 +234,10 @@ public sealed partial class MainWindow : Window
             RefreshSendTo();
             RefreshExtension();
             if (StartupSettings.IsExpanded) await LoadStartup();
+            if (ExitPending) return;
             if (manager.Ready && manager.ProcessStatus(@"MiSmartShare\MiSmartShareHost") == "运行中")
                 await ReadAccountDevices();
+            if (ExitPending) return;
             _ = LoadProfileForDisplay();
             if (FeatureManagement.IsExpanded && Settings.Visibility == Visibility.Visible)
                 await ReadFeatures();
@@ -287,6 +293,7 @@ public sealed partial class MainWindow : Window
     private async Task Execute(Func<Task> operation, bool passive = false,
         [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
+        if (ExitPending) return;
         if (Busy.IsActive)
         {
             Show("上一项操作尚未完成，请稍后操作。", InfoBarSeverity.Warning);
@@ -309,49 +316,64 @@ public sealed partial class MainWindow : Window
         try
         {
             await operation();
+            if (ExitPending) return;
             if (!Configuring && !wasListening && manager.Listening && AppWindow.IsVisible && Home.Visibility == Visibility.Visible && !loadPending)
             {
                 await LoadTasks();
+                if (ExitPending) return;
                 await ReadFeatures(overview: true);
             }
         }
         catch (OperationCanceledException error)
         {
+            if (ExitPending) return;
             lastFailure = (Configuring ? $"初始配置 · {setup.Step}" : caller, DiagnosticReport.Describe(error));
             Show("互联响应超时。请先查询当前状态，避免重复操作。", InfoBarSeverity.Warning);
         }
         catch (Exception error) when (IsOperationError(error))
         {
+            if (quitting) return;
             lastFailure = (Configuring ? $"初始配置 · {setup.Step}" : caller, DiagnosticReport.Describe(error));
             Show(string.IsNullOrWhiteSpace(error.Message) ? $"操作未完成（0x{error.HResult:X8}）。" : error.Message, InfoBarSeverity.Error);
         }
         finally
         {
-            if (SetupBusy.Visibility == Visibility.Visible)
-            {
-                SetupBusy.Visibility = Visibility.Collapsed;
-                manager.ReportStep = null;
-                SetupScroll.IsEnabled = SetupBack.IsEnabled = SetupNext.IsEnabled = true;
-            }
-            Body.IsHitTestVisible = quickBody.IsHitTestVisible = true;
-            if (!passive) UpdateDashboard();
-            Busy.IsActive = false;
-            DeviceOfferAction.IsEnabled = true;
-            if (maintenanceRequested)
+            manager.ReportStep = null;
+            // A pending exit still needs Busy released. Closed has already torn down the controls.
+            if (!windowClosed) CompleteOperation(passive);
+        }
+    }
+
+    private void CompleteOperation(bool passive)
+    {
+        if (SetupBusy.Visibility == Visibility.Visible)
+        {
+            SetupBusy.Visibility = Visibility.Collapsed;
+            SetupScroll.IsEnabled = SetupBack.IsEnabled = SetupNext.IsEnabled = true;
+        }
+        Body.IsHitTestVisible = quickBody.IsHitTestVisible = true;
+        if (!passive && !ExitPending) UpdateDashboard();
+        Busy.IsActive = false;
+        DeviceOfferAction.IsEnabled = true;
+        if (quitting) return;
+        if (maintenanceRequested)
+        {
+            DispatcherQueue.TryEnqueue(() =>
             {
                 maintenanceRequested = false;
-                DispatcherQueue.TryEnqueue(ExitForMaintenance);
-            }
-            if (dismissInactiveQuick) DispatcherQueue.TryEnqueue(DismissInactiveQuick);
-            if (toolClient is { HasExited: true }) ResumeAfterTools();
-            else if (pendingFiles is { } selection)
-            {
-                pendingFiles = null;
-                ShowQuickWindow(selection);
-            }
-            else if (loadPending) LoadSelectedPage();
-            else if (deviceReviewRequested) ReviewDeviceUpgrade();
+                ExitForMaintenance();
+            });
+            return;
         }
+        if (dismissInactiveQuick) DispatcherQueue.TryEnqueue(DismissInactiveQuick);
+        if (toolClient is { HasExited: true }) ResumeAfterTools();
+        else if (pendingFiles is { } selection)
+        {
+            pendingFiles = null;
+            ShowQuickWindow(selection);
+        }
+        else if (loadPending) LoadSelectedPage();
+        else if (deviceReviewRequested) ReviewDeviceUpgrade();
     }
 
     private void UpdateDashboard()

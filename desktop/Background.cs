@@ -32,6 +32,8 @@ public sealed partial class MainWindow
     private bool background;
     private bool loginSession;
     private bool quitting;
+    private bool windowClosed;
+    private bool ExitPending => quitting || maintenanceRequested;
     private SendSelection? pendingFiles;
 
     private static bool EventFlag(JsonElement data, string key) => data.TryGetProperty(key, out var value) &&
@@ -242,8 +244,9 @@ public sealed partial class MainWindow
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) =>
         {
-            setupPackage?.Dispose();
             quitting = true;
+            windowClosed = true;
+            setupPackage?.Dispose();
             SystemEvents.PowerModeChanged -= PowerChanged;
             StopSharePower();
             ResetRadios();
@@ -469,12 +472,13 @@ public sealed partial class MainWindow
         };
         manager.EventError += error => queue.TryEnqueue(() =>
         {
+            if (quitting) return;
             Show($"互联回调异常 · {error}", InfoBarSeverity.Warning);
             if (!AppWindow.IsVisible) ShowToast(null, "connection", "互联回调异常", error, 5, ViewComponents);
         });
         manager.HostExited += code => queue.TryEnqueue(() =>
         {
-            if (manager.OwnsHost) return;
+            if (quitting || manager.OwnsHost) return;
             StopSharePower();
             ResetRadios();
             Interlocked.Increment(ref powerNoticeVersion);
@@ -569,7 +573,7 @@ public sealed partial class MainWindow
 
     private async void CheckLoginServices(object? sender, object args)
     {
-        if (Busy.IsActive) return;
+        if (ExitPending || Busy.IsActive) return;
         if (manager.Listening)
         {
             loginWait.Stop();
@@ -583,11 +587,12 @@ public sealed partial class MainWindow
                 && !manager.AutomaticServicesReady();
             if (waiting) return;
             await manager.RefreshServicesAsync();
+            if (ExitPending) return;
             if (manager.AwaitingAutomaticServices())
                 throw new InvalidOperationException("等待互联服务启动超时，请在「组件」中检查服务状态。");
             await StartLoginShare();
         }, passive: true);
-        if (waiting || quitting) return;
+        if (waiting || ExitPending) return;
         loginWait.Stop();
         UpdateDashboard();
         FinishLogin();
@@ -618,7 +623,7 @@ public sealed partial class MainWindow
 
     internal void Reopen(string[] arguments, bool refreshHome = true)
     {
-        if (arguments is ["--background"]) return;
+        if (ExitPending || arguments is ["--background"]) return;
         if (Configuring)
         {
             if (arguments.Length > 0) setupArguments = arguments;
@@ -670,7 +675,7 @@ public sealed partial class MainWindow
 
     private void ReceiveEvent(string method, Incoming? request, JsonElement? devices, TransferUpdate? update)
     {
-        if (!manager.OwnsHost) return;
+        if (quitting || !manager.OwnsHost) return;
         if (method == "smartshare.connection.event.deviceListGetResult")
             liveConnections = devices;
         else if (devices.HasValue)
@@ -729,7 +734,7 @@ public sealed partial class MainWindow
 
     private async void RefreshChanges(object? sender, object args)
     {
-        if (Busy.IsActive || refreshHardware && fnKInput.Busy) return;
+        if (ExitPending || Busy.IsActive || refreshHardware && fnKInput.Busy) return;
         changes.Stop();
         bool reloadHardware = refreshHardware && HardwareVisible;
         refreshHardware = false;
