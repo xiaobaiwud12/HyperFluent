@@ -717,7 +717,7 @@ public sealed partial class MainWindow
 
     private async void RefreshChanges(object? sender, object args)
     {
-        if (Busy.IsActive) return;
+        if (Busy.IsActive || refreshHardware && fnKInput.Busy) return;
         changes.Stop();
         bool reloadHardware = refreshHardware && HardwareVisible;
         refreshHardware = false;

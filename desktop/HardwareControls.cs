@@ -67,12 +67,11 @@ public sealed partial class MainWindow
     private async Task HandleFnKAsync(XiaomiFnKWatcher source, XiaomiFnKEventKind kind, long timestamp)
     {
         bool Current() => source == fnKWatcher && ListenForFnK;
-        bool CanSwitch() => Current() && manager.ProcessStatus("XiaomiPCManager") == "未运行" &&
+        bool CanSwitch() => Current() && !Busy.IsActive && manager.ProcessStatus("XiaomiPCManager") == "未运行" &&
             manager.ProcessStatus("XiaomiPCManager2") == "未运行";
         if (!Current()) return;
         if (kind == XiaomiFnKEventKind.ModeChanged)
         {
-            if (fnKInput.Busy) return;
             RequestHardwareRefresh();
             return;
         }
@@ -238,6 +237,7 @@ public sealed partial class MainWindow
         {
             if (plugin is XiaomiModes xiaomi)
             {
+                if (fnKInput.Busy) throw new InvalidOperationException("Fn+K 正在切换性能档位，请等待切换完成。");
                 if (value == state.Current) return;
                 if (await xiaomi.NeedsPowerSaveConfirmationAsync(value) && !await ConfirmPowerSave(grid.XamlRoot)) return;
             }

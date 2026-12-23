@@ -36,8 +36,10 @@ internal sealed class XiaomiModes(ManagerRuntime manager, string? model) : IHard
     internal static async Task<int> ReadModeAsync(ManagerRuntime manager)
     {
         if (!manager.Ready) await manager.ConnectAsync();
-        if (manager.ManagedRuntime && manager.Services["MiDeviceService"] is not ("running" or "external"))
-            throw new InvalidOperationException("请在「组件 → 系统服务」中启用小米设备服务（MiDeviceService），再使用性能档位。");
+        if (manager.Services["MiDeviceService"] is not ("running" or "external"))
+            throw new InvalidOperationException(manager.ManagedRuntime
+                ? "请在「组件 → 系统服务」中启用小米设备服务（MiDeviceService），再使用性能档位。"
+                : "请在原版管家中检查小米设备服务（MiDeviceService），再使用性能档位。");
         var value = (await manager.BusinessAsync("get_workLoad_mode", new { })).GetProperty("mode");
         if (!int.TryParse(value.ToString(), out int mode) || mode is not (0 or 1 or 2 or 3 or 10 or 11))
             throw new InvalidDataException("原厂业务宿主返回了未知的性能档位。");

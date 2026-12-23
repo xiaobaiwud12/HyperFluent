@@ -163,11 +163,11 @@ internal static class Program
             TaskCompletionSource ready = new();
             manager.WaitForHost = ready.Task;
             var pending = input.PressAsync(50, modes, () => owner);
-            Require(!pending.IsCompleted && manager.Calls.Count == 1, "first press not waiting");
+            Require(input.Busy && !pending.IsCompleted && manager.Calls.Count == 1, "first press not waiting");
             Require(await input.PressAsync(600, modes, () => owner) == null && manager.Calls.Count == 1, "concurrent write");
             owner = false;
             ready.SetResult();
-            Require(await pending == null && manager.RequestedMode == null, "write after handoff");
+            Require(await pending == null && !input.Busy && manager.RequestedMode == null, "write or lock after handoff");
         });
         await RunAsync("Fn+K enforces turbo power checks before writing", async () =>
         {
@@ -223,10 +223,19 @@ internal static class Program
             Require(error.Message.Contains("MiDeviceService"), error.Message);
             Require(manager.Calls.Count == 0, "service gate ran after host calls");
         });
+        await RunAsync("takeover with missing device service points to original manager before calling host", async () =>
+        {
+            ManagerRuntime manager = ModeManager("2");
+            manager.ManagedRuntime = false;
+            manager.Services["MiDeviceService"] = "missing";
+            Exception error = await Capture(() => XiaomiModes.ReadModeAsync(manager));
+            Require(error is InvalidOperationException && error.Message.Contains("原版管家") &&
+                error.Message.Contains("MiDeviceService") && manager.Calls.Count == 0, error.Message);
+        });
         await RunAsync("external service satisfies the gate", async () =>
         {
             ManagerRuntime manager = ModeManager("2");
-            manager.ManagedRuntime = true;
+            manager.ManagedRuntime = false;
             manager.Services["MiDeviceService"] = "external";
             int current = await XiaomiModes.ReadModeAsync(manager);
             Require(current == 2, $"external service returned {current}");
