@@ -15,8 +15,9 @@ public sealed partial class MainWindow
         var report = new DiagnosticReport(DesktopVersion, InstalledApp, Environment.OSVersion.Version,
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ConfiguredMode, ManagerRuntime.Version,
             Directory.Exists(ManagerRuntime.Managed), ManagerRuntime.HasOfficialClient, manager.Listening, XiaomiModes.DetectModel());
+        int index = 0;
         foreach (var item in pluginCatalog.Records)
-            report.Plugin(item.Bundled, item.Manifest.Version, item.Enabled, item.Error != null);
+            report.Plugin(item.Bundled, item.Manifest.Version, item.Enabled, item.Error != null, ++index);
         if (lastFailure is { } failure) report.Error($"本次运行最近错误 · {failure.Stage}", failure.Error);
         try
         {

@@ -11,7 +11,7 @@ foreach (string secret in sensitive)
     report.Service(secret, secret);
     report.Service("MiService", secret);
     report.Driver("camera-drivers", secret);
-    report.Plugin(false, secret, false, true);
+    report.Plugin(false, secret, false, true, 1);
     report.Error("操作", DiagnosticReport.Describe(new IOException(secret)));
     foreach (var (error, reason) in new (Exception, string)[]
     {
@@ -41,8 +41,15 @@ if (!known.Markdown().Contains("登记并启动小米账号服务 · 退出码 1
 known.Service("MiService", "external");
 known.Service("MAFSvr", "running");
 known.Driver("pad-drivers", "pending");
-known.Plugin(true, "0.1.0", true, false);
+known.Plugin(true, "0.1.0", true, false, 1);
 known.Error("选择文件", DiagnosticReport.Describe(new UnauthorizedAccessException("private")));
 foreach (var expected in new[] { "独立部署", "TM2420", "外部", "托管 · running", "待重启：是", "0.1.0", "权限不足", "0x80070005" })
     if (!known.Markdown().Contains(expected)) throw new InvalidDataException($"Missing {expected}");
+known.Plugin(false, "0.1.0", false, true, 2);
+if (!known.Markdown().Contains("随附插件 1：0.1.0 · 已加载") || !known.Markdown().Contains("本地插件 2：0.1.0 · 加载失败"))
+    throw new InvalidDataException("Plugin list order or status missing");
+var coexist = new DiagnosticReport(new Version(1, 2, 3), true, new Version(10, 0, 26100), false, "与原版共存",
+    RuntimeProfile.Primary.Version, false, true, false, null).Markdown();
+if (!coexist.Contains("与原版共存 · 互联事件监听：由原版管家负责") || !coexist.Contains(" · 原版") || coexist.Contains("托管目录"))
+    throw new InvalidDataException("Coexistence must not imply a managed installation or listener");
 Console.WriteLine($"PASS diagnostics: {sensitive.Length} private inputs, ownership, restart and error details");

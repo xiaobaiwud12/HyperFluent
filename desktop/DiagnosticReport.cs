@@ -23,15 +23,15 @@ internal sealed class DiagnosticReport
         };
         text.AppendLine($"- 版本：{app.ToString(3)} · {(installed ? "MSI" : "ZIP / 非安装目录")}")
             .AppendLine($"- Windows：{windows} · {(elevated ? "管理员" : "普通权限")}")
-            .AppendLine($"- 运行方式：{deployment} · 互联事件监听：{(listening ? "是" : "否")}")
+            .AppendLine($"- 运行方式：{deployment} · 互联事件监听：{(listening ? "HyperFluent" : deployment == "与原版共存" ? "由原版管家负责" : "否")}")
             .AppendLine($"- 目标运行时：{RuntimeProfile.For(runtime).Version} · {origin}")
             .AppendLine($"- 机型：{machine}");
     }
 
-    internal void Plugin(bool bundled, string version, bool enabled, bool failed)
+    internal void Plugin(bool bundled, string version, bool enabled, bool failed, int index)
     {
         string display = Regex.IsMatch(version, @"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z") ? version : "未知版本";
-        text.AppendLine($"- {(bundled ? "随附" : "本地")}插件：{display} · {(failed ? "加载失败" : enabled ? "已加载" : "已禁用")}");
+        text.AppendLine($"- {(bundled ? "随附" : "本地")}插件 {index}：{display} · {(failed ? "加载失败" : enabled ? "已加载" : "已禁用")}");
     }
 
     internal void Service(string name, string state)
