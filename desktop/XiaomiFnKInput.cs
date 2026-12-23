@@ -11,6 +11,10 @@ internal sealed class XiaomiFnKInput
 {
     private long nextAllowed;
     private bool switching;
+    internal bool Busy => switching;
+
+    internal static bool ShouldListen(bool quitting, bool configuring, bool localView, bool ready, bool officialHost, bool identified) =>
+        !quitting && !configuring && !localView && ready && !officialHost && identified;
 
     internal static XiaomiFnKEventKind Classify(ReadOnlySpan<byte> detail) => detail switch
     {

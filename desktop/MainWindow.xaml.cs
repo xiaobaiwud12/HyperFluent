@@ -113,6 +113,7 @@ public sealed partial class MainWindow : Window
             }
             if (quick) return;
             await manager.ConnectAsync();
+            UpdateFnKWatcher();
             try { await RegisterDefaultExtension(startup); }
             catch (Exception error) when (IsOperationError(error))
             {

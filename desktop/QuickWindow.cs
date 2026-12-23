@@ -194,6 +194,7 @@ public sealed partial class MainWindow
         await Execute(async () =>
         {
             if (!manager.Ready) await manager.ConnectAsync();
+            UpdateFnKWatcher();
             if (current != quickWindow) return;
             if (selection.Png == null) CheckFiles(selection.Paths);
             selection.ShowSummary(icon, detail);

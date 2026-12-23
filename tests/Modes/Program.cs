@@ -73,6 +73,16 @@ internal static class Program
             Require(XiaomiFnKInput.Classify([0x01, 0x16]) == XiaomiFnKEventKind.None, "short mode event was accepted");
             Require(XiaomiFnKInput.Classify([0x02, 0x28, 0x01]) == XiaomiFnKEventKind.None, "unrelated event was accepted");
         });
+        Run("Fn+K listener follows the runtime lifecycle gate", () =>
+        {
+            Require(XiaomiFnKInput.ShouldListen(false, false, false, true, false, true), "normal independent runtime was rejected");
+            Require(!XiaomiFnKInput.ShouldListen(true, false, false, true, false, true), "quitting runtime listened");
+            Require(!XiaomiFnKInput.ShouldListen(false, true, false, true, false, true), "configuration listened");
+            Require(!XiaomiFnKInput.ShouldListen(false, false, true, true, false, true), "local mode listened");
+            Require(!XiaomiFnKInput.ShouldListen(false, false, false, false, false, true), "unconnected runtime listened");
+            Require(!XiaomiFnKInput.ShouldListen(false, false, false, true, true, true), "official host listened");
+            Require(!XiaomiFnKInput.ShouldListen(false, false, false, true, false, false), "unidentified machine listened");
+        });
         Run("Fn+K cycles only through the current choices", () =>
         {
             var choices = new[] { new HardwareOption(11, "省电"), new HardwareOption(10, "智能"), new HardwareOption(2, "极速") };

@@ -16,16 +16,23 @@ public sealed partial class MainWindow
     private readonly XiaomiFnKInput fnKInput = new();
     private XiaomiFnKWatcher? fnKWatcher;
     private bool fnKRequested;
-    private bool ListenForFnK => !quitting && !Configuring && !localView && manager.Ready &&
-        !manager.UseOfficialHost && xiaomiModes.Identified;
+    private bool fnKDisabled;
+    private bool ListenForFnK => XiaomiFnKInput.ShouldListen(quitting, Configuring, localView, manager.Ready,
+        manager.UseOfficialHost, xiaomiModes.Identified);
     private bool HardwareVisible => !Configuring && (AppWindow.IsVisible && HardwareRows.Visibility == Visibility.Visible ||
         quickWindow != null && quickFiles == null && quickPage is "home" or "hardware");
 
     private void UpdateFnKWatcher()
     {
-        if (fnKRequested == ListenForFnK) return;
-        fnKRequested = ListenForFnK;
-        if (!fnKRequested)
+        bool listen = ListenForFnK;
+        if (!listen)
+        {
+            fnKDisabled = false;
+            if (!fnKRequested) return;
+        }
+        else if (fnKRequested || fnKDisabled) return;
+        fnKRequested = listen;
+        if (!listen)
         {
             StopFnKWatcher();
             return;
@@ -39,6 +46,7 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (IsOperationError(error))
         {
+            fnKDisabled = true;
             fnKRequested = false;
             StopFnKWatcher();
             lastFailure = ("Fn+K 监听", DiagnosticReport.Describe(error));
@@ -64,6 +72,7 @@ public sealed partial class MainWindow
         if (!Current()) return;
         if (kind == XiaomiFnKEventKind.ModeChanged)
         {
+            if (fnKInput.Busy) return;
             RequestHardwareRefresh();
             return;
         }

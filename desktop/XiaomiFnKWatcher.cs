@@ -10,7 +10,7 @@ internal sealed class XiaomiFnKWatcher : IDisposable
     {
         watcher.EventArrived += (_, args) =>
         {
-            if (args.NewEvent["EventDetail"] is not byte[] detail) return;
+            if (args.NewEvent.Properties["EventDetail"]?.Value is not byte[] detail) return;
             var kind = XiaomiFnKInput.Classify(detail);
             if (kind != XiaomiFnKEventKind.None) notify(this, kind, Environment.TickCount64);
         };
