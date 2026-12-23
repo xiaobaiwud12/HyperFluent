@@ -1,4 +1,5 @@
 #requires -Version 7.3
+[CmdletBinding(DefaultParameterSetName='Full')]
 param(
     [Parameter(Mandatory)][ValidateSet('candidate','published')][string]$Phase,
     [Parameter(Mandatory)][string]$Lab,
@@ -6,17 +7,26 @@ param(
     [Parameter(Mandatory)][string]$Manifest,
     [Parameter(Mandatory)]$Baseline,
     [Parameter(Mandatory)][ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$')][string]$Tag,
-    [Parameter(Mandatory)][string]$Output,
+    [Parameter(Mandatory,ParameterSetName='Full')][string]$Output,
     $Verification,
-    [switch]$AcceptXiaomiTerms
+    [switch]$AcceptXiaomiTerms,
+    [Parameter(Mandatory,ParameterSetName='PreRun')][string]$BaseKey
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/Acceptance.ps1"
+$preRun = $PSCmdlet.ParameterSetName -eq 'PreRun'
+$cases = @(Get-LabCases $Phase)
+if ($preRun) {
+    if ($Phase -cne 'candidate') { throw 'BaseKey is only available for candidate pre-runs' }
+    $cases = @($cases | Where-Object baseKey -ceq $BaseKey)
+    if (!$cases.Count) { throw "No candidate cases for baseKey: $BaseKey" }
+} else {
+    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+}
 $root = (Get-Item -LiteralPath $Lab).FullName
 $packagesPath = (Get-Item -LiteralPath $Packages).FullName
-$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $build = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 $commit = git -C "$PSScriptRoot/.." rev-parse HEAD
 & "$PSScriptRoot/Verify-ReleaseAssets.ps1" $packagesPath $Manifest $build.version $build.sourceRunId $commit $build.sourceAttempt
@@ -28,29 +38,23 @@ $windows = Join-Path $PSScriptRoot '../tests/windows'
 $python = Join-Path $root 'py/Scripts/python.exe'
 $prefix = Get-LabPrefix $build $Phase $Tag $Verification
 $fixture = Join-Path $root "update-$($build.sourceRunId)-$($build.sourceAttempt)-$($Baseline.version).dll"
-$original = $env:HF_SOURCE_COMMIT, $env:HF_SOURCE_RUN_ID, $env:HF_SOURCE_ATTEMPT, $env:HF_LAB_PHASE, $env:HF_RELEASE_TAG
 Push-Location $root
 try {
-    $cases = @(Get-LabCases $Phase)
     foreach ($case in $cases | Sort-Object -Property baseKey -Unique) {
         $base = $settings.bases.($case.baseKey)
         if (!$base) { throw "Missing inputs.json bases.$($case.baseKey)" }
         & $python "$windows/lab.py" check $case.os --base $base --scenario $case.scenario
     }
-    $env:HF_SOURCE_COMMIT = $commit
-    $env:HF_SOURCE_RUN_ID = $build.sourceRunId
-    $env:HF_SOURCE_ATTEMPT = $build.sourceAttempt
-    $env:HF_LAB_PHASE = $Phase
-    $env:HF_RELEASE_TAG = $Tag
     $inputsByVersion = $settings.installers
     $upstream = @()
     if ($Phase -eq 'candidate') {
         foreach ($profile in Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json) {
-            & "$PSScriptRoot/Check-Upstream.ps1" -Installer $inputsByVersion.($profile.version) -Version $profile.version
+            if ($preRun -and $profile.version -cnotin $cases.runtime) { continue }
+            pwsh -NoProfile -File "$PSScriptRoot/Check-Upstream.ps1" -Installer $inputsByVersion.($profile.version) -Version $profile.version
             $upstream += $profile.version
         }
     }
-    if (!(Test-Path -LiteralPath $fixture)) {
+    if ($cases.scenario -contains 'update' -and !(Test-Path -LiteralPath $fixture)) {
         & "$windows/Build-UpdateFixture.ps1" -Previous $Baseline.version -Output $fixture
     }
     $guests = @()
@@ -61,16 +65,31 @@ try {
             $arguments = @("$windows/lab.py",'run',$test.os,'--name',$name,'--base',$settings.bases.($test.baseKey),
                 '--packages',$packagesPath,'--version',$build.version,'--scenario',$test.scenario,'--discard')
             $arguments += @(Get-LabInputArguments $test $settings $previous.FullName $fixture $Baseline)
-            & $python @arguments
+            # Pass receipt identity to this guest runner only.
+            $start = [Diagnostics.ProcessStartInfo]::new($python)
+            $start.WorkingDirectory = $root
+            $start.Environment['HF_SOURCE_COMMIT'] = $commit
+            $start.Environment['HF_SOURCE_RUN_ID'] = $build.sourceRunId
+            $start.Environment['HF_SOURCE_ATTEMPT'] = $build.sourceAttempt
+            $start.Environment['HF_LAB_PHASE'] = $Phase
+            $start.Environment['HF_RELEASE_TAG'] = $Tag
+            foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+            $runner = [Diagnostics.Process]::Start($start)
+            try {
+                $runner.WaitForExit()
+                if ($runner.ExitCode) { throw "Guest failed: $name (exit $($runner.ExitCode))" }
+            } finally { $runner.Dispose() }
         }
         $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
         Assert-GuestReceipt $test $result $build $Baseline.digest $Tag $Verification
+        Write-Host "Verified $name"
+        if ($preRun) { continue }
         $guests += [ordered]@{
             key=$test.key; baseKey=$result.guest.baseKey; name=$result.guest.name; runtime=$result.runtime; receipt=$result.guest.receipt
             previous=$result.previous; completedAt=$result.completedAt
         }
-        Write-Host "Verified $name"
     }
+    if ($preRun) { return }
     $record = [ordered]@{
         schema=2; status='passed'; phase=$Phase; tag=$Tag; sourceCommit=$commit; sourceRunId=$build.sourceRunId
         sourceAttempt=$build.sourceAttempt; createdAt=$build.createdAt; completedAt=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -87,5 +106,4 @@ try {
 }
 finally {
     Pop-Location
-    $env:HF_SOURCE_COMMIT, $env:HF_SOURCE_RUN_ID, $env:HF_SOURCE_ATTEMPT, $env:HF_LAB_PHASE, $env:HF_RELEASE_TAG = $original
 }

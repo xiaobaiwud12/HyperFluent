@@ -64,6 +64,25 @@ Win10 的两个独立部署用例从同一张 `10` 普通盘分别新建覆盖�
 
 `release` 环境限定 main。`HF_LAB_CANDIDATE` 保存通过后的最小汇总，`HF_LAB_STABLE` 仅在公开 RC 复验通过后写入。推荐保留的公开证据是工作流链接、标签、版本、提交及脱敏结果。完整原包、路径、虚拟盘、串口和账号材料留在本地。正式晋升另行授权；`-Promote` 会触发正式版，必须核准已通过公开复验的同一 RC。
 
+### 按基础盘预跑候选
+
+在干净的冻结 main 上，使用已核准的 CI 目录和同一 RC 标签。下例的 `$runId`、`$attempt` 为该构建的运行 ID 和尝试号。`-BaseKey` 一次指定一个基础盘键（`10`、`10-oem`、`11`、`11-oem`、`11-device`），仅适用于 `candidate`，与 `-Output` 互斥。
+
+```powershell
+. ./eng/Acceptance.ps1
+$repo = 'xiaobaiwud12/HyperFluent'
+$tag = 'v0.6.4-rc.1'
+$packages = Join-Path $Lab "$tag/ci-$runId-$attempt"
+$manifest = Join-Path $packages 'release-manifest.json'
+Assert-RemoteMain $repo (git rev-parse HEAD)
+Assert-BuildSource $repo (Get-Content $manifest -Raw | ConvertFrom-Json)
+$baseline = Get-UpgradeBaseline $repo '0.6.4'
+./eng/Run-WindowsLab.ps1 -Phase candidate -BaseKey 11 -Lab $Lab -Packages $packages `
+    -Manifest $manifest -Baseline $baseline -Tag $tag -AcceptXiaomiTerms
+```
+
+`11` 只预检 Win11 普通盘，核对本组原包并运行 7 例，含原版 0.6.3 直升。预跑仅保存原目录下的单例收据，不写汇总或发行环境变量，不触发发布。所有盘就绪后由发行负责人执行总入口，重新预检五个角色、核验双原包和每份收据，补跑缺项。候选仍须集齐 17 例，公开复验另需 3 例。
+
 ### 失效与恢复
 
 - 清单与单例、汇总用 schema 2。成功 main push 的运行 ID、attempt、SHA、版本、标签、阶段、原包版本、基线、两份资产、完整且唯一的场景必须吻合。单例完成时间位于构建与汇总之间，公开来宾还须晚于或等于相应验证时间。自构建起上限 30 天，实际工件提前过期、缺失、重跑、主线前移时立即失效。新构建用新收据，禁止手改时间或替换证据。
