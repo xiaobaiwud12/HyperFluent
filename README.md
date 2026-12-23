@@ -21,9 +21,9 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-  <img src="docs/images/home-light.png" width="100%" alt="HyperFluent 首页：管理手机和平板，拖放文件到小米互传，查看剪贴板和传输任务">
+  <img src="docs/images/home-light.png" width="100%" alt="HyperFluent 首页：管理手机和平板，拖放文件到小米互传，打开跨设备剪贴板和传输任务">
 </picture>
-<p align="center"><sub>HyperFluent 0.6.2 · WinUI 3 界面截图，设备与内容使用示例数据 · <a href="docs/images/home-light.png">浅色</a> / <a href="docs/images/home-dark.png">深色</a></sub></p>
+<p align="center"><sub>HyperFluent 0.6.4 开发版 · WinUI 3 窗口截图，设备、文件和连接状态均为示例 · <a href="docs/images/home-light.png">浅色</a> / <a href="docs/images/home-dark.png">深色</a></sub></p>
 
 **HyperFluent 是小米电脑管家的非官方 Windows 前端。** 它把常用的互联操作放进资源管理器、系统托盘和快捷键里。你可以保留原版管家，也可以只部署互联所需的原厂组件，日常使用无需打开原版主窗口。
 
@@ -31,21 +31,21 @@
 
 > **正在开发 0.6.4** · [更新日志](docs/releases/0.6.4.md) · [反馈处理与实测清单](docs/releases/0.6.4-checklist.md)
 >
-> 托盘里直接发起妙享桌面、连接手机热点，剪贴板和互传小窗也换成了更紧凑的布局。下方配图来自旧版，下载按钮始终指向最新稳定版。
+> 这版可以直接从托盘发起妙享桌面、连接手机热点。剪贴板和互传小窗也换成了更紧凑的布局。下载按钮仍指向最新稳定版。
 
 ## 留在当前窗口，接着做事
 
 <table>
   <tr>
-    <td width="48%" valign="top">
+    <td width="43%" valign="top">
       <h3>在电脑上粘贴手机里的内容</h3>
-      <p>在编辑器里按 <kbd>Alt</kbd> + <kbd>V</kbd>，按来源设备和内容预览找到刚复制的那一条，点一下就能粘贴到原来的输入位置。</p>
+      <p>在编辑器里按 <kbd>Alt</kbd> + <kbd>V</kbd>，点一条记录粘贴到原窗口。没有粘贴目标时，点一下就能复制到本机。</p>
       <img src="docs/images/clipboard.png" width="100%" alt="跨设备剪贴板按来源显示手机和平板上的文字、链接与文件">
     </td>
-    <td width="52%" valign="top">
+    <td width="57%" valign="top">
       <h3>从资源管理器直接发送</h3>
-      <p>在 Windows 11 里选中文件或文件夹，右键选择「使用小米互传发送」，再点接收设备。刚截好的图也可以直接粘贴到首页发送。</p>
-      <img src="docs/images/send.png" width="100%" alt="小米互传发送窗口展示待发送的 PDF 和照片，可选择手机或平板接收">
+      <p>在 Windows 11 里选中文件或文件夹，右键选择「使用小米互传发送」。选设备、确认发送、看进度，都在同一个小窗里完成。</p>
+      <img src="docs/images/send.png" width="100%" alt="小米互传小窗：把一份周末出行计划 PDF 发给手机或平板">
     </td>
   </tr>
 </table>
@@ -54,12 +54,12 @@
 
 <table>
   <tr>
-    <td width="38%"><img src="docs/images/control.png" width="100%" alt="深色控制中心：性能档位、我的设备和可编辑的快捷功能"></td>
+    <td width="38%"><img src="docs/images/control.png" width="100%" alt="深色控制中心：手机热点已连接，八项快捷功能中只有热点共享高亮"></td>
     <td valign="middle">
       <h3>让平板成为第二块屏幕</h3>
       <p>单击托盘图标打开控制中心，点平板卡片就能查看可用操作。扩展屏幕放参考资料，镜像屏幕展示同一份内容，或直接与平板共享键鼠。</p>
       <h3>把常用操作放在手边</h3>
-      <p>点「编辑」调整快捷功能，右键进入对应设置。0.6.4 在托盘点击处展开面板；只有一个可用目标时，点妙享桌面或热点共享就能直接操作。高亮表示有进行中的会话或传输，剪贴板只是入口。</p>
+      <p>点右上角的铅笔调整快捷功能，右键进入对应设置。只有一个可用目标时，点妙享桌面或热点共享就能直接操作。高亮表示正在使用，像图中已连接的手机热点。</p>
       <h3>按机型显示硬件控制</h3>
       <p>支持的小米笔记本通过原厂设备服务切换性能档位。其他电脑可导入机型插件。随附的 ThinkBook 插件已有 14 G6+ AHP（21LF）实测，<a href="docs/hardware-plugins.md">更多型号与验证范围</a>按机型列出。</p>
     </td>
