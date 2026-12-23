@@ -12,6 +12,7 @@ try {
     }
     pwsh -NoLogo -NoProfile -File ./tests/Clients.ps1
     pwsh -NoLogo -NoProfile -File ./tests/Drivers.ps1
+    python -B ./tests/windows/test_lab.py
     pwsh -NoLogo -NoProfile -File ./tests/Release.ps1
     if ($PackageDirectory) {
         & ./publish.ps1 -Destination $PackageDirectory

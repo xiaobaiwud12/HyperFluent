@@ -192,10 +192,22 @@ try {
                 sourceAttempt=$attempt; completedAt=$created
                 version=$version; scenario=$test.scenario; runtime=$test.runtime; tag=$tag; phase=$phase
                 previous=if ($test.upgrade) { $baseline.digest }
-                os=@{requested=$test.os; build=$test.build}; guest=@{receipt=$line; name="$prefix-$($test.key)"}
+                os=@{requested=$test.os; build=$test.build}
+                guest=@{receipt=$line; name="$prefix-$($test.key)"; baseKey=$test.baseKey}
             }
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
-            if (($test.baseKey -eq '11-device') -ne ($test.key -eq '11-device')) { throw 'Incorrect guest role' }
+            $expectedBase = switch ($test.key) {
+                { $_ -in '10-takeover','10-coexist' } { '10-oem' }
+                { $_ -in '11-takeover','11-coexist' } { '11-oem' }
+                '11-device' { '11-device' }
+                default { $test.os }
+            }
+            if ($test.baseKey -cne $expectedBase) { throw "Incorrect base for $($test.key)" }
+            if ($test.baseKey -cne $test.os) {
+                $receipt.guest.baseKey = $test.os
+                Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt.guest.baseKey = $test.baseKey
+            }
             if ($test.key -eq '11-update') {
                 $receipt.schema = @()
                 Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
@@ -210,7 +222,8 @@ try {
                 Reject 'expired or out-of-order' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
                 $receipt.completedAt=$created
             }
-            @{key=$test.key; name=$receipt.guest.name; receipt=$line; runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
+            @{key=$test.key; baseKey=$receipt.guest.baseKey; name=$receipt.guest.name; receipt=$line
+                runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
         }
         $expectedCount = if ($phase -eq 'candidate') { 16 } else { 3 }
         if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
@@ -223,6 +236,9 @@ try {
         } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
         $check = { Assert-Acceptance $record $manifest $phase $baseline $tag $publication }
         & $check
+        $record.guests[0].baseKey = $null
+        Reject 'Invalid guest result' $check
+        $record.guests[0].baseKey = $guests[0].baseKey
         foreach ($field in 'schema','status') {
             $original = $record.$field
             $record.$field = @()

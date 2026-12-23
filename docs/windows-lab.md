@@ -7,7 +7,7 @@
 ## 适用范围
 
 - 实验室由 `tests/windows/lab.py` 驱动，QEMU 负责虚拟机，WHPX 提供硬件加速。
-- `ready` 记录制备时的构建号，`serial.log` 记录基础盘角色或来宾步骤。`acceptance-receipt.json` 记录对应来宾的串口结果和资产信息。发行验收还要核验来源、时效和完整矩阵。
+- 新盘的 `ready` 记录构建号、角色键和 QEMU 硬件参数，`serial.log` 记录制备标识或来宾步骤。单例和汇总收据都核对 `baseKey`。发行验收还要核验来源、时效和完整矩阵。
 - 真机和硬件适配另见 [hardware-acceptance.md](hardware-acceptance.md)；隔离系统的验收状态见 [engineering.md](engineering.md)。
 
 ## 统一入口
@@ -20,7 +20,11 @@
 
 ```json
 {
-  "bases": { "10": "base10", "11": "base11iot", "11-device": "device-base11" },
+  "bases": {
+    "10": "standard-base10", "11": "standard-base11",
+    "10-oem": "oem-base10", "11-oem": "oem-base11",
+    "11-device": "device-base11"
+  },
   "baselines": "E:\\LabInputs\\stable",
   "installers": {
     "6.0.2.47": "E:\\LabInputs\\XiaomiPCManager_6.0.2.47.exe",
@@ -31,7 +35,15 @@
 }
 ```
 
-`baselines` 目录须含 `HyperFluent-0.6.3-win-x64.msi`，摘要必须与最新正式版一致。`bases.11-device` 指向用 `prepare 11 --scenario device` 制备的专用盘。更换实验室时先对每类盘运行 `check`。普通和设备盘的 BIOS 格式各自固定；错盘、缺项或仅有探针标记均会提前中止。独立复验使用下文的 `run`，记录授权、OS 完整版本、WebView2 版本、前台遮挡、宿主归属与模块回读。
+`baselines` 目录须含 `HyperFluent-0.6.3-win-x64.msi`，摘要必须与最新正式版一致。候选使用以下五张盘，公开复验仅用两张普通盘。制备、预检和运行须使用同一组 `--accel`、`--cpu` 参数。
+
+| `bases` 键 | 场景 | 主板与网卡 | 精确 BIOS 标识 |
+|---|---|---|---|
+| `10`、`11` | 其余普通场景 | `QEMU / HF-Board`，无网卡 | `HyperFluentDisposable` |
+| `10-oem`、`11-oem` | 同一系统的 `takeover`、`coexist` 共用 | `Xiaomi / TM2420`，受限 e1000 | `HyperFluentDisposable` |
+| `11-device` | `device` | `Xiaomi / TM2420`，受限 e1000 | `HyperFluent/Disposable` |
+
+独立复验记录授权、OS 完整版本、WebView2 版本、前台遮挡、宿主归属与模块回读。
 
 ### 发行负责人操作
 
@@ -84,12 +96,22 @@ $runner = (Resolve-Path tests/windows/lab.py).Path
 $Lab = (Get-Item -LiteralPath $env:HF_WINDOWS_LAB).FullName
 Push-Location -LiteralPath $Lab
 try {
-    .\py\Scripts\python.exe $runner run 11 --name clean11-check --base base11iot --packages candidate-ci --version 0.6.4 --scenario clean --discard
+    .\py\Scripts\python.exe $runner run 11 --name clean11-check --base standard-base11 --packages candidate-ci --version 0.6.4 --scenario clean --discard
     if ($LASTEXITCODE) { throw '来宾验收失败，保留运行目录' }
 } finally { Pop-Location }
 ```
 
-- 仅首次建盘或更换介质时，在上例中改用 `prepare 10 --name base10-new --accept-evaluation-terms` 或 `prepare 11 --name base11-new --accept-evaluation-terms`。设备服务专用盘使用 `prepare 11 --scenario device --name device-base11 --accept-evaluation-terms`，之后仅供 `run 11 --scenario device --base device-base11` 使用。
+初次制备时在上例的 `try` 内按需使用下列命令。只在已核准许可条件且目标目录尚未使用时执行 `prepare`。每张盘确认成功后再登记到 `inputs.json`。Win10 的普通和接管盘分别将 `11` 改为 `10`，使用独立目录。
+
+```powershell
+.\py\Scripts\python.exe $runner prepare 11 --scenario clean --name standard-base11 --accept-evaluation-terms
+.\py\Scripts\python.exe $runner check 11 --scenario clean --base standard-base11
+.\py\Scripts\python.exe $runner prepare 11 --scenario takeover --name oem-base11 --accept-evaluation-terms
+.\py\Scripts\python.exe $runner check 11 --scenario coexist --base oem-base11
+.\py\Scripts\python.exe $runner prepare 11 --scenario device --name device-base11 --accept-evaluation-terms
+.\py\Scripts\python.exe $runner check 11 --scenario device --base device-base11
+```
+
 - `--timeout` 默认 2400 秒，覆盖整次 QEMU 启动。出现阶段超时先定位最后一条串口输出。
 - `--accel` 默认在 Windows 为 `whpx`；没有 WHPX 时用 `--accel tcg`。
 - `prepare` 必须给 `--accept-evaluation-terms`，否则直接报错；`run` 不检查该开关。该开关是操作者的许可确认门槛，不是授权绕过。
@@ -105,8 +127,9 @@ try {
   win10.iso                     本地安装媒体
   win11.iso                     本地安装媒体
   win11-enterprise.iso          存在，但 lab.py 不读取
-  base10/                       ready=19044 的基础盘
-  base11iot/                    ready=26100 的基础盘
+  base10/、base11iot/           旧版普通盘
+  standard-base10/、standard-base11/  两个系统各自的普通盘示例
+  oem-base10/、oem-base11/      两个系统各自的接管与共存盘示例
   device-base11/                另行制备的 26100 设备服务盘示例
   base11/                       不完整：无 ready，有 stop 标记
   candidate-*/                  候选 MSI/ZIP 和解包目录
@@ -118,7 +141,7 @@ try {
 | 路径 | 事实 | 判断 |
 |---|---|---|
 | `base10/ready` | 内容为 `19044`，磁盘约 8.7 GB | 普通盘制备标识匹配。实测 19044.1288 来宾宽限期为零，功能验收阻断 |
-| `base11iot/ready` | 内容为 `26100`，磁盘约 10.2 GB | 普通盘制备标识匹配。实测普通与设备试验覆盖层 26100.1742 宽限期均为零，功能验收阻断 |
+| `base11iot/ready` | 旧标识 `26100`，磁盘约 10.2 GB | 获许可的普通差分盘可在原配置启动。改变硬件后的 OEM 场景仍缺有效条件 |
 | `base11/` | 没有 `ready`；`disk.qcow2` 仅 393216 字节；存在 `stop` 文件 | 不是完整基础盘，不能直接作为 `--base`。 |
 | `candidate-*/` | 本次核对为 0.6.4；MSI 约 94 MB，ZIP 约 115 MB；部分目录含 `layout/` 或解包目录 | 构建产物，不是原厂安装源；按实际版本重新生成。 |
 | `*.interrupted` | 例如 `managed10-05/qemu.log.interrupted` | 中断运行的本地证据，不是可复用状态。 |
@@ -130,12 +153,12 @@ try {
 3. 生成 `setup.iso`（卷标 `HFSETUP`），写入从模板生成的 `Autounattend.xml`、`Init.ps1`、`Boot.ps1`。
 4. 用 `qemu-img create -f qcow2 ... 80G` 新建 `disk.qcow2`，并复制根目录的 `vars.fd`。
 5. 首次启动从安装媒体引导；`Unattend.xml` 创建 EFI/MSR/主分区，安装镜像索引 1，建立 `LabUser` 管理员和自动登录。
-6. 首次登录执行 `Init.ps1`，注册登录时运行的 `HyperFluentLab` 计划任务。普通盘输出 `HF BASE READY <build>`，设备服务专用盘输出 `HF BASE READY 26100 device`。
+6. 首次登录执行 `Init.ps1`，实查主板和网卡数，注册 `HyperFluentLab` 登录任务。串口输出 `HF BASE READY <build> <standard|oem|device> <主板型号>`。
 7. 结束后清理 `setup.iso`。来宾正常关机并核对串口中的制备标识后才写 `ready`。
 
 `run` 会：
 
-1. 用 `check 11 --scenario device --base device-base11` 同样的规则预检。`ready` 的构建号必须匹配，`serial.log` 必须恰有一条符合本次角色的制备标识，`disk.qcow2` 和 `vars.fd` 必须存在且非空。缺项或冲突会在制盘和启动前阻断。
+1. 用 `check` 同样的规则预检。`ready` 的构建号、角色键、硬件参数必须匹配，`serial.log` 必须恰有一条符合本次角色的制备标识，`disk.qcow2` 和 `vars.fd` 必须存在且非空。缺项或冲突会在制盘和启动前阻断。
 2. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP，按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
 3. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
 4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志；通过时要求最后出现 `HF PASS <scenario> <version> <build>`，并且 QEMU 事件中有 `guest-shutdown`。
@@ -143,7 +166,7 @@ try {
 
 ### 复用已有基础盘
 
-- 按 `inputs.json` 中的 `10`、`11`、`11-device` 分别选择对应的专用基础盘。预检只核对制备标识和输入文件，进入来宾后先核对 Windows 许可或剩余宽限期，再执行安装。
+- 旧版纯构建号 `ready` 仅兼容默认参数且串口为 `HF BASE READY <build>` 的普通盘。旧 `device` 盘制备时使用普通主板，切换到 OEM 硬件已触发 `0xC004F00F`。接管、共存和设备服务须从制备起使用对应硬件。保留旧盘与日志，用有效许可另行制备，禁止手改标记。进入来宾后先核对主板、Windows 许可或剩余宽限期，再执行安装。
 - 不要用 `base11`；它没有 `ready`，且带有 `stop` 标记，只能视为未完成或中断的目录。
 - 基础盘通过 qcow2 backing 方式被复用；`run` 写的是新的覆盖盘。脚本没有文件锁，也没有只读挂载保护，基础盘的保护依赖操作者不直接启动它、不把其他 VM 指向它。
 - 基础盘包含无人值守创建的 `LabUser` 和自动登录配置，可能保留本地账号密码材料，应按含凭据的敏感文件管理；不要复制到共享目录或上传。
@@ -154,7 +177,7 @@ try {
 - `lab.py` 没有下载步骤，也没有签名、edition 或授权校验；它只按文件名找 `win10.iso` / `win11.iso`。只使用你已有权使用的正版或评估媒体。
 - `--accept-evaluation-terms` 只是操作者的确认门槛；`Unattend.xml` 中的 `AcceptEula` 是无人值守安装配置，不等于脚本替你取得许可。不要用它规避授权。
 - `win11-enterprise.iso` 虽然存在，但脚本不会读取。若要使用，需由操作者自行准备为实验根目录下的 `win11.iso` 副本，并先在一次性来宾中确认 edition、build 和许可；仓库没有记录该文件的实际来源或可用性。
-- 复用媒体是否成功，以 `prepare` 是否收到 `HF BASE READY 19044` / `26100` 为准；这只证明构建号匹配，不证明许可或应用功能。
+- `prepare` 成功仅确认角色制备和构建号，许可和应用功能在运行时另验。
 - 复用已获许可、状态有效且角色匹配的基础盘时无需再次提供 ISO。三个 ISO 合计约 15 GB，带原包的 `test.iso` 约 1 GB。按实际可用空间预留覆盖盘和失败证据的容量。
 
 ## prepare/run 单例
@@ -197,9 +220,9 @@ target.mkdir()
 
 来宾脚本不是安全沙箱，而是“只允许在标记过的实验来宾里执行”的守卫：
 
-- `lab.py` 向 `Init.ps1`、`Boot.ps1`、`Guest.ps1` 写入与 SMBIOS 一致的固定值。每张盘只接受一个精确标识，普通盘为 `HyperFluentDisposable`，设备服务盘为 `HyperFluent/Disposable`。三处都要求计算机名 `HF-LAB`，`Guest.ps1` 另核对管理员权限。`Boot.ps1` 打开 COM1 后通过 `-Serial` 传给来宾脚本，探针复用该对象。
+- `lab.py` 向 `Init.ps1`、`Boot.ps1`、`Guest.ps1` 写入与 SMBIOS 一致的固定值。每张盘只接受上表指定的一个精确标识。三处都要求计算机名 `HF-LAB`，`Guest.ps1` 另核对管理员权限。`Boot.ps1` 打开 COM1 后通过 `-Serial` 传给来宾脚本，探针复用该对象。
 - `OfflineUpdateClient.cs` 也检查 `Environment.MachineName == "HF-LAB"`；它只从 `C:\HyperFluentLab\release.json` 和 `HFTEST` 光盘读取更新资产，不访问网络。
-- `run` 的 `takeover`、`coexist`、`device` 使用合成主板 `Xiaomi / TM2420` 和 `user,model=e1000,restrict=on` 受限网络。其他情况为 `QEMU / HF-Board` 和 `-nic none`。合成主板仅用于机型分支，受限网卡仍按联网边界管理。
+- `prepare` 和 `run` 按上表使用相同硬件。受限网卡参数为 `user,model=e1000,restrict=on`。两个阶段都保留两个光驱，运行时第二个为空。合成主板仅用于机型分支，受限网卡仍按联网边界管理。
 - 没有共享文件夹、剪贴板共享、USB 重定向、音频或可见显示器；`-display none`、`-monitor none`，通过 QMP `screendump` 取 `screen.png`/`failure.png`，通过 COM1 串口写 `serial.log`。来宾内诊断测试使用一个剪贴板哨兵，验证应用不会自动复制，不涉及宿主剪贴板。
 - UEFI code flash 以 `readonly=on` 挂载；安装盘和测试盘都以 `readonly=on` 的 CD-ROM 挂载；基础盘只作为覆盖盘的 backing。
 - 这些是实验边界，不是宿主安全边界。原厂安装、服务/驱动注册、防火墙修改和卸载都必须在一次性来宾中执行；不要在日用机运行来宾脚本，也不要把原厂安装包直接装到宿主。
@@ -232,7 +255,7 @@ target.mkdir()
 | 项目 | Windows 10 | Windows 11 |
 |---|---|---|
 | 脚本常量 | `os=10`，guest build 必须是 `19044` | `os=11`，guest build 必须是 `26100` |
-| 可复用基础盘 | `base10`（`ready=19044`） | `base11iot`（`ready=26100`）；`base11` 不完整 |
+| 所需基础盘键 | `10`、`10-oem` | `11`、`11-oem`、`11-device` |
 | 媒体 | 当前目录的 `win10.iso`；安装镜像索引 1 | 当前目录的 `win11.iso`；安装镜像索引 1 |
 | WHPX CPU | `host,cet-ss=off` | `host` |
 | TCG CPU | `max` | `max` |
@@ -245,7 +268,7 @@ target.mkdir()
 补充前提：
 
 - 媒体必须能安装出对应 build，并且镜像索引 1 是你要测试的 edition；`prepare` 只会在安装后检查 build，不会在安装前检查 edition 或许可。
-- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 在该配置下缺少安装记录。复用前在一次性覆盖层核对实际 edition、build 及许可。当前工程观察的 19044.1288、26100.1742 均为评估介质，报告激活宽限期为零。需提供有效条件后再做功能验收。
+- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 在该配置下缺少安装记录。复用前在一次性覆盖层核对实际 edition、build 及许可。已验证 26100.1742 普通盘的离线许可有效。19044.1288 和 26100.1742 的 OEM 配置仍需有效许可。
 - 原厂运行时由 `compatibility/runtimes.json` 和 `--tier` 选择。原包只存放在私有实验室中。
 - 没有快照命令；复用机制是“基础盘 + qcow2 覆盖盘”。每次运行都是新的覆盖盘，不要直接在基础盘上做会改变状态的实验。
 - 超时是整次启动的 2400 秒默认值，不是每个阶段的超时；UI 等待另有多个内部上限（默认 45 秒、窗口 90 秒、诊断 120 秒等）。
