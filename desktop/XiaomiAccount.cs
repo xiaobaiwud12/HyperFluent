@@ -37,7 +37,7 @@ public sealed partial class MainWindow
 
     private void SetProfile(XiaomiProfile? value)
     {
-        if (profile == value) return;
+        if (quitting || profile == value) return;
         profile = value;
         avatarImage = value?.Avatar is { } uri ? new BitmapImage(uri) : null;
         HomeAccount.Content = AccountAvatar(34);
@@ -51,7 +51,7 @@ public sealed partial class MainWindow
     {
         if (profile == null && profileError == null && manager.ProcessStatus("XiaomiHost") == "运行中")
             await LoadProfileForDisplay();
-        if (avatar != null && avatar.IsLoaded) avatar.Content = AccountAvatar(22);
+        if (!quitting && avatar != null && avatar.IsLoaded) avatar.Content = AccountAvatar(22);
     }
 
     private async Task LoadProfileForDisplay()
