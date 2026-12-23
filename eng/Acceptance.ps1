@@ -70,7 +70,9 @@ function Assert-RemoteMain($Repository, $Commit) {
 
 function Assert-NewReleaseTarget($Repository, $Commit, $Tag) {
     $refs = gh api "repos/$Repository/git/matching-refs/tags/$Tag" | ConvertFrom-Json
-    if ($refs.ref -ccontains "refs/tags/$Tag") { throw "Existing tag: $Tag. Resume with -VerifyRunId." }
+    if ($refs.ref -ccontains "refs/tags/$Tag") { throw "Existing tag: $Tag. Check publication before resuming verification." }
+    $releases = gh api "repos/$Repository/releases?per_page=100" --paginate --jq '.[].tag_name'
+    if ($releases -ccontains $Tag) { throw "Existing release without matching tag: $Tag" }
     Assert-RemoteMain $Repository $Commit
 }
 
@@ -116,7 +118,8 @@ function Assert-GuestReceipt($Test, $Receipt, $Manifest, $BaselineDigest, $Tag, 
     $expected = "HF PASS $($Test.scenario) $($Manifest.version) $($Test.build)"
     $previous = if ($Test.upgrade) { $BaselineDigest }
     $prefix = Get-LabPrefix $Manifest $Test.phase $Tag $Verification
-    if ($Receipt.schema -ne 2 -or 'passed' -cne $Receipt.status -or
+    # Keep expected scalars on the left. PowerShell filters arrays on the left of -ne.
+    if (2 -ne $Receipt.schema -or 'passed' -cne $Receipt.status -or
         $Manifest.sourceAttempt -cne $Receipt.sourceAttempt -or "$prefix-$($Test.key)" -cne $Receipt.guest.name -or
         $Manifest.sourceCommit -cne $Receipt.sourceCommit -or $Manifest.sourceRunId -cne $Receipt.sourceRunId -or
         $Manifest.version -cne $Receipt.version -or $Test.scenario -cne $Receipt.scenario -or
@@ -130,7 +133,7 @@ function Assert-GuestReceipt($Test, $Receipt, $Manifest, $BaselineDigest, $Tag, 
 }
 
 function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','published')][string]$Phase, $Baseline, $Tag, $Verification) {
-    if ($Record.schema -ne 2 -or 'passed' -cne $Record.status -or $Phase -cne $Record.phase -or
+    if (2 -ne $Record.schema -or 'passed' -cne $Record.status -or $Phase -cne $Record.phase -or
         $Manifest.sourceAttempt -cne $Record.sourceAttempt -or $Manifest.createdAt -ne $Record.createdAt -or
         $Tag -cne $Record.tag -or $Manifest.sourceCommit -cne $Record.sourceCommit -or
         $Manifest.sourceRunId -cne $Record.sourceRunId -or $Manifest.version -cne $Record.version -or
@@ -141,8 +144,8 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
     Assert-EvidenceTime $Manifest.createdAt $Record.completedAt
     $prefix = Get-LabPrefix $Manifest $Phase $Tag $Verification
     if ($Phase -eq 'published') {
-        if ($Record.releaseId -ne $Verification.releaseId -or $Record.verificationRunId -cne $Verification.verificationRunId -or
-            $Record.verificationAttempt -cne $Verification.verificationAttempt) {
+        if ($Verification.releaseId -ne $Record.releaseId -or $Verification.verificationRunId -cne $Record.verificationRunId -or
+            $Verification.verificationAttempt -cne $Record.verificationAttempt) {
             throw 'Publication identity changed'
         }
         Assert-EvidenceTime $Manifest.createdAt $Verification.verifiedAt
@@ -206,8 +209,9 @@ function Get-ReleaseVerification($Repository, $Tag, [ValidatePattern('^[1-9][0-9
     $path = Join-Path $Directory "verification-$RunId-$($run.run_attempt)"
     gh run download $RunId --repo $Repository --name $name --dir $path
     $receipt = Get-Content "$path/verification.json" -Raw | ConvertFrom-Json
-    if ($receipt.tag -cne $Tag -or $receipt.status -cne 'passed' -or $receipt.manifest.sourceCommit -cne $Commit -or
-        $receipt.verificationRunId -cne $RunId -or $receipt.verificationAttempt -cne [string]$run.run_attempt) {
+    if ($Tag -cne $receipt.tag -or 'passed' -cne $receipt.status -or $Commit -cne $receipt.manifest.sourceCommit -or
+        $receipt.releaseId -isnot [long] -or $receipt.releaseId -le 0 -or
+        $RunId -cne $receipt.verificationRunId -or [string]$run.run_attempt -cne $receipt.verificationAttempt) {
         throw 'Release verification receipt does not match the candidate'
     }
     Assert-EvidenceTime $receipt.manifest.createdAt $receipt.verifiedAt

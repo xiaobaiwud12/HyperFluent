@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $ArtifactDirectory).FullName
 $record = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 . "$PSScriptRoot/Acceptance.ps1"
-if ($record.schema -ne 2 -or $Version -cne $record.version -or $record.assets.Count -ne 2 -or
+if (2 -ne $record.schema -or $Version -cne $record.version -or $record.assets.Count -ne 2 -or
     $SourceRunId -cne $record.sourceRunId -or $SourceCommit -cne $record.sourceCommit -or $SourceAttempt -cne $record.sourceAttempt) {
     throw '构建清单与指定的成功 CI 运行不一致'
 }
