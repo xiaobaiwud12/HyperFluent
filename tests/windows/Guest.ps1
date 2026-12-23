@@ -165,12 +165,43 @@ if ($scenario -eq 'clean') {
     return
 }
 if ($scenario -ne 'lifecycle') { throw 'Unknown scenario' }
+function Assert-UpgradedPreferences {
+    $current = Get-ItemProperty -LiteralPath $prefs
+    Require ($current.SetupMode -ceq '仅本地功能' -and $current.Theme -eq 2) 'upgraded local mode and theme retained'
+    Require ($current.PSObject.Properties.Name -notcontains 'SetupDraft') 'no setup draft after upgrade'
+}
+
+function Test-UpgradedLaunch {
+    $desktop = Start-Process -FilePath $exe -PassThru
+    $window = App-Window $desktop
+    if ($build -eq 26100) {
+        Require ((Find-Control $window Nav) -and !(Find-Control $window SetupNext)) 'normal launch opened navigation without setup'
+        $settings = Wait-For 'settings' { Find-Control $window Settings -ByName }
+        $selection = $settings.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selection.Select()
+        Wait-For 'upgraded settings page' {
+            $button = Find-Control $window ConfigureButton
+            $selection.Current.IsSelected -and $button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen
+        } | Out-Null
+        Write-Stage 'ok normal launch opened settings'
+    } else {
+        Wait-For 'responsive upgraded WinUI window' {
+            $desktop.Refresh()
+            $desktop.MainWindowHandle.ToInt64() -eq $window.Current.NativeWindowHandle -and
+                $window.Current.IsEnabled -and !$window.Current.IsOffscreen -and $desktop.Responding
+        } | Out-Null
+        Write-Stage 'ok normal launch responsive WinUI window'
+    }
+    Require ($desktop.CloseMainWindow() -and $desktop.WaitForExit(20000) -and $desktop.ExitCode -eq 0) 'normal launch clean exit'
+    Assert-UpgradedPreferences
+}
+
 if (!(Test-Path $phase)) {
     Assert-Clean
     [IO.File]::WriteAllText($sentinel,'preserve')
     Install-Msi Previous
     $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
-    Require ([version]$baseline -lt [version]$version) "upgrade source $baseline"
+    Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
     $process = Start-Process $exe -PassThru
     $window = App-Window $process
     Wait-Step $window 0
@@ -190,7 +221,7 @@ if (!(Test-Path $phase)) {
     Assert-Installed
     Require ($process.HasExited) 'upgrade stopped running app'
     Require (Test-SendLink $exe) 'send shortcut preserved across upgrade'
-    Require ((Get-ItemProperty $prefs).SetupMode -eq '仅本地功能' -and (Get-ItemProperty $prefs).Theme -eq 2) 'upgrade preserved mode and preferences'
+    Assert-UpgradedPreferences
     [IO.File]::WriteAllText($phase,$version)
     Write-Stage 'reboot requested'
     shutdown.exe /r /t 0
@@ -198,8 +229,9 @@ if (!(Test-Path $phase)) {
 }
 Require ((Get-Content $phase -Raw) -eq $version) 'restart checkpoint'
 Assert-Installed
-Require ((Get-ItemProperty $prefs).Theme -eq 2) 'preferences survived restart'
+Assert-UpgradedPreferences
 Require (Test-SendLink $exe) 'send shortcut preserved across restart'
+Test-UpgradedLaunch
 Test-SendEntry $exe
 Install-Msi Candidate /x
 Assert-Clean
