@@ -1,7 +1,7 @@
 {
   "id": "thinkbook-21lf",
-  "name": "Lenovo ThinkBook 21LF",
-  "version": "0.1.0",
+  "name": "Lenovo ThinkBook",
+  "version": "0.2.0",
   "entryAssembly": "HyperFluent.ThinkBook.dll",
-  "description": "ThinkBook 14 G6+ AHP（21LF）的性能档位和键盘背光适配"
+  "description": "指定 ThinkBook 14 G6+、16p G5/G6、16 G8+ 的 ITS 档位和四档背光；21LF 已实测，其他机型待验证"
 }

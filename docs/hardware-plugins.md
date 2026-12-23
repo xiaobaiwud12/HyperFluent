@@ -22,7 +22,7 @@
 }
 ```
 
-## 从 21LF 示例开始
+## 从 ThinkBook 示例开始
 
 1. 参考 [ThinkBook 工程](../plugins/ThinkBook/HyperFluent.ThinkBook.csproj)，在 `plugins/<厂商>/` 新建 `net10.0-windows` 类库，引用 `../../hardware/HyperFluent.Hardware.csproj`。只引入本机接口需要的依赖，并把插件发布为独立 DLL。
 2. 实现 [IHardwarePlugin](../hardware/IHardwarePlugin.cs)。参照 [ThinkBookModes.cs](../plugins/ThinkBook/ThinkBookModes.cs) 将识别、读取、写入留在插件内。避免把厂商分支写入两套 UI。
@@ -51,8 +51,17 @@ return new HardwareState(mode, choices);
 
 ## 适配边界
 
-- 21LF 要求 BIOS 厂商 `LENOVO`、产品 `21LF`、运行中的 `LenovoProcessManagement` 和 `PowerSlider` 版本至少 8192。依据 `ITS_FN_Capability` 的 `0x10` 位选择 `ITS_CurrentSettingV` 或 `ITS_CurrentSetting`。智能、节能、性能、极客对应控制命令 163、164、165、172。不要照搬到未验证的联想机型。
-- [键盘背光](../plugins/ThinkBook/KeyboardBacklight.cs) 与性能档位共用 [21LF 机型判断](../plugins/ThinkBook/ThinkBook21LF.cs)。仅在 EnergyDrv 的 KBLC 能力为 `0x07` 且当前状态有效时支持四档。读取用 `0x32`，写入用 `0x33 | (档位 << 16)`，返回状态的位 1–2 表示当前档位。其他能力值不可套用此编码。
+- [机型判断](../plugins/ThinkBook/ThinkBookModel.cs) 要求 BIOS 厂商 `LENOVO` 和产品 `21LF`，或同一厂商下 `SystemVersion` / `SystemFamily` 精确匹配表中机型。保留 `thinkbook-21lf` 清单 ID 以沿用启停设置。不会对所有联想电脑发送命令。
+- [ITS 协议](../plugins/ThinkBook/ItsProtocol.cs)：`PowerSlider` 版本至少 8192 时使用 `LenovoProcessManagement`，依据 `ITS_FN_Capability` 的 `0x10` 位选择 `ITS_CurrentSettingV` 或 `ITS_CurrentSetting`。智能、节能、性能、极客对应 163、164、165、172。供电未知或用电池时不开放极客。
+- 旧版只在存在 `LITSSVC\LNBITS\IC\MMC` 时采用，按 `AutomaticModeSetting/CurrentSetting` 识别。智能、节能、性能依次为 `135`、`134→146`、`134→148`。旧版极客叠加需要额外驱动操作，不写入。两条路径均要求服务运行、档位有效，失败不改走另一条路径。
+- [键盘背光](../plugins/ThinkBook/KeyboardBacklight.cs) 独立检查 EnergyDrv。仅在 KBLC 能力为 `0x07` 且当前状态有效时支持四档。读取用 `0x32`，写入用 `0x33 | (档位 << 16)`，返回状态的位 1–2 表示当前档位。其他能力值不可套用此编码。
+
+| ThinkBook 机型 | 本项目证据 |
+|---|---|
+| 14 G6+ AHP（21LF） | 既有实机适配；本轮实机复核现代 ITS 读取 |
+| 14 G6+ IMH、16p G5 IRX、16p G6 IAX、16p G6 ADR、16 G8+ IPH | 型号和协议模拟测试，待逐机验证，不代表每台都有四档背光或极客模式 |
+
+新机型请按 [硬件验收](hardware-acceptance.md) 记录服务路径、供电、操作前后读回及恢复结果。不要提交序列号。协议参考见 [第三方说明](../THIRD-PARTY.md)。
 - [XiaomiModes](../desktop/XiaomiModes.cs) 通过原厂 `XiaomiHost` 读写档位。机型识别、设备服务安装和档位选择是三个不同的判断，见[小米性能档位](#小米性能档位)。
 - [PanelBrightness](../desktop/PanelBrightness.cs) 仅控制唯一活动内屏。按 WMI 提供的亮度级别生成列表，写入方法可能没有返回对象，结果以重新查询为准。
 - 阻塞调用移出 UI 线程。跨进程调用沿用宿主校验和超时。不要擅自提权、改 BIOS、改启动类型或切换 Windows 电源计划。

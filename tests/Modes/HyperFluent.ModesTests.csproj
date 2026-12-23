@@ -11,5 +11,7 @@
     <Compile Include="../../desktop/XiaomiModes.cs" Link="XiaomiModes.cs" />
     <Compile Include="../../desktop/XiaomiFnKInput.cs" Link="XiaomiFnKInput.cs" />
     <Compile Include="../../hardware/IHardwarePlugin.cs" Link="IHardwarePlugin.cs" />
+    <Compile Include="../../plugins/ThinkBook/ThinkBookModel.cs" Link="ThinkBookModel.cs" />
+    <Compile Include="../../plugins/ThinkBook/ItsProtocol.cs" Link="ItsProtocol.cs" />
   </ItemGroup>
 </Project>

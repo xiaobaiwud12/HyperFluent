@@ -10,6 +10,7 @@ HyperFluent 桌面应用、CLI 和核心自有代码采用 GNU GPL v3 或更新�
 
 - MIPCPlus CLI 集成由用户指定外部目录提供。HyperFluent 将当前托管运行时 DLL 路径传给 CLI，负责目标校验、结果展示和外部修改保护，不默认分发 MIPCPlus CLI。
 
+- ThinkBook 插件的机型名称、ITS 注册表字段和服务命令参考 lhzlhz419 的 [ThinkBook Toolkit](https://github.com/lhzlhz419/ThinkBookToolkit/tree/30ed0a1ef64e3d57988f6dcb83d04c34ccb580b2/src/ThinkBookToolkit)（[MPL-2.0](https://github.com/lhzlhz419/ThinkBookToolkit/blob/30ed0a1ef64e3d57988f6dcb83d04c34ccb580b2/LICENSE)）。本项目按自己的插件契约独立实现，不包含上游源码文件、程序或驱动。
 - 互联地区核对参考 Higanoneko 的 MIPCPlus 3.0.5 地区配置及还原记录格式。HyperFluent 仅在用户核对时读取，不改写这些记录。
 - 互联登录自检参考 Higanoneko 的 MIPCPlus 3.0.5 对小米服务日志事件的识别方式。HyperFluent 在桌面端读取本机事件，由 Rust 核心执行用户确认的服务操作，不安装 MIPCPlus 后台任务。
 - Apache Thrift 0.24.0，Copyright 2026 The Apache Software Foundation。采用 Apache License 2.0。完整条款见 `licenses/serde-1.0.229-LICENSE-APACHE.txt`。

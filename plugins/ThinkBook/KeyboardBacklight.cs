@@ -8,7 +8,7 @@ namespace HyperFluent.ThinkBook;
 public sealed class KeyboardBacklight : IHardwarePlugin
 {
     public string Name => "键盘背光";
-    public string Provider => "ThinkBook 14 G6+ AHP · Lenovo EnergyDrv";
+    public string Provider => "ThinkBook · Lenovo EnergyDrv";
     public bool ShowInOverview => false;
 
     private const uint KeyboardControl = 0x83102144;
@@ -44,14 +44,14 @@ public sealed class KeyboardBacklight : IHardwarePlugin
 
     public Task<HardwareState?> ReadAsync() => Task.Run<HardwareState?>(() =>
     {
-        if (!ThinkBook21LF.IsMatch()) return null;
+        if (!ThinkBookModel.IsMatch()) return null;
         using var device = Open();
         return new HardwareState(ReadLevelFromDevice(device), Levels);
     });
 
     public Task SetAsync(int value) => Task.Run(async () =>
     {
-        if (!ThinkBook21LF.IsMatch() || !Levels.Any(level => level.Value == value))
+        if (!ThinkBookModel.IsMatch() || !Levels.Any(level => level.Value == value))
             throw new InvalidOperationException("当前机型不支持所选键盘背光档位。");
         using var device = Open();
         if (ReadLevelFromDevice(device) == value) return;

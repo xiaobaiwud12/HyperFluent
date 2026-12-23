@@ -1,6 +1,7 @@
 using System.Reflection;
 using HyperFluent.Desktop;
 using HyperFluent.Hardware;
+using HyperFluent.ThinkBook;
 
 namespace HyperFluent.ModesTests;
 
@@ -14,6 +15,50 @@ internal static class Program
 
     private static async Task<int> Main()
     {
+        Run("ThinkBook model names match only the declared Lenovo families", () =>
+        {
+            Require(ThinkBookModel.Matches("LENOVO", "21LF"), "21LF no longer detected");
+            foreach (string name in new[] { "14 G6+ AHP", "14 G6+ IMH", "16p G5 IRX", "16p G6 IAX", "16p G6 ADR", "16 G8+ IPH" })
+                Require(ThinkBookModel.Matches("Lenovo", "MTM", null, " ThinkBook  " + name), name);
+            Require(!ThinkBookModel.Matches("Other", "21LF", "ThinkBook 14 G6+ AHP") &&
+                !ThinkBookModel.Matches("LENOVO", "21LFX", "ThinkBook 16p G6 IAXS") &&
+                !ThinkBookModel.Matches("LENOVO", null, "ThinkPad", "ThinkBook 16 G8"), "unsupported model matched");
+        });
+        Run("ThinkBook dispatcher version, capability, commands and AC constraint", () =>
+        {
+            string service = ItsProtocol.SelectService(8192, true);
+            Require(service == "LenovoProcessManagement" && ItsProtocol.SettingKey(26) == "ITS_CurrentSettingV" &&
+                ItsProtocol.SettingKey(10) == "ITS_CurrentSetting", "wrong dispatcher protocol");
+            foreach (var (mode, command) in new[] { (0, 163), (1, 164), (3, 165), (4, 172) })
+            {
+                var state = ItsProtocol.State(service, mode, null, true);
+                Require(state.Current == mode && ItsProtocol.Commands(service, mode).Single() == command, $"mode {mode}");
+                RequireChoices("AC", state.Choices.Select(item => item.Value).ToArray(), [1, 0, 3, 4]);
+            }
+            RequireChoices("battery", ItsProtocol.State(service, 0, null, false).Choices.Select(item => item.Value).ToArray(), [1, 0, 3]);
+        });
+        Run("ThinkBook legacy mode pairs, ordered service commands and unsupported input", () =>
+        {
+            string service = ItsProtocol.SelectService(8191, true);
+            Require(service == "LITSSVC" && ItsProtocol.SelectService(null, true) == service, "legacy not detected");
+            foreach (var (auto, mode) in new[] { (2, 0), (1, 1), (1, 3), (1, 4) })
+            {
+                var state = ItsProtocol.State(service, mode, auto, true);
+                Require(state.Current == mode && state.Choices.All(item => item.Value != 4), "legacy overlay advertised");
+            }
+            RequireChoices("intelligent", ItsProtocol.Commands(service, 0), [135]);
+            RequireChoices("quiet", ItsProtocol.Commands(service, 1), [134, 146]);
+            RequireChoices("performance", ItsProtocol.Commands(service, 3), [134, 148]);
+            try { ItsProtocol.SelectService(8191, false); throw new Exception("missing provider accepted"); }
+            catch (InvalidOperationException) { }
+            try { ItsProtocol.Commands(service, 4); throw new Exception("unsupported overlay accepted"); }
+            catch (InvalidOperationException) { }
+            foreach (var (path, mode, auto) in new[] { (service, 0, 1), (service, 3, 2), (ItsProtocol.Dispatcher, 2, 0) })
+            {
+                try { ItsProtocol.State(path, mode, auto, false); throw new Exception("invalid readback accepted"); }
+                catch (InvalidDataException) { }
+            }
+        });
         Run("BIOS model matching respects field priority and code boundaries", () =>
         {
             if (XiaomiModes.ModelFrom(["board tm2420-A", "TM2431"]) != "TM2420" ||

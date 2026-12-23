@@ -45,7 +45,7 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 - 点右上角的铅笔图标可排序或添加热点共享、计算器等工具，至少保留八项。「完成」保存，「取消」放弃本次更改。没有可操作的机型档位时，控制中心隐藏硬件区，仍可在主窗口「性能与硬件」管理插件。
 
-- 主窗口和托盘共用「性能与硬件」。硬件控制由机型插件提供，插件可以从 GitHub 下载或从本地开发目录导入，在「机型插件」区域启停。随包提供的 ThinkBook 插件只针对已验证的 ThinkBook 14 G6+ AHP（21LF），通过联想电源管理服务切换档位和键盘背光。支持 WMI 的单个活动内屏可调整亮度。
+- 主窗口和托盘共用「性能与硬件」。机型插件可以从 GitHub 下载或从本地开发目录导入，在「机型插件」区域启停。随包提供的 [ThinkBook 插件](hardware-plugins.md) 按联想服务和驱动能力提供档位与背光；14 G6+ AHP（21LF）已实测，其余列出的型号待验证。支持 WMI 的单个活动内屏可调整亮度。
 - 支持的小米笔记本启用小米设备服务（`MiDeviceService`）后，可在独立部署或接管模式按 **Fn+K** 循环切档。共存模式或原版管家运行时由原版处理。TM2420 已有贡献者分支的实测反馈，见[适用条件和验证范围](hardware-plugins.md#小米性能档位)。
 
 ## 跨设备剪贴板
@@ -141,7 +141,7 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 | 目录 | 内容 |
 | --- | --- |
 | `desktop/` | WinUI 3 桌面应用（0.6.4，非打包，x64） |
-| `hardware/`、`plugins/` | 硬件插件契约与 ThinkBook 21LF 适配 |
+| `hardware/`、`plugins/` | 硬件插件契约与 ThinkBook 适配 |
 | `midrop/` | 独立 MiDropExt 的构建脚本和 HyperFluent 转发程序 |
 | `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.4），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
 | `cli/` | 诊断 CLI（0.1.0）：仅提供 `inspect`、`stage`、`component` |
