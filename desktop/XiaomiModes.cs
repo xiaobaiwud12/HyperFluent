@@ -9,6 +9,13 @@ internal sealed class XiaomiModes(ManagerRuntime manager, string? model) : IHard
 {
     private enum ModeGroup { P58, Modern, M59A2, M54, M59As, Traditional }
 
+    // GamingBox uses the same TMxxxx board-code namespace, but its EC mode
+    // table is owned by GamingBoxHost rather than Xiaomi PC Manager.
+    private static readonly HashSet<string> GamingBoxModels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TM1705", "TM1801", "TM1802", "TM1806", "TM1945", "TM2017", "TM2037", "TM2101"
+    };
+
     internal XiaomiModes(ManagerRuntime manager) : this(manager, DetectModel()) { }
     internal bool Identified => model != null;
 
@@ -24,14 +31,34 @@ internal sealed class XiaomiModes(ManagerRuntime manager, string? model) : IHard
 
     internal static string? DetectModel()
     {
-        using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
-        return ModelFrom(new[] { "BaseBoardProduct", "SystemSKU", "SystemProductName" }
-            .Select(key => bios?.GetValue(key)).OfType<string>());
+        return ModelFrom(ReadBiosFields());
     }
 
+    // Hardware identity is separate from Xiaomi PC Manager performance support.
+    // Callers that own OSD or hotkey handoff must still recognize excluded TM models.
+    internal static string? DetectHardwareModel()
+    {
+        return HardwareModelFrom(ReadBiosFields());
+    }
+
+    private static string[] ReadBiosFields()
+    {
+        using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+        return [.. new[] { "BaseBoardProduct", "SystemSKU", "SystemProductName" }
+            .Select(key => bios?.GetValue(key)).OfType<string>()];
+    }
+
+    private static string? CodeFrom(string value)
+    {
+        string code = Regex.Match(value.ToUpperInvariant(), @"(?<![A-Z0-9])TM\d{4}(?![A-Z0-9])").Value;
+        return code.Length == 0 ? null : code;
+    }
+
+    internal static string? HardwareModelFrom(IEnumerable<string> fields) =>
+        fields.Select(CodeFrom).FirstOrDefault(code => code != null);
+
     internal static string? ModelFrom(IEnumerable<string> fields) =>
-        fields.Select(value => Regex.Match(value.ToUpperInvariant(), @"(?<![A-Z0-9])TM\d{4}(?![A-Z0-9])").Value)
-            .FirstOrDefault(code => code.Length != 0);
+        fields.Select(CodeFrom).FirstOrDefault(code => code != null && !GamingBoxModels.Contains(code));
 
     internal static async Task<int> ReadModeAsync(ManagerRuntime manager)
     {
