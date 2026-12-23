@@ -8,7 +8,9 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 pub(crate) fn finish_staging<T>(directory: &Path, result: Result<T>) -> Result<T> {
@@ -340,9 +342,7 @@ fn compare_directory(
             if reference.join(&path).is_dir() {
                 folders.push(path);
             }
-        } else if reference.join(&path).is_file()
-            && same_file(&entry.path(), &reference.join(&path))?
-        {
+        } else if reference.join(&path).is_file() && same_file(root, reference, &path)? {
             matched.push(path);
         } else {
             kept.push(path);
@@ -405,9 +405,46 @@ fn removal_preserves_modified_files_and_unknown_account_data() -> Result<()> {
     Ok(())
 }
 
-fn same_file(current: &Path, original: &Path) -> Result<bool> {
-    let mut installed = File::options().read(true).share_mode(1).open(current)?;
-    let mut source = File::open(original)?;
+#[test]
+fn removal_compares_open_plugin_database_and_preserves_edits() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("hf-database-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let reference = root.join("original");
+    let path = Path::new(r"Plugins\data\rubbish.db");
+    let current = root.join(path);
+    fs::create_dir_all(root.join(r"Plugins\data"))?;
+    fs::create_dir_all(reference.join(r"Plugins\data"))?;
+    fs::write(&current, b"original")?;
+    fs::write(reference.join(path), b"original")?;
+    let writer = File::options().write(true).open(&current)?;
+    let matched = same_file(&root, &reference, path);
+    fs::write(&current, b"modified")?;
+    let modified = same_file(&root, &reference, path);
+    drop(writer);
+    finish_staging(&root, Ok(()))?;
+    assert!(matched?);
+    assert!(!modified?);
+    Ok(())
+}
+
+fn same_file(root: &Path, reference: &Path, path: &Path) -> Result<bool> {
+    let current = root.join(path);
+    let mut installed = if path == Path::new(r"Plugins\data\rubbish.db") {
+        // The OEM database stays open for writing until reboot. Lock its bytes
+        // during comparison without denying the existing handle.
+        let database = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&current)?;
+        database.try_lock_shared()?;
+        database
+    } else {
+        File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&current)?
+    };
+    let mut source = File::open(reference.join(path))?;
     if installed.metadata()?.len() != source.metadata()?.len() {
         return Ok(false);
     }
@@ -594,6 +631,14 @@ pub fn uninstall(
                 move_on_restart(&target, None)?;
                 deferred.insert(folder);
             }
+        }
+        if full && fs::read_dir(&parent)?.next().is_none() {
+            fs::remove_dir(&parent)?;
+        } else if deferred.contains(working) {
+            // MSI removes App before reboot. Queue Runtime and HyperFluent after the version
+            // directory, so Windows removes them only if they are then empty.
+            move_on_restart(&parent, None)?;
+            move_on_restart(parent.parent().unwrap(), None)?;
         }
     }
     println!(
