@@ -7,7 +7,7 @@
 ## 适用范围
 
 - 实验室由 `tests/windows/lab.py` 驱动，QEMU 负责虚拟机，WHPX 提供硬件加速。
-- 脚本生成的 `ready`、`serial.log`、`acceptance-receipt.json` 是实验室证据；`ready` 只表示 `prepare` 写入了构建号，receipt 只表示该次 guest 流程返回了预期串口收据，不等于发布验收、许可确认或真机通过。
+- `ready` 记录制备时的构建号，`serial.log` 记录基础盘角色或来宾步骤。`acceptance-receipt.json` 记录对应来宾的串口结果和资产信息。发行验收还要核验来源、时效和完整矩阵。
 - 真机和硬件适配另见 [hardware-acceptance.md](hardware-acceptance.md)；隔离系统的验收状态见 [engineering.md](engineering.md)。
 
 ## 统一入口
@@ -106,6 +106,7 @@ try {
   win11-enterprise.iso          存在，但 lab.py 不读取
   base10/                       ready=19044 的基础盘
   base11iot/                    ready=26100 的基础盘
+  device-base11/                另行制备的 26100 设备服务盘示例
   base11/                       不完整：无 ready，有 stop 标记
   candidate-*/                  候选 MSI/ZIP 和解包目录
   <run-name>/                   每次 run 的覆盖盘、test.iso、日志、截图、receipt
@@ -115,8 +116,8 @@ try {
 
 | 路径 | 事实 | 判断 |
 |---|---|---|
-| `base10/ready` | 内容为 `19044`；`disk.qcow2` 为 8,719,368,192 字节（约 8.7 GB） | 可被 `run 10` 使用；不代表应用验收通过。 |
-| `base11iot/ready` | 内容为 `26100`；`disk.qcow2` 为 10,171,187,200 字节（约 10.2 GB） | 可被 `run 11` 使用；目录名里的 `iot` 不是许可或 edition 证明。 |
+| `base10/ready` | 内容为 `19044`，磁盘约 8.7 GB | 普通盘制备标识匹配。实测 19044.1288 来宾宽限期为零，功能验收阻断 |
+| `base11iot/ready` | 内容为 `26100`，磁盘约 10.2 GB | 普通盘制备标识匹配。设备试验覆盖层 26100.1742 宽限期为零，须另行核准基础盘许可 |
 | `base11/` | 没有 `ready`；`disk.qcow2` 仅 393216 字节；存在 `stop` 文件 | 不是完整基础盘，不能直接作为 `--base`。 |
 | `candidate-*/` | 本次核对为 0.6.4；MSI 约 94 MB，ZIP 约 115 MB；部分目录含 `layout/` 或解包目录 | 构建产物，不是原厂安装源；按实际版本重新生成。 |
 | `*.interrupted` | 例如 `managed10-05/qemu.log.interrupted` | 中断运行的本地证据，不是可复用状态。 |
@@ -128,20 +129,20 @@ try {
 3. 生成 `setup.iso`（卷标 `HFSETUP`），写入从模板生成的 `Autounattend.xml`、`Init.ps1`、`Boot.ps1`。
 4. 用 `qemu-img create -f qcow2 ... 80G` 新建 `disk.qcow2`，并复制根目录的 `vars.fd`。
 5. 首次启动从安装媒体引导；`Unattend.xml` 创建 EFI/MSR/主分区，安装镜像索引 1，建立 `LabUser` 管理员和自动登录。
-6. 首次登录执行 `Init.ps1`，注册登录时运行的 `HyperFluentLab` 计划任务，输出 `HF BASE READY <build>` 后关机。
-7. 核对构建号及串口中的制备标识，设备服务专用盘必须有独立的 `HF BASE READY 26100 device` 行。来宾正常关机后才写 `ready`，最后清理 `setup.iso`。
+6. 首次登录执行 `Init.ps1`，注册登录时运行的 `HyperFluentLab` 计划任务。普通盘输出 `HF BASE READY <build>`，设备服务专用盘输出 `HF BASE READY 26100 device`。
+7. 结束后清理 `setup.iso`。来宾正常关机并核对串口中的制备标识后才写 `ready`。
 
 `run` 会：
 
-1. 同时校验 `base/ready` 的构建号和基础盘 `serial.log` 中对应的制备标识。可用 `check 11 --scenario device --base device-base11` 单独预检，错盘在制盘和启动前阻断。只有旧探针结果、手工复制了 `ready` 的盘不满足此条件。进入来宾后先核对 Windows 许可或剩余宽限期，再执行安装。
-2. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
-3. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP；按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
+1. 用 `check 11 --scenario device --base device-base11` 同样的规则预检。`ready` 的构建号必须匹配，`serial.log` 必须恰有一条符合本次角色的制备标识，`disk.qcow2` 和 `vars.fd` 必须存在且非空。缺项或冲突会在制盘和启动前阻断。
+2. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP，按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
+3. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
 4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志；通过时要求最后出现 `HF PASS <scenario> <version> <build>`，并且 QEMU 事件中有 `guest-shutdown`。
 5. 生成 `acceptance-receipt.json`；`--discard` 时删除 `test.iso` 和覆盖盘 `disk.qcow2`，保留日志、截图、`vars.fd` 和 receipt。
 
 ### 复用已有基础盘
 
-- Windows 10 用 `--base base10`；Windows 11 用 `--base base11iot`。不需要再次提供 ISO。
+- 按 `inputs.json` 中的 `10`、`11`、`11-device` 分别选择对应的专用基础盘。预检只核对制备标识和输入文件，进入来宾后先核对 Windows 许可或剩余宽限期，再执行安装。
 - 不要用 `base11`；它没有 `ready`，且带有 `stop` 标记，只能视为未完成或中断的目录。
 - 基础盘通过 qcow2 backing 方式被复用；`run` 写的是新的覆盖盘。脚本没有文件锁，也没有只读挂载保护，基础盘的保护依赖操作者不直接启动它、不把其他 VM 指向它。
 - 基础盘包含无人值守创建的 `LabUser` 和自动登录配置，可能保留本地账号密码材料，应按含凭据的敏感文件管理；不要复制到共享目录或上传。
@@ -153,7 +154,7 @@ try {
 - `--accept-evaluation-terms` 只是操作者的确认门槛；`Unattend.xml` 中的 `AcceptEula` 是无人值守安装配置，不等于脚本替你取得许可。不要用它规避授权。
 - `win11-enterprise.iso` 虽然存在，但脚本不会读取。若要使用，需由操作者自行准备为实验根目录下的 `win11.iso` 副本，并先在一次性来宾中确认 edition、build 和许可；仓库没有记录该文件的实际来源或可用性。
 - 复用媒体是否成功，以 `prepare` 是否收到 `HF BASE READY 19044` / `26100` 为准；这只证明构建号匹配，不证明许可或应用功能。
-- 现有基础盘能直接复用；只有在基础盘损坏、`ready` 不匹配或需要换媒体时才重新安装。磁盘观察值：两个基础盘分别约 8.7 GB / 10.2 GB，三个 ISO 合计约 15 GB，带原包的 `test.iso` 约 1 GB。预留足够空间，不要依赖稀疏文件的表观大小。
+- 复用已获许可、状态有效且角色匹配的基础盘时无需再次提供 ISO。三个 ISO 合计约 15 GB，带原包的 `test.iso` 约 1 GB。按实际可用空间预留覆盖盘和失败证据的容量。
 
 ## prepare/run 单例
 
