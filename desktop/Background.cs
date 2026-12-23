@@ -221,6 +221,8 @@ public sealed partial class MainWindow
             if (!Configuring && !quitting && background && (manager.Listening || loginWait.IsEnabled || toolClient != null))
             {
                 args.Cancel = true;
+                DeviceOffer.IsOpen = false;
+                deviceReviewRequested = false;
                 AppWindow.Hide();
             }
             else if (updateDownload != null || optionalTools.Any(tool => tool.Downloading))
@@ -654,7 +656,16 @@ public sealed partial class MainWindow
             presenter.Restore();
         Activate();
         if (closeQuick) quickWindow?.Close();
-        if (refreshPage && !Busy.IsActive) LoadSelectedPage();
+        deviceReviewRequested = checkDeviceUpgrade;
+        if (Busy.IsActive) return;
+        if (deviceReviewRequested && !manager.Ready && quickWindow == null)
+        {
+            // A quick launch can reach the main window before the picker has connected.
+            loadPending |= refreshPage;
+            _ = Execute(manager.ConnectAsync);
+        }
+        else if (refreshPage) LoadSelectedPage();
+        else if (deviceReviewRequested) ReviewDeviceUpgrade();
     }
 
     private void ReceiveEvent(string method, Incoming? request, JsonElement? devices, TransferUpdate? update)

@@ -149,6 +149,7 @@ public sealed partial class MainWindow
                 quickHardware.Children.Clear();
                 quickBody.Children.Clear();
                 CloseIfIdle();
+                if (deviceReviewRequested && !Busy.IsActive) ReviewDeviceUpgrade();
             };
             ((OverlappedPresenter)window.AppWindow.Presenter).IsMaximizable = false;
         }

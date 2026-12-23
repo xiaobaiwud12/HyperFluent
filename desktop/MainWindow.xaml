@@ -114,7 +114,7 @@
                     <NavigationViewItem.Icon><ImageIcon Source="ms-appx:///Assets/Icons/runtime.svg"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
-            <Grid RowDefinitions="Auto,Auto,*" Padding="28,24,28,0" MaxWidth="1140">
+            <Grid RowDefinitions="Auto,Auto,Auto,*" Padding="28,24,28,0" MaxWidth="1140">
                 <Grid x:Name="PageTitle" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14" Margin="0,0,0,18">
                     <TextBlock x:Name="Heading" Style="{StaticResource TitleTextBlockStyle}" Text="首页"/>
                     <ProgressRing x:Name="Busy" Grid.Column="1" Height="20" Width="20" IsActive="False"/>
@@ -123,7 +123,14 @@
                     </Button>
                 </Grid>
                 <InfoBar Grid.Row="1" x:Name="Notice" Margin="0,0,0,12" />
-                <ScrollViewer x:Name="Scroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+                <InfoBar Grid.Row="2" x:Name="DeviceOffer" Title="可补装小米设备服务" Margin="0,0,0,12"
+                         Visibility="Collapsed" Closed="DeviceOfferClosed">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="DeviceOfferAction" Content="查看并启用" Click="AcceptDeviceOffer"/>
+                        <Button Content="跳过" Click="SkipDeviceOffer"/>
+                    </StackPanel>
+                </InfoBar>
+                <ScrollViewer x:Name="Scroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
                     <Grid x:Name="Body" Padding="0,0,4,28">
                         <StackPanel x:Name="Home" Spacing="8">
                             <Grid Style="{StaticResource Panel}" Padding="8,6,20,6" ColumnDefinitions="*,Auto">
@@ -368,6 +375,18 @@
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <TextBlock Text="重新配置运行方式和功能" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="ActiveMode" Style="{StaticResource Detail}"/>
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="14"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="DeviceServiceLink" Click="ViewDeviceService" Visibility="Collapsed"
+                                    AutomationProperties.Name="小米设备服务，查看组件中的系统服务"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="20,12" CornerRadius="8">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <ImageIcon Source="ms-appx:///Assets/Icons/services.svg" Width="26" Height="26"/>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="小米设备服务" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="DeviceServiceSummary" Style="{StaticResource Detail}"/>
                                     </StackPanel>
                                     <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="14"/>
                                 </Grid>

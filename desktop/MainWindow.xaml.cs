@@ -71,8 +71,6 @@ public sealed partial class MainWindow : Window
 
     internal async Task Start(string[] arguments)
     {
-        bool startup = arguments is ["--background"];
-        bool quick = arguments is ["--send", ..] or ["--control-center"];
         string? mode = ConfiguredMode;
         var draft = Registry.GetValue(Preferences, "SetupDraft", null) as string;
         var pinned = Registry.GetValue(Preferences, "RuntimeVersion", null) as string;
@@ -81,6 +79,9 @@ public sealed partial class MainWindow : Window
             manager.SelectVersion(installed);
         bool configure = draft != null || mode == null && !(ConsentGiven && RuntimePresent);
         if (mode != LocalMode && pinned != null && (!ManagerRuntime.Versions.Contains(pinned) || !RuntimePresent)) configure = true;
+        var launch = new DesktopLaunch(arguments, mode, pinned, configure);
+        bool startup = launch.Background;
+        bool quick = launch.Quick;
         if (startup && (configure || mode == LocalMode))
         {
             Close();
@@ -88,7 +89,7 @@ public sealed partial class MainWindow : Window
         }
         manager.UseOfficialHost = mode == CoexistMode;
         if (configure) ShowSetup(arguments);
-        if (configure || mode == LocalMode || !startup && !quick) Activate();
+        if (configure || mode == LocalMode || launch.OpensMain) Activate();
         await Execute(async () =>
         {
             if (Registry.GetValue(Preferences, "Theme", null) is int theme)
@@ -111,6 +112,9 @@ public sealed partial class MainWindow : Window
                 Nav.SelectedItem = HardwareNav;
                 return;
             }
+            checkDeviceUpgrade = launch.CheckDeviceService(ManagerRuntime.Version,
+                Registry.GetValue(Preferences, DeviceGuideKey, null) != null);
+            deviceReviewRequested = launch.OpensMain && checkDeviceUpgrade;
             if (quick) return;
             await manager.ConnectAsync();
             UpdateFnKWatcher();
@@ -126,6 +130,7 @@ public sealed partial class MainWindow : Window
             }
             if (!startup)
             {
+                if (pinned == null || mode == null) CompleteDeviceGuide();
                 if (pinned == null) Registry.SetValue(Preferences, "RuntimeVersion", ManagerRuntime.Version);
                 if (mode == null) Registry.SetValue(Preferences, "SetupMode", manager.ManagedRuntime ? StandaloneMode : TakeoverMode);
                 await StartLoginShare();
@@ -288,6 +293,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         Busy.IsActive = true;
+        DeviceOfferAction.IsEnabled = false;
         if (Configuring)
         {
             SetupProgress.IsIndeterminate = true;
@@ -330,6 +336,7 @@ public sealed partial class MainWindow : Window
             Body.IsHitTestVisible = quickBody.IsHitTestVisible = true;
             if (!passive) UpdateDashboard();
             Busy.IsActive = false;
+            DeviceOfferAction.IsEnabled = true;
             if (maintenanceRequested)
             {
                 maintenanceRequested = false;
@@ -343,6 +350,7 @@ public sealed partial class MainWindow : Window
                 ShowQuickWindow(selection);
             }
             else if (loadPending) LoadSelectedPage();
+            else if (deviceReviewRequested) ReviewDeviceUpgrade();
         }
     }
 
@@ -361,8 +369,6 @@ public sealed partial class MainWindow : Window
         PadDriversPanel.Visibility = CastDriversPanel.Visibility = CameraDriversPanel.Visibility = RemoveRuntime.Visibility;
         Versions.Text = $"HyperFluent  {typeof(App).Assembly.GetName().Version!.ToString(3)}\n小米电脑管家  {(manager.Ready ? ManagerRuntime.Version : "未连接")}\n适配层  {(manager.Ready ? manager.Adapter : "未加载")}";
         ProcessRows.Children.Clear();
-        ServiceRows.Children.Clear();
-        ServiceStartup.Children.Clear();
         var processes = new[] { ("主客户端", "XiaomiPCManager"), ("业务宿主", "XiaomiHost"),
             ("互联宿主", @"MiSmartShare\MiSmartShareHost"), ("剪贴板", "XiaomiClipboard") };
         var states = processes.ToDictionary(item => item.Item2, item => manager.Ready ? manager.ProcessStatus(item.Item2) : "未连接");
@@ -399,12 +405,27 @@ public sealed partial class MainWindow : Window
         StartButton.IsEnabled = !client && (manager.OwnsHost || (!setup && !share));
         foreach (var (name, executable) in processes)
             ProcessRows.Children.Add(Row(name, executable + ".exe", new TextBlock { Text = states[executable] }));
+        UpdateServiceRows();
+    }
+
+    private void UpdateServiceRows()
+    {
+        ServiceRows.Children.Clear();
+        ServiceStartup.Children.Clear();
+        deviceServiceRow = null;
+        DeviceServiceLink.Visibility = Visibility.Collapsed;
+        if (manager.Services.Count == 0)
+        {
+            DeviceOffer.IsOpen = false;
+            return;
+        }
+        var device = CurrentDeviceService();
+        if (DeviceOffer.IsOpen && (!device.CanOffer || !device.Equals(DeviceOffer.Tag))) DeviceOffer.IsOpen = false;
         foreach (var (service, state) in manager.Services)
         {
             bool deviceService = service == "MiDeviceService";
             bool protectedService = deviceService || service == "MiService";
-            string? model = deviceService ? XiaomiModes.DetectModel() : null;
-            if (deviceService && model == null && state == "missing") continue;
+            if (deviceService && !device.Supported && state == "missing") continue;
             var title = service switch
             {
                 "XiaomiService" => "管家服务", "micont_service" => "互联服务", "MAFSvr" => "设备框架",
@@ -425,29 +446,37 @@ public sealed partial class MainWindow : Window
                 button.Click += async (_, _) => await ChangeServices(label, action, [service]);
                 controls.Children.Add(button);
             }
-            if (protectedService && manager.ManagedRuntime && state is "stopped" or "missing")
+            if (deviceService ? device.CanEnable : service == "MiService" && manager.ManagedRuntime && state is "stopped" or "missing")
             {
-                var enable = new Button { Content = "启用", IsEnabled = !deviceService || model != null };
+                var enable = new Button { Content = "启用" };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(enable, $"启用{title}");
                 enable.Click += async (_, _) => await Execute(async () =>
                 {
-                    if (model != null) await EnableDeviceService(model);
+                    if (deviceService) await EnableDeviceService(device);
                     else await EnsureAccount();
                 });
                 controls.Children.Add(enable);
             }
-            else if (manager.ManagedRuntime && state is "stopped" or "missing")
+            else if (!protectedService && manager.ManagedRuntime && state is "stopped" or "missing")
                 AddAction(state == "missing" ? "启用" : "启动", "start");
             if (state is "running" && !protectedService)
                 AddAction("停止", "stop");
-            if (state is "running" or "stopped" && !manager.LanServices.Contains(service)
+            if ((!deviceService || device.CanRemove) && state is "running" or "stopped" && !manager.LanServices.Contains(service)
                 && (service != "MiService" || manager.LanServices.Count == 0))
                 AddAction("移除", "remove");
+            if (deviceService && device.Supported && (device.Managed || device.Official) && !localView && !Configuring)
+            {
+                DeviceServiceSummary.Text = $"{status}  ·  组件 → 系统服务";
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(DeviceServiceLink, status);
+                DeviceServiceLink.Visibility = Visibility.Visible;
+            }
             if (manager.StartupModes.TryGetValue(service, out int mode))
                 status += mode switch { 2 => "  ·  自动", 3 => "  ·  手动", 4 => "  ·  禁用", _ => $"  ·  {mode}" };
             if (protectedService && manager.StartupModes.ContainsKey(service))
                 status += "  ·  原厂保护，移除后可能需要重启";
-            ServiceRows.Children.Add(Row(title, $"{service}  ·  {status}", controls));
+            var row = Row(title, $"{service}  ·  {status}", controls);
+            if (deviceService) deviceServiceRow = row;
+            ServiceRows.Children.Add(row);
         }
         if (manager.ManagedRuntime && (manager.StartupModes.ContainsKey("micont_service") || manager.LanServices.Count != 0))
         {
@@ -455,22 +484,6 @@ public sealed partial class MainWindow : Window
             ServiceStartup.Children.Add(LoginCheckRow());
         }
         if (manager.ManagedRuntime) AddServiceStartup(ServiceStartup);
-    }
-
-    private async Task EnableDeviceService(string model)
-    {
-        bool import = !File.Exists(Path.Combine(ManagerRuntime.Managed, "MiService", "MiDeviceService", "MiDeviceService.exe"));
-        if (!await Confirm("启用小米设备服务",
-            $"为 {model} 启用性能档位、原厂热键和屏幕提示。MiDeviceService 随系统启动，不更改账号服务。已运行的管家服务需要重新启动才能识别设备服务。",
-            import ? "选择安装包" : "启用")) return;
-        using var package = import ? await ChooseInstaller() : null;
-        if (import && package == null) return;
-        if (package != null && !package.SupportsModel(model))
-            throw new InvalidOperationException($"小米电脑管家 {package.Version} 的支持机型列表中没有 {model}，未安装设备服务。");
-        bool running = manager.Services["XiaomiService"] == "running" || manager.ProcessStatus("XiaomiHost") == "运行中";
-        await manager.EnableDeviceServiceAsync(model, package?.FilePath);
-        Show(running ? "小米设备服务已启用。请重启电脑，让已运行的管家服务重新连接设备服务。" : "小米设备服务已启用。",
-            running ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     }
 
     private async Task ChangeServices(string label, string action, string[] services) => await Execute(async () =>
@@ -484,6 +497,13 @@ public sealed partial class MainWindow : Window
             "正在使用这些服务的连接和传输可能中断。移除服务后仍然保留程序文件。";
         if (await Confirm($"{label}系统服务", $"{description}\n\n{string.Join("\n", services)}", label))
         {
+            if (action == "remove" && services is ["MiDeviceService"])
+            {
+                await manager.RefreshServicesAsync();
+                if (!CurrentDeviceService().CanRemove)
+                    throw new InvalidOperationException("小米设备服务状态或归属已变化，请刷新组件页核对。");
+                CompleteDeviceGuide();
+            }
             await manager.ManageAsync(action, services);
             Show(protectedRemoval && manager.Services[services[0]] != "missing"
                 ? "已提交移除，请重启电脑后检查服务状态。" : $"已{label}，服务状态已核对。", InfoBarSeverity.Success);
