@@ -2,6 +2,15 @@ using System.Text.Json;
 
 namespace HyperFluent.Desktop;
 
+internal static class InstallerCache
+{
+    private static readonly string Prefix = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+    internal static string Location(string version) => $"{Prefix}-{version}.exe";
+    internal static bool Owned { get; set; }
+    internal static string? OwnedDownload(string version) => Owned ? version : null;
+    internal static void StoreDownload(string path, string version) => throw new InvalidOperationException("不应写入缓存。");
+}
+
 internal sealed class ManagerRuntime
 {
     internal static string DefaultVersion => RuntimeProfile.Primary.Version;
@@ -11,6 +20,10 @@ internal sealed class ManagerRuntime
     internal bool Ready { get; set; } = true;
 
     internal bool ManagedRuntime { get; set; }
+    internal bool OfficialRuntime => Ready && !ManagedRuntime && HasOfficialClient;
+    internal static bool HasOfficialClient { get; set; }
+    internal static Func<string, CancellationToken, Task<JsonElement>> InspectAsync { get; set; } =
+        (_, _) => throw new InvalidOperationException("未提供模拟原包检查结果。");
 
     internal Dictionary<string, string> Services { get; } = new(StringComparer.Ordinal)
     {

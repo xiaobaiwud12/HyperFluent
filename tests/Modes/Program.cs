@@ -5,7 +5,7 @@ using HyperFluent.ThinkBook;
 
 namespace HyperFluent.ModesTests;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly MethodInfo GroupResolver =
         typeof(XiaomiModes).GetMethod("GroupFor", BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -80,6 +80,7 @@ internal static class Program
             Require(XiaomiModes.ModelFrom(["TIMI", "A7R"]) == null,
                 "a third-party machine without a TM code must remain unidentified");
         });
+        await DeviceServiceTests();
         Run("P58 tier keeps its choices on battery", () =>
         {
             RequireGroup("TM2429", false, "P58");

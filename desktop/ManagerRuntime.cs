@@ -233,9 +233,10 @@ internal sealed class ManagerRuntime
 
     internal static Task<JsonElement> ReadServicesAsync() => RunAsync(Core, "services", "status");
 
-    internal async Task RefreshServicesAsync()
+    internal async Task RefreshServicesAsync() => UpdateServices(await ReadServicesAsync());
+
+    internal void UpdateServices(JsonElement results)
     {
-        var results = await ReadServicesAsync();
         Services = results.EnumerateArray().ToDictionary(
             item => item.GetProperty("name").GetString()!, item => item.GetProperty("state").GetString()!);
         StartupModes = results.EnumerateArray().Where(item => item.GetProperty("startType").ValueKind == JsonValueKind.Number)
