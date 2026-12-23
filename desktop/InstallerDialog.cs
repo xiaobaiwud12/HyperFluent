@@ -31,11 +31,16 @@ public sealed partial class MainWindow
         return sources.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private async Task<InstallerPackage?> ChooseInstaller()
+    private async Task<InstallerPackage?> ChooseInstaller(Window? owner = null, string? cacheError = null)
     {
         var paths = await Task.Run(FindInstallers);
-        var owner = quickWindow ?? this;
+        owner ??= quickWindow ?? this;
         var body = new StackPanel { Spacing = 12 };
+        if (cacheError != null)
+        {
+            paths = paths.Where(path => !string.Equals(path, InstallerPackage.CachePath, StringComparison.OrdinalIgnoreCase)).ToArray();
+            body.Children.Add(new TextBlock { Text = $"{cacheError} 可另选本地安装包或临时下载，保留原缓存。", TextWrapping = TextWrapping.Wrap });
+        }
         var sources = new ComboBox { Header = "安装包来源", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (string path in paths)
         {
@@ -55,13 +60,15 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog
         {
             XamlRoot = owner.Content.XamlRoot, RequestedTheme = Root.RequestedTheme, Title = "选择小米电脑管家安装包",
-            Content = body, SecondaryButtonText = "浏览本地文件", CloseButtonText = "取消"
+            Content = new ScrollViewer { Content = body }, SecondaryButtonText = "浏览本地文件", CloseButtonText = "取消"
         };
         sources.SelectionChanged += (_, _) =>
         {
             var path = ((ComboBoxItem)sources.SelectedItem).Tag as string;
             dialog.PrimaryButtonText = path == null ? "下载并检查" : "检查安装包";
-            detail.Text = path ?? $"来自小米官方服务器，约 771 MB。检查通过后保留原包，供补装组件或卸载使用。\n{InstallerPackage.CachePath}";
+            detail.Text = path ?? (cacheError == null
+                ? $"来自小米官方服务器，约 771 MB。检查通过后保留原包，供补装组件或卸载使用。\n{InstallerPackage.CachePath}"
+                : "来自小米官方服务器，约 771 MB。本次操作结束后删除临时下载。");
         };
         sources.SelectedIndex = 0;
         var choice = await dialog.ShowAsync();
@@ -74,11 +81,11 @@ public sealed partial class MainWindow
             if (file == null) return null;
             source = file.Path;
         }
-        return await PrepareInstaller(source, owner);
+        return await PrepareInstaller(source, owner, cacheDownload: cacheError == null);
     }
 
-    private Task<InstallerPackage?> PrepareInstaller(string? source, Window owner) =>
-        PrepareWithProgress(owner, "准备小米电脑管家", "小米官网", (progress, token) => InstallerPackage.OpenAsync(source, progress, token));
+    private Task<InstallerPackage?> PrepareInstaller(string? source, Window owner, bool cacheDownload = true) =>
+        PrepareWithProgress(owner, "准备小米电脑管家", "小米官网", (progress, token) => InstallerPackage.OpenAsync(source, progress, token, cacheDownload));
 
     private async Task<T?> PrepareWithProgress<T>(Window owner, string title, string server,
         Func<IProgress<(string Label, int? Percent)>, CancellationToken, Task<T>> prepare) where T : class
