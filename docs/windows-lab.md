@@ -2,13 +2,67 @@
 
 `tests/windows` 使用 QEMU/WHPX 在隔离 Windows 中执行[工程验收](engineering.md)的 R01、R04、R07–R09。每次运行建立独立覆盖盘，保留串口和关机证据。测试人员先取得实验室独占使用权，核对 Windows 媒体许可、原厂条款和可用空间。
 
-> **安全边界**：来宾脚本会安装/卸载 MSI、安装原厂组件、写服务/驱动/注册表、改防火墙并重启。只能在专用、可丢弃的来宾中运行；不能在日用机或需要保留状态的宿主上运行 `Boot.ps1`、`Init.ps1`、`Guest.ps1`、`Runtime.ps1`、`Update.ps1`。原包确认也必须在专用临时来宾中完成，不能在日用机上直接跑来宾脚本。
+> 来宾脚本会安装和卸载 MSI、部署原厂组件、写服务、驱动及注册表、修改防火墙并重启。仅由实验室引导程序在专用可丢弃来宾中运行。维护者在宿主执行的 `eng/Check-Upstream.ps1` 只做签名、清单及临时目录解包校验。
 
 ## 适用范围
 
 - 实验室由 `tests/windows/lab.py` 驱动，QEMU 负责虚拟机，WHPX 提供硬件加速。
 - 脚本生成的 `ready`、`serial.log`、`acceptance-receipt.json` 是实验室证据；`ready` 只表示 `prepare` 写入了构建号，receipt 只表示该次 guest 流程返回了预期串口收据，不等于发布验收、许可确认或真机通过。
 - 真机和硬件适配另见 [hardware-acceptance.md](hardware-acceptance.md)；隔离系统的验收状态见 [engineering.md](engineering.md)。
+
+## 统一入口
+
+在 PowerShell 7.3+ 中从待验收检出运行。实验室为私有目录，使用绝对路径 `-Lab`，且同一时刻只有一位操作者。开始前记录领用、版本、分支、SHA、基础盘角色和上次中止位置。交还前确认 QEMU 全部退出，记录失败目录和是否已产生收据。
+
+### 本地配置
+
+在实验室根目录保存 `inputs.json`。下例使用相对实验室的基础盘目录名，原包和稳定基线用本机绝对路径，替换为实际路径。基础盘、上游和更新夹具准备方法见后文。
+
+```json
+{
+  "bases": { "10": "base10", "11": "base11iot", "11-device": "device-base11" },
+  "baselines": "E:\\LabInputs\\stable",
+  "installers": {
+    "6.0.2.47": "E:\\LabInputs\\XiaomiPCManager_6.0.2.47.exe",
+    "6.0.0.39": "E:\\LabInputs\\XiaomiPCManager_6.0.0.39.exe"
+  },
+  "redist": "VcRedist.exe",
+  "webview": "WebView.zip"
+}
+```
+
+`baselines` 目录须含 `HyperFluent-0.6.3-win-x64.msi`，摘要必须与最新正式版一致。`bases.11-device` 指向用 `prepare 11 --scenario device` 制备的专用盘。更换实验室时先对每类盘运行 `check`。普通和设备盘的 BIOS 格式各自固定；错盘、缺项或仅有探针标记均会提前中止。独立复验使用下文的 `run`，记录授权、OS 完整版本、WebView2 版本、前台遮挡、宿主归属与模块回读。
+
+### 发行负责人操作
+
+`eng/Run-WindowsLab.ps1` 接收 `-Phase candidate|published -Lab <绝对路径> -Packages <资产目录> -Manifest <清单> -Baseline <对象> -Tag <标签> -Output <收据路径>`。它校验本地提交及资产，串行运行场景，按需构建上一版号的离线测试 DLL。候选阶段额外传 `-AcceptXiaomiTerms`，公开阶段传对应的 `-Verification`。普通单例运行留作排障。以下总入口由发行负责人在授权后使用，会写受保护的验收变量并触发 RC。
+
+```powershell
+# 在干净、已冻结且与远端一致的 main，使用已登录的 gh
+$Lab = (Get-Item -LiteralPath $env:HF_WINDOWS_LAB).FullName
+./eng/Invoke-Release.ps1 -Version 0.6.4 -RcNumber 1 -Lab $Lab -AcceptXiaomiTerms
+```
+
+| 阶段 | 必需场景与证据 |
+|---|---|
+| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win11 另跑 `device`、`account`、`pickers`、`update`，共 16 例。Win10 `managed` 采用兼容版，其余原包场景采用主维护版。Win10 `managed`、`lifecycle` 带 VC++ 安装包 |
+| `published` | 公开取回同一对资产，校验发布身份、摘要和稳定渠道。Win10、Win11 各跑 `lifecycle`，Win11 加 `update`，共 3 例。`lifecycle` 实装基线 MSI 再升级、重启和卸载。`update` 在来宾中以本地传输夹具驱动 WinUI，验证 ZIP、MSI 与偏好保留 |
+
+`release` 环境限定 main。`HF_LAB_CANDIDATE` 保存通过后的最小汇总，`HF_LAB_STABLE` 仅在公开 RC 复验通过后写入。推荐保留的公开证据是工作流链接、标签、版本、提交及脱敏结果。完整原包、路径、虚拟盘、串口和账号材料留在本地。正式晋升另行授权；`-Promote` 会触发正式版，必须核准已通过公开复验的同一 RC。
+
+### 失效与恢复
+
+- 清单与单例、汇总用 schema 2。成功 main push 的运行 ID、attempt、SHA、版本、标签、阶段、原包版本、基线、两份资产、完整且唯一的场景必须吻合。单例完成时间位于构建与汇总之间，公开来宾还须晚于或等于相应验证时间。自构建起上限 30 天，实际工件提前过期、缺失、重跑、主线前移时立即失效。新构建用新收据，禁止手改时间或替换证据。
+- `tests/Release.ps1` 通过模拟错误输入复验门禁和纠正后的成功路径，包括同名标签、远端 main 前移、过期、丢失、重复、版本或尝试号不符、等长损坏以及只读恢复。实际发布还需真实的成功 CI、受保护环境和隔离验收。
+- 某次来宾失败后，先确认对应 QEMU 结束，保留该目录全部内容。只将失败的叶目录改为带时间后缀的归档名，保持 backing 路径和其余成功目录原样。纠正环境后以相同参数调用总入口，已有单例逐个核验。缺收据的非空目录、错误收据均须先处理，禁止把失败结果改为通过。
+- CI 下载中断时只归档标签目录下失败的 `ci-<run>-<attempt>`。公开取回中断时归档 `downloads-<验证运行>-<attempt>.partial`；若完整目录校验失败，归档对应的 `downloads-<验证运行>-<attempt>` 并核对失败原因。先核对远端标签是否已存在。
+- **RC 已公开**时只走复验。若公开后远端验证未完成，选择 `Publish and verify` 工作流的 `verify-candidate` 通道，指定相同版本及 RC 序号；该通道仅有读取权限，核准已存在标签及原候选证据。若远端验证已成功，直接用对应的工作流运行 ID 恢复本地公开复验。下例只填写已核准的验证运行 ID，不是构建运行 ID。
+
+```powershell
+./eng/Invoke-Release.ps1 -Version 0.6.4 -RcNumber 1 -Lab $Lab -VerifyRunId $verifiedRunId
+```
+
+若公开内容与候选不一致，停止晋升并保留现场。新候选另用序号，保持原标签、历史资产和正式渠道。签名接入及回退见[工程验收](engineering.md)。
 
 ## 准备环境
 
@@ -169,7 +223,7 @@ target.mkdir()
 6. 保留中止目录的 `stop` 标记，复验使用新目录。
 7. `.local/` 已被 `.gitignore` 忽略（`/.local/`）。不要强制添加、提交或推送任何 ISO、qcow2、`test.iso`、日志、截图、原厂包或 receipt；`git status` 应保持这些内容未跟踪。
 
-`acceptance-receipt.json` 包含 schema、status、scenario、version、sourceCommit、sourceRunId、请求的 OS 与 guest build、guest 名称、guest 串口最后一行，以及 MSI/ZIP 的名称、大小和 SHA-256。它不含原厂包内容，但仍应留在本地；对外分享前先确认提交号、目录名和 guest 输出是否适合公开。
+`acceptance-receipt.json` 记录状态、完成时间、场景和版本、提交、CI run 与 attempt、阶段、标签、OS、构建号、来宾名、串口末行、运行时、基线摘要以及 MSI/ZIP 的名称、大小和 SHA-256。只在本地复核原始单例。
 
 ## Windows 10/11 前提
 
@@ -189,7 +243,7 @@ target.mkdir()
 补充前提：
 
 - 媒体必须能安装出对应 build，并且镜像索引 1 是你要测试的 edition；`prepare` 只会在安装后检查 build，不会在安装前检查 edition 或许可。
-- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 媒体在缺少 TPM/Secure Boot 时的安装行为未在仓库中验证；现有带 `ready=26100` 的基础盘是 `base11iot`，其媒体来源和 edition 未记录。复用前先在一次性来宾中确认 edition/build/许可，不要假定任意 Win11 ISO 都能通过。
+- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 在该配置下缺少安装记录。复用前在一次性覆盖层核对实际 edition、build 及许可。当前工程观察的 19044.1288、26100.1742 均为评估介质，报告激活宽限期为零。需提供有效条件后再做功能验收。
 - 原厂运行时由 `compatibility/runtimes.json` 和 `--tier` 选择。原包只存放在私有实验室中。
 - 没有快照命令；复用机制是“基础盘 + qcow2 覆盖盘”。每次运行都是新的覆盖盘，不要直接在基础盘上做会改变状态的实验。
 - 超时是整次启动的 2400 秒默认值，不是每个阶段的超时；UI 等待另有多个内部上限（默认 45 秒、窗口 90 秒、诊断 120 秒等）。
@@ -198,8 +252,7 @@ target.mkdir()
 
 - 没有全局互斥锁；单例只靠 `--name` 新目录和 `mkdir()`。不要把同名目录当成可重入的运行槽。
 - `base11` 没有 `ready`，带 `stop`，不是可用基础盘。`base10`/`base11iot` 的 `ready` 只证明构建号，不证明验收或授权。
-- `lab.py` 只读取 `win10.iso`/`win11.iso` 两个文件名；`win11-enterprise.iso` 不会被自动使用。脚本没有下载、签名、edition 或许可校验。
-- 没有 TPM/Secure Boot；Win11 消费版媒体的可用性未验证。26100 基础盘的来源 edition 未记录。
+- `lab.py` 只读取 `win10.iso` 和 `win11.iso`。维护者负责媒体来源及授权，来宾启动后的运行状态检查只用于阻断无有效条件的验收。
 - `-display none`、`-monitor none` 意味着没有可见控制台，不能手工点安装界面；只能看 `screen.png`、`failure.png`、`serial.log`、`events.log`、`qemu.log`，或重新运行。
 - 19044 的首次配置使用固定布局点击。接管和共存时尝试拒绝系统 `Networks` 发现提示，每次点击都先核对前台窗口和目标点所属根窗口。找不到控件、焦点错误或遮挡会中止；保留截图确认具体阶段。共存要求从授权后至配置提交始终为同一原版宿主，接管检查 `--owner-pid` 与当前桌面客户端一致，二者均须回读模块选择并核对服务、驱动和用户资料。
 - `AutoLogon` 只有 8 次登录额度；长期反复启动同一个基础盘后可能不再自动登录，表现为串口无输出或超时。此时应重建基础盘，而不是把超时当成通过。
