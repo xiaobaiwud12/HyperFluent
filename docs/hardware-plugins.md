@@ -68,7 +68,14 @@ return new HardwareState(mode, choices);
 
 ## 小米性能档位
 
-对照两版 `XiaomiPCManager.dll` 中的 `PerformanceModeModelProvider`，按 `BaseBoardProduct` → `SystemSKU` → `SystemProductName` 的顺序读取 BIOS，取第一个独立的 `TM` 加四位数字。未匹配时不展示小米档位。匹配到型号不等于可以安装设备服务，也不等于该型号已实测。
+对照两版 `XiaomiPCManager.dll` 中的 `PerformanceModeModelProvider`，按 `BaseBoardProduct` → `SystemSKU` → `SystemProductName` 的顺序读取 BIOS，取第一个独立的 `TM` 加四位数字。GamingBox 使用同一命名空间，但性能档位由 `GamingBoxHost` 提供，以下 8 个代码不交给小米电脑管家性能插件。未匹配时不展示小米档位。匹配到型号不等于可以安装设备服务，也不等于该型号已实测。
+
+| GamingBox 代码 | 证据范围 |
+| --- | --- |
+| TM1705、TM1801、TM1802、TM1806、TM1945、TM2017、TM2037 | PR #8 提供的前端/机型识别分析；本仓库未取得这些型号的真机记录 |
+| TM2101 | PR #8 贡献者在 TIMI A7R、GamingBox 1.4.1.858 上的真机记录；独立插件仓库另有同机型协议和性能读写记录 |
+
+硬件身份与性能能力分开处理。GamingBox 仍属于 TM 硬件身份，因此 HyperFluent 不接管锁定键 OSD，也不启动电脑管家性能服务或 Fn+K 性能切档。性能插件仅在排除 GamingBox 代码后选择下一个受支持字段。这样 BIOS 前字段出现 GamingBox 代码、后字段出现正常 TM 代码时，性能能力仍按字段优先级解析，而 OSD 归属仍由硬件身份决定。
 
 独立部署从所选原包的 `support_tm_list` 判断能否安装[小米设备服务](guide.md#服务归属与清理)，不依赖账号登录。版本对应关系见 [adapter.rs](../src/adapter.rs)。
 

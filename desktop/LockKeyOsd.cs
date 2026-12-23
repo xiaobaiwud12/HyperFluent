@@ -55,7 +55,7 @@ public sealed partial class MainWindow
 
     private void UpdateOsd()
     {
-        bool available = !xiaomiModes.Identified && !localView;
+        bool available = XiaomiModes.DetectHardwareModel() == null && !localView;
         OsdSettings.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         if (!available || Configuring || !manager.Ready || manager.UseOfficialHost)
         {
