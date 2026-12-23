@@ -161,8 +161,12 @@ def launch(settings, target, discs):
 def check_base(settings):
     base = Path(settings.base).resolve(strict=True)
     messages = (base / "serial.log").read_text(encoding="ascii", errors="replace")
-    if (base / "ready").read_text(encoding="ascii") != settings.build or settings.ready not in messages.splitlines():
+    markers = [line for line in messages.splitlines() if line.startswith("HF BASE READY ")]
+    if (base / "ready").read_text(encoding="ascii") != settings.build or markers != [settings.ready]:
         raise ValueError(f"Incorrect base guest {base.name}: expected {settings.ready}")
+    for path in (base / "disk.qcow2", base / "vars.fd"):
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Missing or empty base file: {path}")
     return base
 
 
