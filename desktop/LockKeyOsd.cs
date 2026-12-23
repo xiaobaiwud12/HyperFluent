@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Win32;
 using System.ComponentModel;
 using Windows.Graphics;
@@ -96,14 +95,10 @@ public sealed partial class MainWindow
 
     private void ShowLockOsd(string key, bool locked)
     {
-        string file = key + (locked ? "Lock.png" : "Unlock.png");
-        using var stream = File.OpenRead(Path.Combine(manager.DirectoryPath, "res", "Image", file)).AsRandomAccessStream();
-        var icon = new BitmapImage();
-        icon.SetSource(stream);
         var work = DisplayArea.Primary.WorkArea;
         if (osdWindow == null)
         {
-            var popup = new Window { Title = "HyperFluent · OSD", Content = new Grid() };
+            var popup = new Window { Title = "HyperFluent · OSD", SystemBackdrop = new MicaBackdrop() };
             var presenter = (OverlappedPresenter)popup.AppWindow.Presenter;
             presenter.IsAlwaysOnTop = true;
             presenter.IsResizable = presenter.IsMaximizable = presenter.IsMinimizable = false;
@@ -124,12 +119,36 @@ public sealed partial class MainWindow
             popup.Closed += (_, _) => osdWindow = null;
             osdWindow = popup;
         }
-        var image = (Grid)osdWindow.Content;
-        image.Background = new ImageBrush { ImageSource = icon, Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center };
-        AutomationProperties.SetName(image, key + "Lock " + (locked ? "已开启" : "已关闭"));
-        int size = (int)Math.Round(88 * GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(osdWindow)) / 96d);
-        osdWindow.AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - size) / 2,
-            work.Y + work.Height - 2 * size, size, size));
+        var panel = new Grid { Style = (Style)Root.Resources["CompactPanel"], Padding = new Thickness(0),
+            RequestedTheme = Root.RequestedTheme };
+        var line = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, locked ? 4 : 0), Spacing = 7,
+            Children =
+            {
+                new FontIcon { Glyph = locked ? "\uE72E" : "\uE785", FontSize = 16 },
+                new TextBlock { Text = $"{key} Lock", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = locked ? "开启" : "关闭", Style = (Style)Root.Resources["Detail"],
+                    VerticalAlignment = VerticalAlignment.Center }
+            }
+        };
+        panel.Children.Add(line);
+        if (locked) panel.Children.Add(new Border
+        {
+            Style = (Style)Root.Resources["QuickIndicator"], Height = 2.5, Width = 42,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        AutomationProperties.SetName(panel, key + "Lock " + (locked ? "已开启" : "已关闭"));
+        osdWindow.Content = panel;
+        double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(osdWindow)) / 96d;
+        panel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        int width = (int)Math.Ceiling(Math.Max(144, panel.DesiredSize.Width + 16) * scale);
+        int height = (int)Math.Ceiling(Math.Max(42, panel.DesiredSize.Height + 10) * scale);
+        osdWindow.AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
+            work.Y + work.Height - (int)Math.Round(88 * scale) - height, width, height));
         osdUntil = Environment.TickCount64 + 1250;
         if (!osdWindow.AppWindow.IsVisible) osdWindow.AppWindow.Show(false);
     }

@@ -37,7 +37,7 @@ public sealed partial class MainWindow
         }
         try
         {
-            clipboard = new ClipboardWindow(manager, Root.RequestedTheme, shortcut);
+            clipboard = new ClipboardWindow(manager, Root.RequestedTheme, shortcut, (Style)Root.Resources["CompactPanel"]);
             clipboard.AppWindow.TitleBar.PreferredTheme = AppWindow.TitleBar.PreferredTheme;
             clipboard.Closed += (_, _) =>
             {
@@ -140,29 +140,40 @@ internal sealed class ClipboardWindow : Window
     private readonly uint targetProcess;
     private readonly Microsoft.UI.Dispatching.DispatcherQueue queue;
     private readonly bool shortcut;
+    private readonly Style rowStyle;
     private bool closed;
     private bool operating;
     private bool refreshPending;
 
-    internal ClipboardWindow(ManagerRuntime manager, ElementTheme theme, bool shortcut)
+    internal ClipboardWindow(ManagerRuntime manager, ElementTheme theme, bool shortcut, Style rowStyle)
     {
         this.manager = manager;
         this.shortcut = shortcut;
+        this.rowStyle = rowStyle;
         queue = DispatcherQueue;
         Title = "跨设备剪贴板";
         App.SetWindowIcon(this);
         SystemBackdrop = new MicaBackdrop();
-        var root = new Grid { Padding = new Thickness(16), RowSpacing = 12, RequestedTheme = theme };
+        var root = new Grid { Padding = new Thickness(12, 9, 12, 12), RowSpacing = 8, RequestedTheme = theme };
+        var refresh = Compact.Tool("\uE72C", "刷新");
+        refresh.Click += (_, _) => Refresh();
+        root.Children.Add(Compact.Header(this, "clipboardSync", Title, refresh));
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        status.Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        status.Opacity = 0.72;
+        status.Margin = new Thickness(6, 0, 6, 2);
+        Grid.SetRow(status, 1);
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
         root.Children.Add(status);
         var scroll = new ScrollViewer { Content = rows };
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(scroll, 2);
         root.Children.Add(scroll);
         Content = root;
         var presenter = (OverlappedPresenter)AppWindow.Presenter;
         presenter.IsMaximizable = presenter.IsMinimizable = false;
         presenter.IsAlwaysOnTop = true;
+        presenter.SetBorderAndTitleBar(true, false);
         AppWindow.IsShownInSwitchers = false;
         var handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         if (shortcut)
@@ -176,8 +187,10 @@ internal sealed class ClipboardWindow : Window
         var area = DisplayArea.GetFromPoint(new PointInt32(point.X, point.Y), DisplayAreaFallback.Primary).WorkArea;
         AppWindow.Move(new PointInt32(area.X, area.Y));
         double scale = GetDpiForWindow(handle) / 96.0;
-        int width = Math.Min((int)(370 * scale), area.Width - 24);
-        int height = Math.Min((int)(430 * scale), area.Height - 24);
+        int side = (int)Math.Round(362 * scale);
+        var size = Compact.WindowSize(this, side, side);
+        int width = Math.Min(size.Width, area.Width - 24);
+        int height = Math.Min(size.Height, area.Height - 24);
         AppWindow.MoveAndResize(new RectInt32(Math.Clamp(point.X + 12, area.X + 12, area.X + area.Width - width - 12),
             Math.Clamp(point.Y + 12, area.Y + 12, area.Y + area.Height - height - 12), width, height));
         timeout.Tick += (_, _) =>
@@ -336,10 +349,10 @@ internal sealed class ClipboardWindow : Window
 
     private Grid CreateRow(ClipboardEntry entry)
     {
-        var row = new Grid { Tag = entry, ColumnSpacing = 4 };
+        var row = new Grid { Tag = entry, Style = rowStyle, Padding = new Thickness(1), ColumnSpacing = 0 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var content = new StackPanel { Spacing = 4 };
+        var content = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(new TextBlock { Text = entry.Preview, MaxLines = 2, TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis });
         content.Children.Add(new TextBlock { Text = entry.Source, FontSize = 12, Opacity = 0.7,
@@ -350,7 +363,7 @@ internal sealed class ClipboardWindow : Window
             summary.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int index = entry.Icons.Length - 1; index >= 0; index--)
             {
-                var icon = Art.Icon(entry.Icons[index], entry.Image == null ? 32 : 42);
+                var icon = Art.Icon(entry.Icons[index], entry.Image == null ? 30 : 38);
                 icon.HorizontalAlignment = HorizontalAlignment.Left;
                 icon.Margin = new Thickness(index * 9, 0, 0, index * 4);
                 summary.Children.Add(icon);
@@ -361,7 +374,8 @@ internal sealed class ClipboardWindow : Window
         summary.ColumnDefinitions.Add(new ColumnDefinition());
         summary.Children.Add(content);
         var button = new Button { Content = summary, HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 8, 12, 8) };
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 6, 3, 6),
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"], CornerRadius = new CornerRadius(9), MinHeight = 54 };
         AutomationProperties.SetName(button, $"{entry.Source}，{entry.Preview}");
         button.Click += (_, _) => Apply(entry, target == 0 ? "startCopy" : "startPaste");
         row.Children.Add(button);
@@ -374,8 +388,9 @@ internal sealed class ClipboardWindow : Window
         }
         Add("复制到本机", "startCopy");
         Add("删除这条记录", "deleteListItem");
-        var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 16 }, Flyout = actions };
-        AutomationProperties.SetName(more, "更多操作");
+        var more = Compact.Tool("\uE712", "更多操作");
+        more.Margin = new Thickness(0, 0, 5, 0);
+        more.Flyout = actions;
         Grid.SetColumn(more, 1);
         row.Children.Add(more);
         return row;

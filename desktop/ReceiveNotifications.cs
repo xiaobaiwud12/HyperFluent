@@ -15,6 +15,8 @@ public sealed partial class MainWindow
         internal long? Total;
         internal string Icon = "incoming";
         internal ToastCard? Toast;
+        internal TextBlock Percentage = null!;
+        internal TextBlock Amounts = null!;
         internal bool AwaitingCreation;
         internal bool Cancelling;
         internal bool Finished;
@@ -61,10 +63,16 @@ public sealed partial class MainWindow
         var previous = receipts.GetValueOrDefault(receipt.Key);
         receipts[receipt.Key] = receipt;
         void Answer(bool accept) => RunReceiveCommand(receipt, () => AnswerRequest(request, accept));
-        string summary = $"来自 {request.Name}{ReceiveSize(request.Total)}";
-        if (request.Count == 1) summary += $" · {request.Files}";
-        receipt.Toast = ShowToast(previous?.Toast, receipt.Icon, $"接收 {receipt.Files}？", summary, 30,
+        var toast = CreateToast("share", "小米互传", $"{request.Name} 想发送 {receipt.Files}", 30,
             OpenReceivedTasks, ("接收", () => Answer(true)), ("拒绝", () => Answer(false)));
+        toast.Body.Children.Add(toast.Detail);
+        string title = request.Count == 1 ? request.Files : receipt.Files;
+        var detail = new TextBlock { Text = $"接收请求{ReceiveSize(request.Total)}", Style = (Style)Root.Resources["Detail"] };
+        var files = Compact.Summary(Art.Icon(receipt.Icon, 36), title, detail, titleLines: 4);
+        files.Style = (Style)Root.Resources["CompactPanel"];
+        toast.Body.Children.Add(files);
+        toast.Body.Children.Add(toast.Actions);
+        receipt.Toast = PresentToast(previous?.Toast, toast);
     }
 
     private async void RunReceiveCommand(Receipt receipt, Func<Task> command)
@@ -168,9 +176,16 @@ public sealed partial class MainWindow
     private void ShowReceiving(Receipt receipt)
     {
         void Cancel() => RunReceiveCommand(receipt, () => CancelReceipt(receipt));
-        receipt.Toast = ShowToast(receipt.Toast, receipt.Icon, $"正在接收 {receipt.Files}", $"来自 {receipt.Name}{ReceiveSize(receipt.Total)}",
-            0, OpenReceivedTasks, ("取消接收", Cancel));
-        receipt.Toast.Enabled = !receipt.AwaitingCreation && !receipt.Cancelling;
+        var toast = CreateToast("share", $"正在接收 {receipt.Files}", $"来自 {receipt.Name}", 0,
+            OpenReceivedTasks, ("取消接收", Cancel));
+        toast.Enabled = !receipt.AwaitingCreation && !receipt.Cancelling;
+        receipt.Percentage = new TextBlock { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        receipt.Amounts = new TextBlock { Style = (Style)Root.Resources["Detail"],
+            Text = receipt.Total is long total ? SendSelection.Size(total) : "" };
+        toast.Body.Children.Add(Compact.Pair(toast.Detail, receipt.Percentage));
+        toast.Body.Children.Add(toast.Progress);
+        toast.Body.Children.Add(Compact.Pair(receipt.Amounts, toast.Actions));
+        receipt.Toast = PresentToast(receipt.Toast, toast);
     }
 
     private void UpdateReceiveNotice(string method, TransferUpdate update)
@@ -212,7 +227,9 @@ public sealed partial class MainWindow
             toast.Progress.IsIndeterminate = false;
             toast.Progress.Value = progress.Fraction;
             receipt.Total = progress.Total;
-            toast.Detail.Text = $"{progress.Fraction:P0} · {SendSelection.Size(progress.Current)} / {SendSelection.Size(progress.Total)} · {receipt.Name}";
+            receipt.Percentage.Text = $"{progress.Fraction:P0}";
+            receipt.Amounts.Text = TransferAmounts(progress.Current, progress.Total);
+            toast.Detail.Text = $"来自 {receipt.Name}";
             ToolTipService.SetToolTip(toast.Detail, toast.Detail.Text);
         }
     }

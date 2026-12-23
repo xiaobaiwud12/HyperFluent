@@ -41,7 +41,7 @@ public sealed partial class MainWindow
     {
         await new ContentDialog
         {
-            XamlRoot = Root.XamlRoot,
+            XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme,
             Title = "需要重启电脑",
             Content = "Windows 需要重启才能完成驱动更改。请保存工作并重启电脑，再使用相关功能或重新安装驱动。",
             CloseButtonText = "知道了"

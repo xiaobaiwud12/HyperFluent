@@ -43,10 +43,10 @@ public sealed partial class MainWindow
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(preset, "功能预设");
-        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var summary = new TextBlock { Style = (Style)Root.Resources["Detail"] };
         var dependencies = new TextBlock { Style = (Style)Root.Resources["Detail"] };
         var list = new StackPanel();
-        var body = new StackPanel { Spacing = 10, Children =
+        var body = new StackPanel { Spacing = 4, MinWidth = 316, Children =
         {
             preset, summary,
             new ScrollViewer { Content = list, MaxHeight = 288, Padding = new Thickness(0, 0, 14, 0) },
@@ -55,7 +55,8 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog
         {
             XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme, Title = review == null ? "功能预设" : "核对未完成的更改",
-            Content = body, PrimaryButtonText = Configuring ? "确认并继续" : "应用更改", CloseButtonText = "取消", IsPrimaryButtonEnabled = false
+            Content = body, PrimaryButtonText = Configuring ? "确认并继续" : "应用更改", CloseButtonText = "取消",
+            PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"], IsPrimaryButtonEnabled = false
         };
         if (review != null)
         {
