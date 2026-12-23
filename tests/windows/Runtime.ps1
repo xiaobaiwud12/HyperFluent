@@ -1,0 +1,281 @@
+$runtime = Get-Content "$PSScriptRoot\Runtime.txt" -Raw
+$original = "$PSScriptRoot\Xiaomi.exe"
+$cache = "$env:LOCALAPPDATA\HyperFluent\Packages\XiaomiPCManager_$runtime.exe"
+$managed = "$env:ProgramFiles\HyperFluent\Runtime\$runtime"
+$official = "$env:ProgramFiles\MI\XiaomiPCManager\$runtime"
+$core = Join-Path (Split-Path $exe) 'hyperfluent-core.exe'
+$serviceNames = 'MAFSvr','XiaomiService','micont_service','DistributedService','handoff_service','dist_service'
+$clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
+
+function Core([string[]]$Arguments, [switch]$MissingRuntime) {
+    Write-Stage "core $($Arguments[0])"
+    $argsText = (@('--runtime',$runtime)+($Arguments | ForEach-Object { '"' + $_ + '"' })) -join ' '
+    $start = [Diagnostics.ProcessStartInfo]::new($core, $argsText)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $job = [Diagnostics.Process]::Start($start)
+    $output = $job.StandardOutput.ReadToEndAsync()
+    $failure = $job.StandardError.ReadToEndAsync()
+    if (!$job.WaitForExit(900000)) { throw "Core timed out $($Arguments[0])" }
+    if ($MissingRuntime) {
+        Require ($job.ExitCode -eq 1 -and $failure.Result.Contains('Microsoft Visual C++ v14')) 'missing VC runtime reported before deployment'
+        return
+    }
+    if ($job.ExitCode -ne 0) {
+        $failure.Result -split "\r?\n" | Select-Object -First 4 | ForEach-Object { Write-Stage $_ }
+        throw "core $($Arguments[0]) exit $($job.ExitCode)"
+    }
+    if ($Arguments[0] -eq 'setup' -or ($Arguments[0] -eq 'services' -and $Arguments[1] -ne 'status')) { return }
+    return ($output.Result | ConvertFrom-Json)
+}
+
+function Assert-Removed {
+    Assert-Clean
+    Require (!(Test-Path $managed)) 'managed directory removed'
+    Require (!(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'owned services removed'
+    $devices = @(Get-PnpDevice | Where-Object {
+        $_.HardwareID -match '^(ROOT\\XiaomiBusEnumerator|Xiaomi\\Virtual(Audio|DisplayDriver|HID|Camera)|VirtualDisplayDriver)$'
+    })
+    Require ($devices.Count -eq 0) 'owned Xiaomi virtual devices removed including offline display'
+    $driverPackages = @(Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -match '\\(VirtualAudio|VirtualDisplayDriver|VirtualHID|VirtualCamera|XiaomiBusEnumerator)\.inf$' })
+    Require ($driverPackages.Count -eq 0) 'owned Xiaomi virtual driver packages removed'
+    Require (!(Get-CimInstance Win32_SystemDriver | Where-Object { $_.Name -match '^(VirtualAudio|VirtualDisplayDriver|VirtualHID|VirtualCamera|XiaomiBusEnumerator)$' })) 'owned Xiaomi driver services removed'
+    Require (!(Get-ChildItem 'HKLM:\SOFTWARE\HyperFluent' -ErrorAction SilentlyContinue | Where-Object PSChildName -like "*Drivers-$runtime")) 'driver ownership records removed'
+    Require (!(Test-Path "$env:ProgramFiles\HyperFluent")) 'program files fully removed'
+    if ($scenario -in 'account','device') {
+        Require (!(Get-Service MiService -ErrorAction SilentlyContinue)) 'account service removed'
+        Require (!(Test-Path "$clients\MiService") -and !(Test-Path "$clients\XiaomiPCManager")) 'managed client records removed'
+    }
+    if ($scenario -eq 'device') {
+        Require (!(Get-Service MiDeviceService -ErrorAction SilentlyContinue)) 'device service removed'
+        Require (!(Get-Process OSDUtility -ErrorAction SilentlyContinue)) 'OSD process exited'
+    }
+    Require ((Test-Path $cache) -and (Test-Path $sentinel)) 'unowned installer and user file preserved'
+}
+
+function Test-DeviceService {
+    $device = Get-CimInstance Win32_Service -Filter "Name='MiDeviceService'"
+    Require ($device.StartMode -eq 'Auto' -and $device.State -eq 'Running' -and
+        $device.PathName.Trim('"') -eq "$managed\MiService\MiDeviceService\MiDeviceService.exe") 'managed automatic device service'
+    $record = Get-ItemProperty "$clients\XiaomiPCManager"
+    Require ($record.AppId -eq '35' -and $record.InstallPath -eq $managed -and $record.HyperFluentManaged -eq '1') 'managed OSD path'
+    Require (!(Get-Service MiService -ErrorAction SilentlyContinue) -and !(Test-Path "$clients\MiService")) 'no implicit account service'
+    $session = (Get-Process -Id $PID).SessionId
+    $utility = @(Wait-For 'native OSD in current session' {
+        Get-Process OSDUtility -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session
+    })
+    Require ($utility.Count -eq 1 -and $utility[0].Path -eq "$managed\OSDUtility.exe") 'single managed OSD process'
+    Core @('deploy-account',$original) | Out-Null
+    Core @('services','start','MiService') | Out-Null
+    Require ((Core @('clients','status')).state -eq 'registered' -and (Get-Service MiService).Status -eq 'Running') 'account added after device'
+    Require ((Get-Service MiDeviceService).Status -eq 'Running' -and !(Get-Process XiaomiPCManager -ErrorAction SilentlyContinue)) 'device service independent of original client'
+}
+
+function Test-AccountConflict {
+    $record = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients\MiService'
+    Require (!(Test-Path $record)) 'no prior account record'
+    New-Item $record -Force | Out-Null
+    Set-ItemProperty $record Name 'preserve'
+    [IO.Directory]::CreateDirectory((Split-Path $cache)) | Out-Null
+    Copy-Item -LiteralPath $original -Destination $cache
+    New-Item $prefs -Force | Out-Null
+    Set-ItemProperty $prefs SetupMode '独立部署'
+    $desktop = Start-Process $exe -PassThru
+    $window = App-Window $desktop
+    Invoke-Control $window '取消' -ByName
+    $settings = Wait-For 'settings' { Find-Control $window Settings -ByName }
+    $settings.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Invoke-Control $window '启用并登录' -ByName
+    Invoke-Control $window '选择安装包' -ByName
+    Invoke-Control $window '检查安装包' -ByName
+    Wait-For 'account registration error' {
+        $notice = Find-Control $window Notice
+        if (!$notice) { return }
+        $labels = $notice.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        ($labels.Current.Name -join ' ') -match '登记并启动小米账号服务未完成（退出码 1）。.*已有其他安装记录'
+    } 300 | Out-Null
+    Write-Stage 'ok account UI kept registration failure reason'
+    Require ((Get-ItemProperty $record).Name -eq 'preserve' -and !(Get-Service MiService -ErrorAction SilentlyContinue)) 'foreign registration preserved'
+    Invoke-Control $window DiagnosticsButton
+    $report = Wait-For 'diagnostic preview' { Find-Control $window DiagnosticPreview } 120
+    $text = $report.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    Require ($text -match '登记并启动小米账号服务 · 退出码 1' -and $text -notmatch '已有其他安装记录|[a-z]:\\|HF-LAB|LabUser|HyperFluent/?Disposable') 'redacted account failure'
+    Invoke-Control $window '取消' -ByName
+    Require ($desktop.CloseMainWindow() -and $desktop.WaitForExit(20000)) 'account UI exit'
+    Remove-Item -LiteralPath $record
+    Remove-Item -LiteralPath $cache -Force
+}
+
+function Official-State {
+    $services = @(Get-CimInstance Win32_Service | Where-Object Name -in ($serviceNames + @('MiService','MiDeviceService','MiPlayCastService')) |
+        Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.StartMode)|$($_.PathName)" })
+    $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DriverProviderName -match 'Xiaomi|Timi' } |
+        Sort-Object DeviceID | ForEach-Object { "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)" })
+    Write-Stage "official services=$($services.Count) drivers=$($drivers.Count)"
+    Require ($services.Count -ge $serviceNames.Count -and $drivers.Count -gt 0) 'original services and drivers registered'
+    ($services + $drivers) -join "`n"
+}
+
+function Start-OfficialClient {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "$lab\WebView"
+    [IO.Compression.ZipFile]::ExtractToDirectory("$PSScriptRoot\WebView.zip",$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER)
+    $browser = Get-Item "$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER\msedgewebview2.exe"
+    $signature = Get-AuthenticodeSignature -LiteralPath $browser.FullName
+    Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -like 'CN=Microsoft Corporation,*') "WebView2 $($browser.VersionInfo.FileVersion)"
+    $client = Start-Process "$official\XiaomiPCManager.exe" -WorkingDirectory $official -PassThru
+    $window = Wait-For 'official privacy policy' {
+        if ($client.HasExited) { throw "Original client exited $($client.ExitCode)" }
+        $byProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $client.Id)
+        foreach ($root in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$byProcess)) {
+            if (Find-Control $root '小米电脑管家隐私政策' -ByName) { return $root }
+        }
+    } 120
+    Invoke-Control $window '同意' -ByName
+    Wait-For 'official interconnect host after consent' {
+        if ($client.HasExited) { throw "Original client exited $($client.ExitCode)" }
+        if ($build -eq 26100) { Decline-LocationPrompt }
+        [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1'
+    } 120 | Out-Null
+    Write-Stage 'ok official client started interconnect'
+}
+
+function Test-Official {
+    $board = Get-CimInstance Win32_BaseBoard
+    Require ([bool]$board.Product) 'virtual motherboard reported'
+    $source = "$lab\XiaomiPCManager_$runtime.exe"
+    Copy-Item -LiteralPath $original -Destination $source
+    (Get-Item $source).IsReadOnly = $false
+    $setup = Start-Process $source -ArgumentList '/Silent' -WorkingDirectory $lab -PassThru -WindowStyle Hidden
+    if (!$setup.WaitForExit(900000)) { throw 'Official installer timeout' }
+    Write-Stage "official installer exit $($setup.ExitCode)"
+    if (!(Test-Path "$official\XiaomiPCManager.exe")) {
+        Get-Content "$env:ProgramData\MI\AIot\Log\MiShareInstaller.log.txt" -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Stage $_ }
+        Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$setup.StartTime; Id=1000} -MaxEvents 2 -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Stage "setup fault $($_.Properties[3].Value) $($_.Properties[6].Value)" }
+    }
+    Require ($setup.ExitCode -eq 0 -and (Test-Path "$official\XiaomiPCManager.exe")) 'official installation'
+    Require ((Core @('verify',$official)).runtime -eq $runtime) 'signed official runtime'
+    $external = @((Core @('services','status')) | Where-Object { $_.name -in $serviceNames -and $_.state -eq 'external' })
+    Require ($external.Count -eq $serviceNames.Count) 'official services not owned'
+    $before = Official-State
+    $accountFile = "$env:APPDATA\MI\MiSmartShare\clipboard_file\1234567890123.bmp"
+    Require (!(Test-Path $accountFile)) 'no prior account data in guest'
+    [IO.Directory]::CreateDirectory((Split-Path $accountFile)) | Out-Null
+    [IO.File]::WriteAllText($accountFile,'preserve')
+    $mode = if ($scenario -eq 'takeover') { '接管互联' } else { '与原版共存' }
+    if ($scenario -eq 'coexist') { Start-OfficialClient }
+    Write-Stage "official processes: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
+    $desktop = Start-Process $exe -PassThru
+    $window = App-Window $desktop
+    Wait-Step $window 0
+    Invoke-Control $window SetupNext
+    Wait-Step $window 1
+    if ($scenario -eq 'coexist') {
+        $advanced = Find-Control $window '继续由原版管家运行互联' -ByName
+        $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        $button = Wait-For 'coexist option' { Find-Control $window '保留原版入口（高级）' -ByName }
+        $button.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    }
+    Wait-For 'official mode selected' { ((Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json).Mode -eq $mode } | Out-Null
+    foreach ($step in 2,3,4,5) {
+        Invoke-Control $window SetupNext
+        Wait-Step $window $step
+    }
+    Write-Stage "before verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
+    Invoke-Control $window SetupNext
+    if ($scenario -eq 'takeover') { Invoke-Control $window '确认开启' -ByName }
+    try { Wait-Step $window 6 }
+    catch {
+        Write-Stage "after verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
+        Get-Service -Name ($serviceNames + 'MiService') | ForEach-Object { Write-Stage "$($_.Name) $($_.Status)" }
+        Get-ChildItem "$env:ProgramData\MI\PCManager\logs\mi_smart_share_host\log*" -File -ErrorAction SilentlyContinue |
+            Select-String 'owner.pid|service_checker|startup|\[error\]' | Select-Object -Last 12 | ForEach-Object { Write-Stage $_.Line }
+        Get-Content "$env:ProgramData\MI\AIot\Log\smart_share_log.txt" -Tail 60 -Encoding utf8 -ErrorAction SilentlyContinue |
+            Select-String 'dllmain|ERROR|FATAL|exception|quit|firewall' | ForEach-Object { Write-Stage $_.Line }
+        Get-WinEvent -FilterHashtable @{ LogName='Application'; StartTime=$desktop.StartTime; Level=2 } -MaxEvents 5 -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Stage "event $($_.ProviderName) $($_.Id) $($_.Properties[0].Value)" }
+        throw
+    }
+    Invoke-Control $window SetupNext
+    Wait-For 'official setup commit' {
+        $record = Get-ItemProperty -LiteralPath $prefs
+        $record.SetupMode -eq $mode -and $record.RuntimeVersion -eq $runtime -and !$record.SetupDraft
+    } | Out-Null
+    Write-Stage 'ok official mode committed'
+    Require ([bool](Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'active interconnect host'
+    Require ([bool](Get-Process XiaomiPCManager -ErrorAction SilentlyContinue) -eq ($scenario -eq 'coexist')) 'expected original client ownership'
+    $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    Set-ItemProperty $startup HyperFluent ('"' + $exe + '" --background')
+    Install-Msi Candidate /x
+    Assert-Clean
+    Require (!(Get-ItemProperty $startup -Name HyperFluent -ErrorAction SilentlyContinue)) 'own startup removed'
+    Require ((Official-State) -ceq $before) 'original services and drivers preserved'
+    Require ((Test-Path "$official\XiaomiPCManager.exe") -and !(Test-Path $managed)) 'original client preserved, no managed install'
+    Require ((Get-Content $accountFile -Raw) -eq 'preserve') 'original user data preserved'
+}
+
+if (Test-Path $phase) {
+    Require ((Get-Content $phase -Raw) -eq "$version-$scenario") 'runtime removal checkpoint'
+    Assert-Removed
+    return
+}
+Assert-Clean
+[IO.File]::WriteAllText($sentinel,'preserve')
+Install-Msi Candidate
+Assert-Installed
+Require (!(Test-Path $managed) -and !(Test-Path $official)) 'no existing runtime'
+Require (!(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'no previous interconnect services'
+Require ((Core @('inspect',$original)).runtime -eq $runtime) "signed source $runtime"
+if ($scenario -in 'managed','account','device') {
+    if (Test-Path "$PSScriptRoot\VcRedist.exe") {
+        Require (!(Test-Path "$env:SystemRoot\System32\vcruntime140.dll")) 'clean guest without system VC runtime'
+        Core @('setup',$original) -MissingRuntime
+        Require (!(Test-Path $managed) -and !(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'no partial deployment before prerequisites'
+        Install-VcRuntime
+    }
+    $setupArgs = @('setup',$original)
+    if ($scenario -eq 'device') { $setupArgs += '--device-service=TM2420' }
+    if ($scenario -eq 'managed') {
+        $groups = 'pad-drivers','cast-drivers','camera-drivers'
+        foreach ($group in $groups) { Require ((Core @($group,'status')).state -eq 'missing') "$group initially absent" }
+        $setupArgs += $groups
+    }
+    Core $setupArgs | Out-Null
+    if ($scenario -eq 'managed') {
+        foreach ($group in $groups) { Require ((Core @($group,'status')).state -eq 'installed') "$group installed" }
+    }
+    Require ((Core @('verify',$managed)).runtime -eq $runtime) 'managed runtime verified'
+    $services = @((Core @('services','status')) | Where-Object { $_.name -in $serviceNames })
+    foreach ($item in $services) { Write-Stage "service $($item.name): $($item.state)" }
+    $running = @($services | Where-Object state -eq 'running')
+    if ($running.Count -ne $serviceNames.Count) {
+        Get-CimInstance Win32_Service | Where-Object Name -in $serviceNames | ForEach-Object {
+            Write-Stage "$($_.Name) $($_.State) exit $($_.ExitCode) service code $($_.ServiceSpecificExitCode)"
+        }
+        Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 4 -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Stage "fault $($_.Properties[0].Value) $($_.Properties[3].Value) $($_.Properties[6].Value)" }
+    }
+    Require ($running.Count -eq $serviceNames.Count) 'six managed services running'
+    if ($scenario -eq 'device') { Test-DeviceService }
+    if ($scenario -eq 'account') {
+        Require (!(Get-Service MiService -ErrorAction SilentlyContinue)) 'MiService initially absent'
+        Test-AccountConflict
+        Require (Test-Path "$managed\MiService\MiService.exe") 'account service payload present'
+        Core @('services','start','MiService') | Out-Null
+        Require ((Get-Service MiService).Status -eq 'Running') 'MiService started'
+        Require ((Core @('clients','status')).state -eq 'registered') 'managed account and manager client records'
+    }
+    Require (!(Test-Path -LiteralPath $cache)) 'uninstall source absent'
+    Install-Msi Candidate /x 1603
+    Assert-Installed
+    Require (Test-Path $managed) 'missing uninstall source retained runtime'
+    [IO.Directory]::CreateDirectory((Split-Path $cache)) | Out-Null
+    Copy-Item -LiteralPath $original -Destination $cache
+    Require ((Get-Item -LiteralPath $cache).Length -eq (Get-Item -LiteralPath $original).Length) 'uninstall source restored'
+    Install-Msi Candidate /x @(0,3010)
+    if ($script:msiCode -eq 0) { Assert-Removed }
+}
+else { Test-Official }

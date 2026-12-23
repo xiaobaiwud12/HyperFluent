@@ -4,6 +4,8 @@
 /midrop/target/
 **/bin/
 **/obj/
+__pycache__/
+*.pyc
 /.vs/
 /release/
 /AGENTS.md

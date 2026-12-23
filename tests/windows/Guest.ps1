@@ -1,0 +1,216 @@
+param([Parameter(Mandatory)]$Serial)
+$ErrorActionPreference = 'Stop'
+if ($env:COMPUTERNAME -ne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber -cne '__LAB_SERIAL__' -or
+    !([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
+    throw 'Requires a disposable elevated HyperFluent guest'
+}
+
+function Write-Stage([string]$Label) { $Serial.WriteLine("HF $Label") }
+function Require([bool]$Result, [string]$Label) {
+    if (!$Result) { throw "Failed: $Label" }
+    Write-Stage "ok $Label"
+}
+function Install-Msi([string]$Name, [string]$Action = '/i', [int[]]$Expected = @(0)) {
+    $package = Join-Path $PSScriptRoot "$Name.msi"
+    $suffix = if ($Expected -contains 1603) { '-missing-source' }
+    $log = "$lab\$Name-$($Action.Substring(1))$suffix.log"
+    $process = Start-Process -FilePath msiexec.exe -ArgumentList "$Action $package /qn /norestart /L*v $log" -PassThru -WindowStyle Hidden
+    if (!$process.WaitForExit(900000)) { throw "Installer timeout $Name $Action" }
+    if ($Action -eq '/x') {
+        $level = Select-String -LiteralPath $log -Pattern '\bUILevel = (\d+)\s*$' | Select-Object -Last 1
+        if ($level) {
+            Write-Stage "msi uninstall$suffix UILevel=$($level.Matches[0].Groups[1].Value)"
+        }
+    }
+    if ($process.ExitCode -notin $Expected) {
+        Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$process.StartTime; Level=2} -ErrorAction SilentlyContinue |
+            Where-Object ProviderName -in '.NET Runtime','Application Error' | ForEach-Object {
+                Write-Stage "$($_.ProviderName) $($_.Id)"
+                $_.Message -split "\r?\n" | Select-Object -First 10 | ForEach-Object { Write-Stage $_ }
+            }
+        $lines = Get-Content -LiteralPath $log
+        $failure = $lines | Select-String 'Return value 3|返回值\s*3|returned actual error code|Error 172[0-3]|Note: 1: 172[0-3]' | Select-Object -First 1
+        $lines | Select-String 'action ended|Action start|custom action|error [1-9]\d{3}|PrepareInstall|Exception|ErrorCode|actual error|Return value 3|返回值\s*3' |
+            Select-Object -Last 15 | ForEach-Object { Write-Stage $_.Line }
+        $end = if ($failure) { $failure.LineNumber } else { $lines.Count }
+        $lines | Select-Object -First $end | Select-Object -Last 18 | ForEach-Object { Write-Stage $_ }
+    }
+    Require ($process.ExitCode -in $Expected) "msi $Action $Name code=$($process.ExitCode) expected=$Expected"
+    $script:msiCode = $process.ExitCode
+}
+function Assert-Clean {
+    Require (!(Test-Path $exe) -and !(Test-Path $link) -and !(Test-Path $prefs)) 'app shortcuts and preferences absent'
+    $uninstallRoots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    $registration = foreach ($root in $uninstallRoots) {
+        Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath }
+    }
+    Require (!(Test-Path (Split-Path (Split-Path $exe)) -PathType Container) -and !($registration | Where-Object DisplayName -eq 'HyperFluent')) 'program files and MSI registration absent'
+    Require (!(Get-Process -Name HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'desktop stopped'
+}
+function Assert-Installed {
+    Require ((Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0] -eq $version) 'candidate version'
+    Require (Test-Path $link) 'start menu shortcut'
+    Require ((Get-Content $sentinel -Raw) -eq 'preserve') 'user file preserved'
+}
+function Set-SendLink([string]$Target) {
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
+    $shortcut.TargetPath = $Target
+    $shortcut.WorkingDirectory = Split-Path $Target
+    $shortcut.Arguments = '--send'
+    $shortcut.Save()
+}
+function Test-SendLink([string]$Target) {
+    if (!(Test-Path -LiteralPath $sendTo)) { return $false }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
+    $shortcut.TargetPath -eq $Target -and $shortcut.WorkingDirectory -eq (Split-Path $Target) -and $shortcut.Arguments -ceq '--send'
+}
+
+function Test-SendEntry([string]$Target) {
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($sendTo)
+    $process = Start-Process -FilePath $shortcut.TargetPath -ArgumentList ('--send', ('"' + $sentinel + '"')) -PassThru
+    $window = App-Window $process
+    Require ($window -ne $null) 'SendTo entry launches the desktop window'
+    if (!$process.HasExited) {
+        Require ($process.CloseMainWindow() -and $process.WaitForExit(20000)) 'SendTo entry closes cleanly'
+    }
+}
+
+. "$PSScriptRoot\Ui.ps1"
+$lab = 'C:\HyperFluentLab'
+$version = Get-Content "$PSScriptRoot\Version.txt" -Raw
+$scenario = Get-Content "$PSScriptRoot\Scenario.txt" -Raw
+$build = [Environment]::OSVersion.Version.Build
+$exe = "$env:ProgramFiles\HyperFluent\App\HyperFluent.Desktop.exe"
+$link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\HyperFluent.lnk"
+$sendTo = Join-Path ([Environment]::GetFolderPath('SendTo')) '小米互传 (HyperFluent).lnk'
+$prefs = 'HKCU:\Software\HyperFluent'
+$sentinel = "$env:USERPROFILE\Downloads\manual.txt"
+$phase = "$lab\restart.txt"
+Write-Stage "start $scenario $version $build"
+function Install-VcRuntime {
+    $prereq = Start-Process "$PSScriptRoot\VcRedist.exe" -ArgumentList '/install /quiet /norestart' -PassThru -Wait -WindowStyle Hidden
+    Require ($prereq.ExitCode -eq 0) "VC runtime prerequisite: $($prereq.ExitCode)"
+}
+if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
+    Install-VcRuntime
+}
+if ($scenario -in 'pickers','update') {
+    if ($scenario -eq 'pickers') { . "$PSScriptRoot\Pickers.ps1" }
+    else { . "$PSScriptRoot\Update.ps1" }
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
+if ($scenario -eq 'interrupt') {
+    Assert-Clean
+    [IO.File]::WriteAllText($sentinel,'preserve')
+    Install-Msi Candidate
+    Assert-Installed
+    $process = Start-Process $exe -PassThru
+    $window = App-Window $process
+    Wait-Step $window 0
+    Invoke-Control $window SetupNext
+    Stop-Process -Id $process.Id -Force
+    $process.WaitForExit()
+    Start-Sleep -Seconds 2
+    $process = Start-Process $exe -PassThru
+    $window = App-Window $process
+    $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
+    Require ($draft.Step -in 0,1) 'setup interruption left a recoverable step'
+    if ($draft.Step -eq 1) { Invoke-Control $window SetupBack }
+    Configure-Local $window
+    Install-Msi Candidate /x
+    Assert-Clean
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
+if ($scenario -in 'managed','account','device','takeover','coexist') {
+    . "$PSScriptRoot\Runtime.ps1"
+    if ($script:msiCode -eq 3010) {
+        [IO.File]::WriteAllText($phase,"$version-$scenario")
+        Write-Stage 'pending removal, reboot requested'
+        shutdown.exe /r /t 0
+        return
+    }
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
+if ($scenario -eq 'clean') {
+    Assert-Clean
+    [IO.File]::WriteAllText($sentinel,'preserve')
+    Write-Stage "system VC runtime present: $(Test-Path $env:SystemRoot\System32\vcruntime140.dll)"
+    Install-Msi Candidate
+    Assert-Installed
+    $process = Start-Process $exe -PassThru
+    $window = App-Window $process
+    Configure-Local $window
+    if ($build -eq 26100) { Test-Diagnostics $window }
+    Install-Msi Candidate /x
+    Assert-Clean
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
+if ($scenario -ne 'lifecycle') { throw 'Unknown scenario' }
+if (!(Test-Path $phase)) {
+    Assert-Clean
+    [IO.File]::WriteAllText($sentinel,'preserve')
+    Install-Msi Previous
+    $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
+    Require ([version]$baseline -lt [version]$version) "upgrade source $baseline"
+    $process = Start-Process $exe -PassThru
+    $window = App-Window $process
+    Wait-Step $window 0
+    Invoke-Control $window SetupNext
+    Wait-Step $window 1
+    Stop-Process -Id $process.Id
+    $process.WaitForExit()
+    $process = Start-Process $exe -PassThru
+    $window = App-Window $process
+    Wait-Step $window 1
+    Invoke-Control $window SetupBack
+    Configure-Local $window
+    Require (!(Test-Path -LiteralPath $sendTo)) 'send shortcut absent before test'
+    Set-SendLink $exe
+    Set-ItemProperty -LiteralPath $prefs -Name Theme -Value 2 -Type DWord
+    Install-Msi Candidate
+    Assert-Installed
+    Require ($process.HasExited) 'upgrade stopped running app'
+    Require (Test-SendLink $exe) 'send shortcut preserved across upgrade'
+    Require ((Get-ItemProperty $prefs).SetupMode -eq '仅本地功能' -and (Get-ItemProperty $prefs).Theme -eq 2) 'upgrade preserved mode and preferences'
+    [IO.File]::WriteAllText($phase,$version)
+    Write-Stage 'reboot requested'
+    shutdown.exe /r /t 0
+    return
+}
+Require ((Get-Content $phase -Raw) -eq $version) 'restart checkpoint'
+Assert-Installed
+Require ((Get-ItemProperty $prefs).Theme -eq 2) 'preferences survived restart'
+Require (Test-SendLink $exe) 'send shortcut preserved across restart'
+Test-SendEntry $exe
+Install-Msi Candidate /x
+Assert-Clean
+Require (!(Test-Path -LiteralPath $sendTo)) 'owned send shortcut removed'
+Install-Msi Candidate
+Assert-Installed
+$foreign = "$env:SystemRoot\System32\notepad.exe"
+Set-SendLink $foreign
+$process = Start-Process $exe -PassThru
+$window = App-Window $process
+Configure-Local $window
+Install-Msi Candidate /x
+Assert-Clean
+Require (Test-SendLink $foreign) 'foreign shortcut with same name preserved'
+Require ((Get-Content $sentinel -Raw) -eq 'preserve') 'uninstall preserved user file'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory("$PSScriptRoot\Candidate.zip","$lab\portable")
+$portable = "$lab\portable\HyperFluent-$version-win-x64\HyperFluent.Desktop.exe"
+$process = Start-Process $portable -PassThru
+$window = App-Window $process
+Wait-Step $window 0
+if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000)) { throw 'ZIP close failed' }
+Require (!(Test-Path $link) -and !(Test-Path $exe)) 'ZIP did not install MSI or shortcut'
+Write-Stage "PASS $scenario $version $build"
+shutdown.exe /s /t 0
