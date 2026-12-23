@@ -29,6 +29,11 @@
                     <Setter Property="Padding" Value="20,16"/>
                     <Setter Property="ColumnSpacing" Value="16"/>
                 </Style>
+                <Style x:Key="CompactPanel" TargetType="Grid" BasedOn="{StaticResource Panel}">
+                    <Setter Property="CornerRadius" Value="10"/>
+                    <Setter Property="Padding" Value="12,10"/>
+                    <Setter Property="ColumnSpacing" Value="10"/>
+                </Style>
                 <Style x:Key="QuickTile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="CornerRadius" Value="10"/>
                     <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>

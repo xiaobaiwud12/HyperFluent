@@ -107,7 +107,8 @@ public sealed partial class MainWindow
         {
             if (silent) return;
             progress.IsIndeterminate = false;
-            await new ContentDialog { XamlRoot = Root.XamlRoot, Title = title, Content = detail, CloseButtonText = "知道了" }.ShowAsync();
+            await new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme,
+                Title = title, Content = detail, CloseButtonText = "知道了" }.ShowAsync();
         }
         try
         {
