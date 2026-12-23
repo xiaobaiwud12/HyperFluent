@@ -106,7 +106,8 @@
 ## 反馈与贡献
 
 - **遇到问题？** 先看[故障排查](docs/guide.md#启动与故障排查)和[已有反馈](https://github.com/xiaobaiwud12/HyperFluent/issues?q=is%3Aissue)。相同情况直接补充到原帖；新问题请[选择反馈表单](https://github.com/xiaobaiwud12/HyperFluent/issues/new/choose)。应用内「工具 → 意见反馈」发给小米，不会创建 GitHub Issue。
-- **有适配设备？** 欢迎[分享硬件实测](https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=02-hardware.yml)。成功和失败都值得记录，请注明机型代码和供电条件，不要附序列号。
+- **需要提供环境信息？** 在「设置 → 关于 → 预览诊断报告」核对后手动复制，不会自动上传。安全问题请[私密报告](SECURITY.md)。
+- **有适配设备？** 欢迎按[真机验收矩阵](docs/hardware-acceptance.md)[分享硬件实测](https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=02-hardware.yml)。成功和失败都值得记录，请注明机型代码和供电条件，不要附序列号。
 - **想改代码？** 先看[贡献指南](CONTRIBUTING.md)，了解如何拆分 PR、验证改动和提交机型适配。
 
 ## 开发与致谢

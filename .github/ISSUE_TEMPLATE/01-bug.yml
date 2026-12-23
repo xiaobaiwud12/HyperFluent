@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: 请用标题概括出错场景。机型适配和性能档位请选「硬件实测与适配」。公开内容请遮挡账号、二维码、设备名、个人路径和剪贴板内容。
+      value: 请用标题概括出错场景。机型适配和性能档位请选「硬件实测与适配」。公开内容请遮挡账号、二维码、设备名、序列号、网络地址、个人路径和剪贴板内容。
   - type: textarea
     id: diagnostics
     attributes:

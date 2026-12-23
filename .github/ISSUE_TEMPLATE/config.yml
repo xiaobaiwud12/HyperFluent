@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 私密报告安全问题
+    url: https://github.com/xiaobaiwud12/HyperFluent/security/advisories/new
+    about: 请勿公开漏洞细节或敏感材料。普通故障请用故障反馈表单。
   - name: 使用手册与故障排查
     url: https://github.com/xiaobaiwud12/HyperFluent/blob/main/docs/guide.md#启动与故障排查
     about: 查看安装、登录、互联服务和驱动的排查方法。

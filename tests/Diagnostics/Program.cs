@@ -13,12 +13,26 @@ foreach (string secret in sensitive)
     report.Driver("camera-drivers", secret);
     report.Plugin(false, secret, false, true);
     report.Error("操作", DiagnosticReport.Describe(new IOException(secret)));
+    foreach (var (error, reason) in new (Exception, string)[]
+    {
+        (new UnauthorizedAccessException(secret), "权限不足"), (new TimeoutException(secret), "超时"),
+        (new OperationCanceledException(secret), "取消或超时"), (new InvalidDataException(secret), "数据无效"),
+        (new HttpRequestException(secret), "网络请求失败"), (new InvalidOperationException(secret), "操作失败")
+    })
+    {
+        string described = DiagnosticReport.Describe(error);
+        if (!described.StartsWith($"{reason} (0x", StringComparison.Ordinal) || described.Contains(secret))
+            throw new InvalidDataException("Unsafe or incomplete error description");
+        report.Error("异常", described);
+    }
     var launch = new RuntimeOperationException(["deploy-account", secret], 1, secret);
     if (!launch.Message.Contains(secret)) throw new InvalidOperationException("Missing local failure detail");
     report.Error("账号", DiagnosticReport.Describe(launch));
     if (!report.Markdown().Contains("提取并验证小米账号组件 · 退出码 1")) throw new InvalidOperationException("Missing account stage");
-    if (report.Markdown().Contains(secret) || !report.Markdown().Contains("未能完整检查"))
-        throw new InvalidDataException("Unsafe diagnostic output or false negative restart status");
+    foreach (var expected in new[] { RuntimeProfile.Primary.Version, "未配置或未知", "未识别小米机型", "未知版本", "未能完整检查" })
+        if (!report.Markdown().Contains(expected)) throw new InvalidDataException($"Missing {expected}");
+    if (report.Markdown().Contains(secret))
+        throw new InvalidDataException("Unsafe diagnostic output");
 }
 var known = New("独立部署", "TM2420");
 known.Error("登录", DiagnosticReport.Describe(new RuntimeOperationException(["services", "start", "MiService"], 1, "private")));

@@ -4,7 +4,7 @@ labels: [hardware]
 body:
   - type: markdown
     attributes:
-      value: 请在标题中写明机型和功能。只提供机型代码，不要上传序列号、完整 BIOS 信息或未经遮挡的系统截图。
+      value: 请在标题中写明机型和功能。可按[真机验收矩阵](https://github.com/xiaobaiwud12/HyperFluent/blob/main/docs/hardware-acceptance.md)记录操作与恢复。只提供机型代码，不要上传序列号、完整 BIOS 信息或未经遮挡的系统截图。
   - type: input
     id: model
     attributes:
