@@ -1,0 +1,248 @@
+#requires -Version 7.3
+$ErrorActionPreference = 'Stop'
+$eng = Join-Path $PSScriptRoot '../eng'
+. "$eng/Acceptance.ps1"
+
+function Reject([string]$Reason, [scriptblock]$Operation) {
+    try { & $Operation }
+    catch {
+        if ($_.Exception.Message -notlike "*$Reason*") { throw }
+        Write-Host "PASS blocked: $Reason"
+        return
+    }
+    throw "Gate accepted an invalid result: $Reason"
+}
+
+$folder = [IO.Directory]::CreateTempSubdirectory('hf-release-')
+try {
+    $version = '0.6.4'
+    $source = 'a' * 40
+    $run = '123'
+    $attempt = '2'
+    $tag = "v$version-rc.1"
+    $baseline = [pscustomobject]@{ tag_name='v0.6.3'; digest='c' * 64 }
+    $path = Join-Path $folder.FullName 'release-manifest.json'
+    $msi = Join-Path $folder.FullName "HyperFluent-$version-win-x64.msi"
+    $zip = Join-Path $folder.FullName "HyperFluent-$version-win-x64.zip"
+    [IO.File]::WriteAllText($msi, 'first')
+    [IO.File]::WriteAllText($zip, 'second')
+    & "$eng/Write-BuildManifest.ps1" $folder.FullName $path $run $source $attempt | Out-Null
+    $manifest = Get-Content $path -Raw | ConvertFrom-Json
+    $verify = { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path $version $run $source $attempt }
+    & $verify
+    $runRecord = [pscustomobject]@{
+        id=[long]$run; head_branch='main'; head_sha=$source; path='.github/workflows/verify.yml'
+        status='completed'; conclusion='success'; event='push'; run_attempt=[long]$attempt
+    }
+    Assert-SourceRun $runRecord $source $run $attempt
+    foreach ($field in 'event','path','status','conclusion','head_branch','head_sha','id','run_attempt') {
+        $original = $runRecord.$field
+        $runRecord.$field = 'other'
+        Reject 'successful main' { Assert-SourceRun $runRecord $source $run $attempt }
+        $runRecord.$field = $original
+    }
+    $artifact = [pscustomobject]@{
+        name="windows-x64-$source-$attempt"; expired=$false; expires_at=[DateTimeOffset]::UtcNow.AddDays(1).ToString('o')
+    }
+    $remoteHead = $source
+    $existingRef = "refs/tags/$tag"
+    function gh {
+        if ($args[0] -eq 'run' -and $args[1] -eq 'download') {
+            $destination = $args[-1]
+            if ($destination -ne (Join-Path $folder.FullName 'tested')) { throw 'Unexpected download path' }
+            New-Item -ItemType Directory -Path $destination | Out-Null
+            Copy-Item -LiteralPath $msi,$zip,$path -Destination $destination
+            return
+        }
+        if ($args[0] -ne 'api') { throw "Unexpected gh operation: $args" }
+        switch ($args[1]) {
+            'repos/example/project/commits/main' { $remoteHead }
+            "repos/example/project/git/matching-refs/tags/$tag" { @{ref=$existingRef} | ConvertTo-Json }
+            "repos/example/project/actions/runs/$($runRecord.id)" { $runRecord | ConvertTo-Json }
+            "repos/example/project/actions/runs/$($runRecord.id)/artifacts?name=windows-x64-$source-$attempt" {
+                @{artifacts=@($artifact)} | ConvertTo-Json
+            }
+            'repos/example/project/releases/latest' {
+                if ($args[2] -eq '--jq') { 'v0.6.3' }
+                else {
+                    @{tag_name='v0.6.3';assets=@(@{name='HyperFluent-0.6.3-win-x64.msi';digest=('sha256:' + 'c' * 64)})} |
+                        ConvertTo-Json -Depth 4
+                }
+            }
+            "repos/example/project/releases/tags/$tag" { $mockRelease | ConvertTo-Json -Depth 4 }
+            "repos/example/project/commits/$tag" { $remoteHead }
+            default { throw "Unexpected gh command: $args" }
+        }
+    }
+    $checkSource = { Assert-BuildSource 'example/project' $manifest }
+    & $checkSource
+    $artifact.expired = $true
+    Reject 'expired workflow artifact' $checkSource
+    $artifact.expired = $false
+    $artifact.expires_at = [DateTimeOffset]::UtcNow.AddDays(-1).ToString('o')
+    Reject 'expired workflow artifact' $checkSource
+    $artifact.expires_at = [DateTimeOffset]::UtcNow.AddDays(1).ToString('o')
+    $artifact.name='other'
+    Reject 'expired workflow artifact' $checkSource
+    $artifact.name="windows-x64-$source-$attempt"
+    & $checkSource
+    $checkTarget = { Assert-NewReleaseTarget 'example/project' $source $tag }
+    Reject 'Existing tag' $checkTarget
+    $existingRef = "refs/tags/$($tag)0"
+    $remoteHead = 'b' * 40
+    Reject 'Remote main has moved' $checkTarget
+    $remoteHead = $source
+    & $checkTarget
+    $created = $manifest.createdAt
+    $manifest.createdAt = [DateTimeOffset]::UtcNow.AddDays(-31).ToUnixTimeSeconds()
+    Reject 'expired or out-of-order' $checkSource
+    $manifest.createdAt = $created
+    & $checkSource
+    $public = [pscustomobject]@{
+        tag_name=$tag; draft=$false; prerelease=$true
+        assets=@($manifest.assets | ForEach-Object {
+            [pscustomobject]@{ name=$_.name; size=$_.size; digest="sha256:$($_.sha256)"; state='uploaded' }
+        })
+    }
+    Assert-PublicRelease $public $manifest $tag
+    $mockRelease = $public | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+    $mockRelease | Add-Member NoteProperty id 77
+    $public.draft = $true
+    Reject 'channel' { Assert-PublicRelease $public $manifest $tag }
+    $public.draft = $false
+    $public.prerelease = $false
+    Reject 'channel' { Assert-PublicRelease $public $manifest $tag }
+    $public.tag_name = "v$version"
+    Assert-PublicRelease $public $manifest $public.tag_name
+    $public.assets[1].digest = 'sha256:' + ('b' * 64)
+    Reject 'Asset changed' { Assert-PublicRelease $public $manifest $public.tag_name }
+    $public.assets[1].digest = $null
+    Reject 'missing digest' { Assert-PublicRelease $public $manifest $public.tag_name }
+    Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path '0.6.5' $run $source $attempt }
+    Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path $version '124' $source $attempt }
+    Reject '构建清单' { & "$eng/Verify-ReleaseAssets.ps1" $folder.FullName $path $version $run $source '3' }
+    [IO.File]::WriteAllText($msi, 'wrong')
+    Reject '发行资产与构建清单不一致' $verify
+    [IO.File]::WriteAllText($msi, 'first')
+    [IO.File]::WriteAllText($zip, 'broken')
+    Reject '发行资产与构建清单不一致' $verify
+    [IO.File]::WriteAllText($zip, 'second')
+    $extra = Join-Path $folder.FullName 'private.log'
+    [IO.File]::WriteAllText($extra, 'private')
+    Reject '发行资产集合不匹配' $verify
+    Remove-Item -LiteralPath $extra
+    & $verify
+    $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
+    Reject 'Wrong tag' { Get-LabPrefix $manifest candidate "v$version" $null }
+    Reject 'Wrong tag' { Get-LabPrefix $manifest candidate 'v0.6.5-rc.1' $null }
+    foreach ($phase in 'candidate','published') {
+        $publication = if ($phase -eq 'published') {
+            @{releaseId=77; verificationRunId='456'; verificationAttempt='1'; verifiedAt=$created}
+        }
+        $prefix = Get-LabPrefix $manifest $phase $tag $publication
+        $guests = foreach ($test in Get-LabCases $phase) {
+            $line = "HF PASS $($test.scenario) $version $($test.build)"
+            $receipt = [pscustomobject]@{
+                schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; assets=$manifest.assets
+                sourceAttempt=$attempt; completedAt=$created
+                version=$version; scenario=$test.scenario; runtime=$test.runtime; tag=$tag; phase=$phase
+                previous=if ($test.upgrade) { $baseline.digest }
+                os=@{requested=$test.os; build=$test.build}; guest=@{receipt=$line; name="$prefix-$($test.key)"}
+            }
+            Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
+            if (($test.baseKey -eq '11-device') -ne ($test.key -eq '11-device')) { throw 'Incorrect guest role' }
+            if ($test.key -eq '11-update') {
+                foreach ($field in 'status','sourceCommit','sourceRunId','sourceAttempt','version','scenario','runtime','previous','phase','tag') {
+                    $original = $receipt.$field
+                    $receipt.$field='other'
+                    Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                    $receipt.$field=$original
+                }
+                $receipt.completedAt=$null
+                Reject 'expired or out-of-order' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt.completedAt=$created
+            }
+            @{key=$test.key; name=$receipt.guest.name; receipt=$line; runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
+        }
+        $expectedCount = if ($phase -eq 'candidate') { 16 } else { 3 }
+        if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
+        $record = @{
+            schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; version=$version
+            sourceAttempt=$attempt; completedAt=$created; createdAt=$created
+            phase=$phase; tag=$tag; guests=$guests; upstream=if ($phase -eq 'candidate') { $catalog.version }
+            assets=$manifest.assets; baseline=$baseline.tag_name; baselineDigest=$baseline.digest
+            releaseId=$publication.releaseId; verificationRunId=$publication.verificationRunId; verificationAttempt=$publication.verificationAttempt
+        } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        $check = { Assert-Acceptance $record $manifest $phase $baseline $tag $publication }
+        & $check
+        $record.status = @()
+        Reject 'upgrade baseline' $check
+        $record.status = 'passed'
+        foreach ($field in 'status','sourceCommit','sourceRunId','sourceAttempt','version','phase','tag','baseline') {
+            $original = $record.$field
+            $record.$field = 'changed'
+            Reject 'upgrade baseline' $check
+            $record.$field = $original
+        }
+        $record.completedAt = $created - 1
+        Reject 'expired or out-of-order' $check
+        $record.completedAt = $created + 86400
+        Reject 'expired or out-of-order' $check
+        $record.completedAt = $created
+        $record.guests[1].key=$record.guests[0].key
+        Reject 'Invalid guest result' $check
+        $record.guests[1].key=$guests[1].key
+        $record.guests[0].completedAt=$created - 1
+        Reject 'expired or out-of-order' $check
+        $record.guests[0].completedAt=$created
+        $record.assets[0].sha256='d' * 64
+        Reject 'Asset changed' $check
+        $record.assets=$manifest.assets
+        $record.guests[0].receipt='HF PASS probe'
+        Reject 'Invalid guest result' $check
+        $record.guests=@($guests | Select-Object -Skip 1)
+        Reject 'Windows acceptance matrix incomplete' $check
+        $record.guests=$guests
+        $record.baselineDigest='e' * 64
+        Reject 'upgrade baseline' $check
+        $record.baselineDigest=$baseline.digest
+        if ($phase -eq 'candidate') {
+            $record.upstream=@()
+            Reject 'Upstream installer checks incomplete' $check
+            $record.upstream=$catalog.version
+        } else {
+            foreach ($field in 'releaseId','verificationRunId','verificationAttempt') {
+                $record.$field = 99
+                Reject 'Publication identity changed' $check
+                $record.$field = $publication.$field
+            }
+        }
+        & $check
+        if ($phase -eq 'candidate') { $candidateRecord = $record | ConvertTo-Json -Depth 6 -Compress }
+        Write-Host "PASS $phase matrix recovered: $($guests.Count) guest results"
+    }
+
+    $testEnv = @{
+        GITHUB_EVENT_NAME='workflow_dispatch'; GITHUB_REF='refs/heads/main'; GITHUB_REPOSITORY='example/project'
+        RUNNER_TEMP=$folder.FullName; GITHUB_SHA=$source; GITHUB_OUTPUT=(Join-Path $folder.FullName 'outputs.txt')
+        HF_ACCEPTANCE=$candidateRecord
+    }
+    $originalEnv = @{}
+    try {
+        foreach ($name in $testEnv.Keys) {
+            $originalEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $testEnv[$name])
+        }
+        $recover = { & "$eng/Publish-Release.ps1" -Channel candidate -Version $version -RcNumber 1 -VerifyOnly }
+        $env:HF_ACCEPTANCE = ''
+        Reject 'Missing Windows acceptance' $recover
+        $env:HF_ACCEPTANCE = $candidateRecord
+        & $recover
+        $outputs = Get-Content -LiteralPath $env:GITHUB_OUTPUT
+        if ($outputs -cnotcontains "tag=$tag" -or $outputs -cnotcontains 'release_id=77') { throw 'Recovery dropped RC identity' }
+        Write-Host 'PASS existing RC verified without creating a release (mock gh)'
+    } finally {
+        foreach ($name in $originalEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $originalEnv[$name]) }
+    }
+}
+finally { $folder.Delete($true) }
