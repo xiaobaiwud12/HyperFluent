@@ -136,6 +136,12 @@ if ($scenario -eq 'interrupt') {
     shutdown.exe /s /t 0
     return
 }
+if ($scenario -eq 'managed-upgrade') {
+    . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
+    . "$PSScriptRoot\ManagedUpgrade.ps1"
+    Test-ManagedUpgrade
+    return
+}
 if ($scenario -in 'managed','account','device','takeover','coexist') {
     . "$PSScriptRoot\Runtime.ps1"
     if ($script:msiCode -eq 3010) {

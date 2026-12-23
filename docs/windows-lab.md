@@ -182,8 +182,8 @@ try {
 1. 用 `check` 同样的规则预检。`ready` 的构建号、角色键、硬件参数必须匹配，`serial.log` 必须恰有一条符合本次角色的制备标识，`disk.qcow2` 和 `vars.fd` 必须存在且非空。缺项或冲突会在制盘和启动前阻断。
 2. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP，按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
 3. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
-4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志；通过时要求最后出现 `HF PASS <scenario> <version> <build>`，并且 QEMU 事件中有 `guest-shutdown`。
-5. 生成 `acceptance-receipt.json`；`--discard` 时删除 `test.iso` 和覆盖盘 `disk.qcow2`，保留日志、截图、`vars.fd` 和 receipt。
+4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志。验收场景要求末行 `HF PASS <scenario> <version> <build>`，单独诊断 `managed-upgrade` 使用 `HF DIAGNOSTIC PASS` 前缀。两者均要求 QEMU 事件中有 `guest-shutdown`。
+5. 仅验收场景生成 `acceptance-receipt.json`。成功且指定 `--discard` 时删除 `test.iso` 和覆盖盘 `disk.qcow2`，保留日志、截图、`vars.fd` 和已有收据。
 
 ### 复用已有基础盘
 
@@ -244,7 +244,20 @@ target.mkdir()
 
 普通启动须正常退出并再次核对配置，然后单独验证 `--send`、卸载、重装、同名外部快捷方式和用户文件保护、ZIP 启动。`11-update` 使用离线传输夹具验证应用内更新。原版 0.6.3 程序的升级证据取自 `lifecycle`，公开资产的下载证据取自发布复验入口。
 
-`clean` 和 6.0.2.47 独立部署使用原始系统环境。仅 `10-managed` 的 6.0.0.39 在独立部署时传入 `--redist`，来宾先验证缺依赖会中止且无半部署，再安装运行库并继续。
+`clean` 和 6.0.2.47 的 `managed` 使用原始系统环境。仅 `10-managed` 的 6.0.0.39 在独立部署时传入 `--redist`，来宾先验证缺依赖会中止且无半部署，再安装运行库并继续。
+
+### 可选诊断：Win11 已部署运行时直升
+
+`managed-upgrade` 仅用于 Win11 26100 普通盘，独立于 17+3 放行矩阵。发行负责人在冻结主工作树复核 CI 来源，沿用上文的 `$Lab`、`$packages`、`$baseline`、`$runId`、`$attempt`。`$DiagRoot` 指向单独审阅过的干净诊断检出绝对路径。
+
+```powershell
+& "$DiagRoot/tests/windows/Run-ManagedUpgrade.ps1" -Lab $Lab -Packages $packages -Baseline $baseline `
+    -ProductCommit (git rev-parse HEAD) -RunId $runId -Attempt $attempt -AcceptXiaomiTerms
+```
+
+入口核对原版 0.6.3 MSI 摘要和 0.6.4 CI 双资产。来宾先装 VC 和原版 MSI，用旧核心核验 6.0.2.47 签名并执行 `setup --account` 和三组驱动部署，将六项互联服务设为自动。已完成独立部署的模式、运行时版本、主题和关闭偏好由夹具写入，旧程序内确认互联授权。首跑向导和真实账号登录均不在覆盖范围内。
+
+旧版重启后核对托管目录、两项客户端登记、六项互联服务、账号服务和三组驱动。旧桌面及其互联宿主运行中直接安装 CI MSI。再次重启，在启动桌面前复核部署与偏好，普通启动后验证宿主归属和设置页当前模式。正常退出、卸载、重启后检查清理及用户文件保护。`diag-managed-upgrade-<run>-<attempt>/serial.log` 分别记录脚本 SHA、产品 SHA 和 CI 来源。只写新诊断目录，保留失败现场，无候选或发布收据。
 
 ## 来宾保护
 

@@ -1,3 +1,4 @@
+param([switch]$HelpersOnly)
 $runtime = Get-Content "$PSScriptRoot\Runtime.txt" -Raw
 $original = "$PSScriptRoot\Xiaomi.exe"
 $cache = "$env:LOCALAPPDATA\HyperFluent\Packages\XiaomiPCManager_$runtime.exe"
@@ -7,7 +8,7 @@ $core = Join-Path (Split-Path $exe) 'hyperfluent-core.exe'
 $serviceNames = 'MAFSvr','XiaomiService','micont_service','DistributedService','handoff_service','dist_service'
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
 
-function Core([string[]]$Arguments, [switch]$MissingRuntime) {
+function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetupRestart) {
     Write-Stage "core $($Arguments[0])"
     $argsText = (@('--runtime',$runtime)+($Arguments | ForEach-Object { '"' + $_ + '"' })) -join ' '
     $start = [Diagnostics.ProcessStartInfo]::new($core, $argsText)
@@ -21,6 +22,10 @@ function Core([string[]]$Arguments, [switch]$MissingRuntime) {
     if (!$job.WaitForExit(900000)) { throw "Core timed out $($Arguments[0])" }
     if ($MissingRuntime) {
         Require ($job.ExitCode -eq 1 -and $failure.Result.Contains('Microsoft Visual C++ v14')) 'missing VC runtime reported before deployment'
+        return
+    }
+    if ($AllowSetupRestart -and $Arguments[0] -eq 'setup' -and $job.ExitCode -eq 3010) {
+        Write-Stage 'setup requested reboot (3010)'
         return
     }
     if ($job.ExitCode -ne 0) {
@@ -44,7 +49,7 @@ function Assert-Removed {
     Require (!(Get-CimInstance Win32_SystemDriver | Where-Object { $_.Name -match '^(VirtualAudio|VirtualDisplayDriver|VirtualHID|VirtualCamera|XiaomiBusEnumerator)$' })) 'owned Xiaomi driver services removed'
     Require (!(Get-ChildItem 'HKLM:\SOFTWARE\HyperFluent' -ErrorAction SilentlyContinue | Where-Object PSChildName -like "*Drivers-$runtime")) 'driver ownership records removed'
     Require (!(Test-Path "$env:ProgramFiles\HyperFluent")) 'program files fully removed'
-    if ($scenario -in 'account','device') {
+    if ($scenario -in 'account','device','managed-upgrade') {
         Require (!(Get-Service MiService -ErrorAction SilentlyContinue)) 'account service removed'
         Require (!(Test-Path "$clients\MiService") -and !(Test-Path "$clients\XiaomiPCManager")) 'managed client records removed'
     }
@@ -233,6 +238,7 @@ function Test-Official {
     Require ((Get-Content $accountFile -Raw) -eq 'preserve') 'original user data preserved'
 }
 
+if ($HelpersOnly) { return }
 if (Test-Path $phase) {
     Require ((Get-Content $phase -Raw) -eq "$version-$scenario") 'runtime removal checkpoint'
     Assert-Removed
