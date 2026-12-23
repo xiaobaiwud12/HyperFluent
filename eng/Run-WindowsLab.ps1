@@ -60,7 +60,7 @@ try {
         if (!(Test-Path -LiteralPath $receipt)) {
             $arguments = @("$windows/lab.py",'run',$test.os,'--name',$name,'--base',$settings.bases.($test.baseKey),
                 '--packages',$packagesPath,'--version',$build.version,'--scenario',$test.scenario,'--discard')
-            $arguments += @(Get-LabInputArguments $test $settings $previous.FullName $fixture)
+            $arguments += @(Get-LabInputArguments $test $settings $previous.FullName $fixture $Baseline)
             & $python @arguments
         }
         $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json

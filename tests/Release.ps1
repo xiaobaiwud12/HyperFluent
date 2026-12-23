@@ -189,7 +189,12 @@ try {
             @{releaseId=77; verificationRunId='456'; verificationAttempt='1'; verifiedAt=$created}
         }
         $prefix = Get-LabPrefix $manifest $phase $tag $publication
-        $guests = foreach ($test in Get-LabCases $phase) {
+        $cases = @(Get-LabCases $phase)
+        $upgrades = @($cases | Where-Object upgrade | ForEach-Object key)
+        if (Compare-Object @('10-lifecycle','11-lifecycle','11-update') $upgrades -CaseSensitive) {
+            throw "Wrong upgrade matrix: $phase"
+        }
+        $guests = foreach ($test in $cases) {
             $line = "HF PASS $($test.scenario) $version $($test.build)"
             $receipt = [pscustomobject]@{
                 schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; assets=$manifest.assets
@@ -200,8 +205,18 @@ try {
                 guest=@{receipt=$line; name="$prefix-$($test.key)"; baseKey=$test.baseKey}
             }
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
+            $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
+            if ($test.upgrade) {
+                $expected = if ($test.key -eq '11-update') {
+                    '--previous previous.msi --fixture offline.dll --redist VcRedist.exe'
+                } else {
+                    '--previous previous.msi --redist VcRedist.exe'
+                }
+                if (($inputs -join ' ') -cne $expected) { throw "Wrong upgrade inputs: $phase $($test.key)" }
+            } elseif ($test.key -ne '10-managed' -and $inputs -contains '--redist') {
+                throw "Unexpected VC runtime: $phase $($test.key)"
+            }
             if ($test.key -in '10-managed','10-managed-primary') {
-                $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll')
                 $expected = if ($test.key -eq '10-managed') {
                     '--redist VcRedist.exe --installer compatible.exe --tier compatible --accept-xiaomi-terms'
                 } else {

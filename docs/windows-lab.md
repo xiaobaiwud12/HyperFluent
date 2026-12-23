@@ -216,7 +216,9 @@ target.mkdir()
 
 `--scenario` 可选 `lifecycle`（默认）、`clean`、`interrupt`、`pickers`、`managed`、`account`、`device`、`takeover`、`coexist`、`update`。`device` 验证独立自启、OSD 单实例、初始无账号及后补账号。`account` 专测外部登记冲突、错误阶段、脱敏和恢复。
 
-在缺少系统 VC++ 的干净盘上传 `--redist`。`managed`、`device`、`account` 此时先验证缺依赖会中止且无半部署，再安装运行库。`lifecycle` 和 `update` 在首次启动前安装所提供的运行库。
+0.6.3 基线 MSI 的 `PrepareInstall` 依赖 `VCRUNTIME140.dll`。候选与公开复验都给 `10-lifecycle`、`11-lifecycle`、`11-update` 传入 `--redist`，来宾先安装微软 VC++ v14 x64 运行库，再安装旧版。单独复验这些用例时也要传入该参数。若旧版报 1723 / 1157，先核对 `Previous.msi`、运行库及 `PrepareInstall` 日志。
+
+`clean` 和 6.0.2.47 独立部署使用原始系统环境。仅 `10-managed` 的 6.0.0.39 在独立部署时传入 `--redist`，来宾先验证缺依赖会中止且无半部署，再安装运行库并继续。
 
 ## 来宾保护
 

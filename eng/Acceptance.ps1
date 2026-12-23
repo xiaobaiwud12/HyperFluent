@@ -28,10 +28,13 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
     }
 }
 
-function Get-LabInputArguments($Test, $Settings, $Previous, $Fixture) {
+function Get-LabInputArguments($Test, $Settings, $Previous, $Fixture, $Baseline) {
     if ($Test.upgrade) { '--previous', $Previous }
     if ($Test.scenario -eq 'update') { '--fixture', $Fixture }
-    if ($Test.key -in '10-managed','10-lifecycle') { '--redist', $Settings.redist }
+    # The v0.6.3 MSI loads VCRUNTIME140.dll in PrepareInstall on both systems.
+    if ($Test.key -in '10-managed','10-lifecycle' -or ($Test.upgrade -and $Baseline.tag_name -ceq 'v0.6.3')) {
+        '--redist', $Settings.redist
+    }
     if ($Test.runtime) { '--installer', $Settings.installers.($Test.runtime), '--tier', $Test.tier, '--accept-xiaomi-terms' }
     if ($Test.scenario -eq 'coexist') { '--webview', $Settings.webview }
 }
