@@ -70,7 +70,7 @@ try {
         $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
         Assert-GuestReceipt $test $result $build $Baseline.digest $Tag $Verification
         $guests += [ordered]@{
-            key=$test.key; name=$result.guest.name; runtime=$result.runtime; receipt=$result.guest.receipt
+            key=$test.key; baseKey=$result.guest.baseKey; name=$result.guest.name; runtime=$result.runtime; receipt=$result.guest.receipt
             previous=$result.previous; completedAt=$result.completedAt
         }
         Write-Host "Verified $name"

@@ -9,15 +9,35 @@ import shutil
 import subprocess
 import time
 
-import pycdlib
-
-
 HERE = Path(__file__).resolve().parent
+DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
 
 
-def guest_script(name, serial):
+def configure_guest(settings):
+    settings.build = "19044" if settings.os == "10" else "26100"
+    settings.role = {"takeover": "oem", "coexist": "oem", "device": "device"}.get(settings.scenario, "standard")
+    oem = settings.role != "standard"
+    settings.base_key = f"{settings.os}-{settings.role}" if oem else settings.os
+    # The device service needs the separator. Each boot task accepts exactly one ID.
+    settings.serial = "HyperFluent/Disposable" if settings.role == "device" else "HyperFluentDisposable"
+    settings.vendor, settings.board = ("Xiaomi", "TM2420") if oem else ("QEMU", "HF-Board")
+    settings.ready = f"HF BASE READY {settings.build} {settings.role} {settings.board}"
+    cpu = settings.cpu or ("max" if settings.accel == "tcg" else
+                           "host,cet-ss=off" if settings.os == "10" and settings.accel == "whpx" else "host")
+    settings.hardware = [
+        "-machine", "q35", "-accel", settings.accel, "-cpu", cpu, "-m", "6144", "-smp", "4", "-vga", "std",
+        "-nic", "user,model=e1000,restrict=on" if oem else "none",
+        "-smbios", f"type=1,manufacturer={settings.vendor},product=HF-LAB,serial={settings.serial}",
+        "-smbios", f"type=2,manufacturer={settings.vendor},product={settings.board},serial=DisposableBoard",
+    ]
+
+
+def guest_script(name, settings):
     script = (HERE / name).read_text(encoding="utf-8")
-    return script.replace("__LAB_SERIAL__", serial).encode("utf-8-sig")
+    return (script.replace("__LAB_SERIAL__", settings.serial)
+            .replace("__LAB_VENDOR__", settings.vendor)
+            .replace("__LAB_BOARD__", settings.board)
+            .replace("__LAB_ROLE__", settings.role).encode("utf-8-sig"))
 
 
 def sha256(path):
@@ -54,7 +74,7 @@ def write_receipt(target, settings, build, packages, guest_output):
         "sourceRunId": os.environ.get("HF_SOURCE_RUN_ID"),
         "sourceAttempt": os.environ.get("HF_SOURCE_ATTEMPT"),
         "os": {"requested": settings.os, "build": build},
-        "guest": {"name": settings.name, "receipt": guest_output.splitlines()[-1]},
+        "guest": {"name": settings.name, "baseKey": settings.base_key, "receipt": guest_output.splitlines()[-1]},
         "runtime": settings.runtime,
         "previous": sha256(Path(settings.previous)) if settings.previous else None,
         "assets": assets,
@@ -65,6 +85,8 @@ def write_receipt(target, settings, build, packages, guest_output):
 
 
 def disc(output, label, files):
+    import pycdlib
+
     image = pycdlib.PyCdlib()
     image.new(interchange_level=3, joliet=3, vol_ident=label)
     for index, (name, content) in enumerate(files.items()):
@@ -85,25 +107,17 @@ def prepare(settings, target):
     answer = (HERE / "Unattend.xml").read_text(encoding="utf-8").replace("__LOCAL_PASSWORD__", password)
     disc(target / "setup.iso", "HFSETUP", {
         "Autounattend.xml": answer.encode(),
-        "Init.ps1": guest_script("Init.ps1", settings.serial),
-        "Boot.ps1": guest_script("Boot.ps1", settings.serial),
+        "Init.ps1": guest_script("Init.ps1", settings),
+        "Boot.ps1": guest_script("Boot.ps1", settings),
     })
     subprocess.run([settings.img, "create", "-f", "qcow2", str(target / "disk.qcow2"), "80G"], check=True)
     shutil.copyfile("vars.fd", target / "vars.fd")
     return [source, target / "setup.iso"]
 
 
-def launch(settings, target, discs):
-    cpu = settings.cpu or ("max" if settings.accel == "tcg" else
-                           "host,cet-ss=off" if settings.os == "10" and settings.accel == "whpx" else "host")
-    oem = settings.action == "run" and settings.scenario in ("takeover", "coexist", "device")
-    vendor, board = ("Xiaomi", "TM2420") if oem else ("QEMU", "HF-Board")
-    network = "user,model=e1000,restrict=on" if oem else "none"
-    command = [settings.exe, "-L", str(settings.share), "-machine", "q35", "-accel", settings.accel,
-               "-cpu", cpu, "-m", "6144", "-smp", "4",
-               "-display", "none", "-vga", "std", "-nic", network, "-qmp", "stdio", "-monitor", "none",
-               "-serial", "file:serial.log", "-smbios", f"type=1,manufacturer={vendor},product=HF-LAB,serial={settings.serial}",
-               "-smbios", f"type=2,manufacturer={vendor},product={board},serial=DisposableBoard",
+def qemu_command(settings, discs):
+    command = [settings.exe, "-L", str(settings.share), *settings.hardware,
+               "-display", "none", "-qmp", "stdio", "-monitor", "none", "-serial", "file:serial.log",
                "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={settings.share / 'edk2-x86_64-code.fd'}",
                "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
                "-drive", "file=disk.qcow2,format=qcow2,if=ide,index=0"]
@@ -111,6 +125,14 @@ def launch(settings, target, discs):
         command.extend(["-drive", f"file={path},format=raw,readonly=on,media=cdrom,if=ide,index={index}"])
     if settings.action == "prepare":
         command.extend(["-boot", "order=c,once=d"])
+    else:
+        # Keep the second optical drive from setup, with its installation media ejected.
+        command.extend(["-drive", "if=ide,index=2,media=cdrom,readonly=on"])
+    return command
+
+
+def launch(settings, target, discs):
+    command = qemu_command(settings, discs)
     with (target / "qemu.log").open("wb") as errors, (target / "events.log").open("wb") as events:
         with subprocess.Popen(command, cwd=target, stdin=subprocess.PIPE, stdout=events, bufsize=0,
                               stderr=errors, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
@@ -158,11 +180,23 @@ def launch(settings, target, discs):
     return (target / "serial.log").read_text(encoding="ascii", errors="replace")
 
 
+def base_markers(messages):
+    return [line for line in messages.splitlines() if line.startswith("HF BASE READY ")]
+
+
+def base_record(settings):
+    return {"build": settings.build, "baseKey": settings.base_key, "hardware": settings.hardware}
+
+
 def check_base(settings):
     base = Path(settings.base).resolve(strict=True)
     messages = (base / "serial.log").read_text(encoding="ascii", errors="replace")
-    markers = [line for line in messages.splitlines() if line.startswith("HF BASE READY ")]
-    if (base / "ready").read_text(encoding="ascii") != settings.build or markers != [settings.ready]:
+    markers = base_markers(messages)
+    record = (base / "ready").read_text(encoding="ascii")
+    # The old device marker came from an HF-Board guest. Only ordinary bases kept their profile.
+    legacy = (settings.role == "standard" and settings.accel == DEFAULT_ACCEL and settings.cpu is None
+              and record == settings.build and markers == [f"HF BASE READY {settings.build}"])
+    if not legacy and (markers != [settings.ready] or json.loads(record) != base_record(settings)):
         raise ValueError(f"Incorrect base guest {base.name}: expected {settings.ready}")
     for path in (base / "disk.qcow2", base / "vars.fd"):
         if not path.is_file() or path.stat().st_size == 0:
@@ -176,7 +210,7 @@ def run_checks(settings, target):
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
     files = {
-        "Guest.ps1": guest_script("Guest.ps1", settings.serial),
+        "Guest.ps1": guest_script("Guest.ps1", settings),
         "Ui.ps1": b"\xef\xbb\xbf" + (HERE / "Ui.ps1").read_bytes(),
         "Runtime.ps1": b"\xef\xbb\xbf" + (HERE / "Runtime.ps1").read_bytes(),
         "Pickers.ps1": b"\xef\xbb\xbf" + (HERE / "Pickers.ps1").read_bytes(),
@@ -220,7 +254,7 @@ def main():
     parser.add_argument("os", choices=["10", "11"])
     parser.add_argument("--accept-evaluation-terms", action="store_true")
     parser.add_argument("--accept-xiaomi-terms", action="store_true")
-    parser.add_argument("--accel", default="whpx" if os.name == "nt" else "kvm")
+    parser.add_argument("--accel", default=DEFAULT_ACCEL)
     parser.add_argument("--cpu")
     parser.add_argument("--timeout", type=int, default=2400)
     parser.add_argument("--name")
@@ -236,10 +270,7 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=["lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover", "coexist", "update"], default="lifecycle")
     settings = parser.parse_args()
-    # The OEM device service needs the separator. Boot and Guest must agree on one exact ID.
-    settings.serial = "HyperFluent/Disposable" if settings.scenario == "device" else "HyperFluentDisposable"
-    settings.build = "19044" if settings.os == "10" else "26100"
-    settings.ready = f"HF BASE READY {settings.build}" + (" device" if settings.scenario == "device" else "")
+    configure_guest(settings)
     if settings.action == "check":
         if not settings.base:
             parser.error("check requires --base")
@@ -274,9 +305,9 @@ def main():
             messages = launch(settings, target, discs)
         finally:
             (target / "setup.iso").unlink()
-        if settings.ready not in messages.splitlines():
+        if base_markers(messages) != [settings.ready]:
             raise RuntimeError(f"Expected Windows setup receipt: {settings.ready}")
-        (target / "ready").write_text(settings.build, encoding="ascii")
+        (target / "ready").write_text(json.dumps(base_record(settings)), encoding="ascii")
     else:
         run_checks(settings, target)
 

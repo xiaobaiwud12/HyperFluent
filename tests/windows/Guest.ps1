@@ -87,6 +87,8 @@ $prefs = 'HKCU:\Software\HyperFluent'
 $sentinel = "$env:USERPROFILE\Downloads\manual.txt"
 $phase = "$lab\restart.txt"
 Write-Stage "start $scenario $version $build"
+$board = Get-CimInstance Win32_BaseBoard
+Require ($board.Manufacturer -ceq '__LAB_VENDOR__' -and $board.Product -ceq '__LAB_BOARD__') 'expected __LAB_ROLE__ motherboard'
 $licenses = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL")
 Require ([bool]($licenses | Where-Object { $_.LicenseStatus -eq 1 -or $_.GracePeriodRemaining -gt 0 })) 'Windows license or evaluation period active'
 function Install-VcRuntime {

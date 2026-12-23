@@ -12,7 +12,8 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
                 elseif ($scenario -in 'managed','account','device','takeover','coexist') { 'primary' }
             [pscustomobject]@{
                 key = "$os-$scenario"
-                baseKey = if ($scenario -eq 'device') { "$os-device" } else { $os }
+                baseKey = if ($scenario -eq 'device') { "$os-device" }
+                    elseif ($scenario -in 'takeover','coexist') { "$os-oem" } else { $os }
                 phase = $Phase
                 os = $os
                 build = if ($os -eq '10') { '19044' } else { '26100' }
@@ -123,7 +124,7 @@ function Assert-GuestReceipt($Test, $Receipt, $Manifest, $BaselineDigest, $Tag, 
         $Manifest.sourceAttempt -cne $Receipt.sourceAttempt -or "$prefix-$($Test.key)" -cne $Receipt.guest.name -or
         $Manifest.sourceCommit -cne $Receipt.sourceCommit -or $Manifest.sourceRunId -cne $Receipt.sourceRunId -or
         $Manifest.version -cne $Receipt.version -or $Test.scenario -cne $Receipt.scenario -or
-        $Test.os -cne $Receipt.os.requested -or $Test.build -cne $Receipt.os.build -or
+        $Test.os -cne $Receipt.os.requested -or $Test.build -cne $Receipt.os.build -or $Test.baseKey -cne $Receipt.guest.baseKey -or
         $Test.runtime -cne $Receipt.runtime -or $previous -cne $Receipt.previous -or $expected -cne $Receipt.guest.receipt -or
         $Test.phase -cne $Receipt.phase -or $Tag -cne $Receipt.tag) {
         throw "Missing or mismatched guest receipt: $($Test.key)"
@@ -161,7 +162,7 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
     foreach ($test in $matrix) {
         $guest = @($Record.guests | Where-Object key -ceq $test.key)
         $previous = if ($test.upgrade) { $Baseline.digest }
-        if ($guest.Count -ne 1 -or "$prefix-$($test.key)" -cne $guest[0].name -or
+        if ($guest.Count -ne 1 -or "$prefix-$($test.key)" -cne $guest[0].name -or $test.baseKey -cne $guest[0].baseKey -or
             "HF PASS $($test.scenario) $($Manifest.version) $($test.build)" -cne $guest[0].receipt -or
             $test.runtime -cne $guest[0].runtime -or $previous -cne $guest[0].previous) {
             throw "Invalid guest result: $($test.key)"
