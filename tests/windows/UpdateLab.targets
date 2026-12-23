@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'HyperFluent.Desktop'">
+    <Compile Remove="UpdateClient.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)OfflineUpdateClient.cs" />
+  </ItemGroup>
+</Project>
