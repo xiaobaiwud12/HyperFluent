@@ -15,10 +15,15 @@ public sealed partial class MainWindow
         foreach (var detail in loginDetails) detail.Text = message ?? LoginHint;
     }
 
+    private void ThrowIfExiting()
+    {
+        if (ExitPending) throw new OperationCanceledException("正在退出 HyperFluent。");
+    }
+
     private async Task StartLoginShare()
     {
         await manager.StartShareAsync();
-        if (!manager.Listening || !manager.ManagedRuntime || AccountServiceUnavailable) return;
+        if (ExitPending || !manager.Listening || !manager.ManagedRuntime || AccountServiceUnavailable) return;
         if (await CheckLogin() is not null)
             ShowToast(null, "account", "互联账号初始化异常", "点击打开组件，检查是否需要恢复。", 6, ViewComponents);
     }
@@ -27,6 +32,7 @@ public sealed partial class MainWindow
     {
         SetLoginHealth(null);
         await manager.RefreshServicesAsync();
+        ThrowIfExiting();
         if (ManagerRuntime.Interconnect.Any(name => manager.Services[name] != "running"))
             throw new InvalidOperationException("请先在「组件」启用互联服务。");
         if (AccountServiceUnavailable)
@@ -38,6 +44,7 @@ public sealed partial class MainWindow
             return null;
         }
         var result = await Task.Run(ContinuityLogin.Check);
+        ThrowIfExiting();
         SetLoginHealth(result.Signal switch
         {
             LoginSignal.Ready => "互联服务已收到登录信号。",
@@ -98,7 +105,7 @@ public sealed partial class MainWindow
             }
             finally
             {
-                if (loginHealth == null) SetLoginHealth("检查未完成，请核对服务状态。");
+                if (!quitting && loginHealth == null) SetLoginHealth("检查未完成，请核对服务状态。");
             }
         });
         return row;

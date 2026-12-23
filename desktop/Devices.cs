@@ -267,11 +267,15 @@ public sealed partial class MainWindow
     {
         try
         {
-            ApplyAccountDevices(await manager.InvokeAsync("devicepin.getPinnedDevices", new { }));
+            var snapshot = await manager.InvokeAsync("devicepin.getPinnedDevices", new { });
+            ThrowIfExiting();
+            ApplyAccountDevices(snapshot);
         }
         catch (ManagerRuntime.AccountNotReady)
         {
+            ThrowIfExiting();
             if (manager.ManagedRuntime) await manager.RefreshServicesAsync();
+            ThrowIfExiting();
             if (AccountServiceUnavailable)
             {
                 signedIn = null;
@@ -281,6 +285,7 @@ public sealed partial class MainWindow
         }
         catch (ManagerRuntime.SettingUnavailable error)
         {
+            ThrowIfExiting();
             signedIn = null;
             pinnedDevices = null;
             Show($"无法读取常用设备 · {error.Message}", InfoBarSeverity.Warning);
