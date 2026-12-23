@@ -60,11 +60,7 @@ try {
         if (!(Test-Path -LiteralPath $receipt)) {
             $arguments = @("$windows/lab.py",'run',$test.os,'--name',$name,'--base',$settings.bases.($test.baseKey),
                 '--packages',$packagesPath,'--version',$build.version,'--scenario',$test.scenario,'--discard')
-            if ($test.upgrade) { $arguments += '--previous',$previous.FullName }
-            if ($test.scenario -eq 'update') { $arguments += '--fixture',$fixture }
-            if ($test.os -eq '10' -and $test.scenario -in 'managed','lifecycle') { $arguments += '--redist',$settings.redist }
-            if ($test.runtime) { $arguments += '--installer',$inputsByVersion.($test.runtime),'--tier',$test.tier,'--accept-xiaomi-terms' }
-            if ($test.scenario -eq 'coexist') { $arguments += '--webview',$settings.webview }
+            $arguments += @(Get-LabInputArguments $test $settings $previous.FullName $fixture)
             & $python @arguments
         }
         $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json

@@ -57,8 +57,10 @@ $Lab = (Get-Item -LiteralPath $env:HF_WINDOWS_LAB).FullName
 
 | 阶段 | 必需场景与证据 |
 |---|---|
-| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win11 另跑 `device`、`account`、`pickers`、`update`，共 16 例。Win10 `managed` 采用兼容版，其余原包场景采用主维护版。Win10 `managed`、`lifecycle` 带 VC++ 安装包 |
+| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win10 增加 `10-managed-primary`，Win11 另跑 `device`、`account`、`pickers`、`update`，共 17 例（7 + 10） |
 | `published` | 公开取回同一对资产，校验发布身份、摘要和稳定渠道。Win10、Win11 各跑 `lifecycle`，Win11 加 `update`，共 3 例。`lifecycle` 实装基线 MSI 再升级、重启和卸载。`update` 在来宾中以本地传输夹具驱动 WinUI，验证 ZIP、MSI 与偏好保留 |
+
+Win10 的两个独立部署用例从同一张 `10` 普通盘分别新建覆盖层，均使用 `--scenario managed`。`10-managed` 使用 `--tier compatible`（6.0.0.39）和 `--redist`，先验证缺少 VC++ 时无半部署。`10-managed-primary` 使用 `--tier primary`（6.0.2.47），直接验证原包自带的运行库。其他原包场景也采用主维护版。每份收据须匹配用例名、原包版本和同一冻结构建的两份资产。
 
 `release` 环境限定 main。`HF_LAB_CANDIDATE` 保存通过后的最小汇总，`HF_LAB_STABLE` 仅在公开 RC 复验通过后写入。推荐保留的公开证据是工作流链接、标签、版本、提交及脱敏结果。完整原包、路径、虚拟盘、串口和账号材料留在本地。正式晋升另行授权；`-Promote` 会触发正式版，必须核准已通过公开复验的同一 RC。
 
