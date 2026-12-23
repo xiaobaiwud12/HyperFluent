@@ -14,7 +14,7 @@ public sealed partial class MainWindow
         using var identity = WindowsIdentity.GetCurrent();
         var report = new DiagnosticReport(DesktopVersion, InstalledApp, Environment.OSVersion.Version,
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ConfiguredMode, ManagerRuntime.Version,
-            Directory.Exists(ManagerRuntime.Managed), ManagerRuntime.HasOfficialClient, manager.Listening, XiaomiModes.DetectModel());
+            Directory.Exists(ManagerRuntime.Managed), ManagerRuntime.HasOfficialClient, manager.Listening, XiaomiModes.DetectHardwareModel());
         int index = 0;
         foreach (var item in pluginCatalog.Records)
             report.Plugin(item.Bundled, item.Manifest.Version, item.Enabled, item.Error != null, ++index);

@@ -9,8 +9,6 @@ internal sealed class XiaomiModes(ManagerRuntime manager, string? model) : IHard
 {
     private enum ModeGroup { P58, Modern, M59A2, M54, M59As, Traditional }
 
-    // GamingBox uses the same TMxxxx board-code namespace, but its EC mode
-    // table is owned by GamingBoxHost rather than Xiaomi PC Manager.
     private static readonly HashSet<string> GamingBoxModels = new(StringComparer.OrdinalIgnoreCase)
     {
         "TM1705", "TM1801", "TM1802", "TM1806", "TM1945", "TM2017", "TM2037", "TM2101"
@@ -34,8 +32,6 @@ internal sealed class XiaomiModes(ManagerRuntime manager, string? model) : IHard
         return ModelFrom(ReadBiosFields());
     }
 
-    // Hardware identity is separate from Xiaomi PC Manager performance support.
-    // Callers that own OSD or hotkey handoff must still recognize excluded TM models.
     internal static string? DetectHardwareModel()
     {
         return HardwareModelFrom(ReadBiosFields());

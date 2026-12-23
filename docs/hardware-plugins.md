@@ -68,14 +68,17 @@ return new HardwareState(mode, choices);
 
 ## 小米性能档位
 
-对照两版 `XiaomiPCManager.dll` 中的 `PerformanceModeModelProvider`，按 `BaseBoardProduct` → `SystemSKU` → `SystemProductName` 的顺序读取 BIOS，取第一个独立的 `TM` 加四位数字。GamingBox 使用同一命名空间，但性能档位由 `GamingBoxHost` 提供，以下 8 个代码不交给小米电脑管家性能插件。未匹配时不展示小米档位。匹配到型号不等于可以安装设备服务，也不等于该型号已实测。
+对照两版 `XiaomiPCManager.dll` 中的 `PerformanceModeModelProvider`，按 `BaseBoardProduct` → `SystemSKU` → `SystemProductName` 的顺序读取 BIOS，每个字段取第一个独立的 `TM` 加四位数字。
+
+- 诊断报告的「机型」和锁定键 OSD 归属使用首个匹配的硬件码，包括下表中的 GamingBox 代码。诊断只显示完整匹配 `TM[0-9]{4}` 的代码。识别到 TM 硬件时，锁定键提示交给原厂。
+- 小米电脑管家性能插件跳过下表中的代码，继续查找后续字段。若找不到可用的 TM 代码，HyperFluent 不调用管家性能接口，也不启动 Fn+K 监听。
 
 | GamingBox 代码 | 证据范围 |
 | --- | --- |
 | TM1705、TM1801、TM1802、TM1806、TM1945、TM2017、TM2037 | PR #8 提供的前端/机型识别分析；本仓库未取得这些型号的真机记录 |
 | TM2101 | PR #8 贡献者在 TIMI A7R、GamingBox 1.4.1.858 上的真机记录；独立插件仓库另有同机型协议和性能读写记录 |
 
-硬件身份与性能能力分开处理。GamingBox 仍属于 TM 硬件身份，因此 HyperFluent 不接管锁定键 OSD，也不启动电脑管家性能服务或 Fn+K 性能切档。性能插件仅在排除 GamingBox 代码后选择下一个受支持字段。这样 BIOS 前字段出现 GamingBox 代码、后字段出现正常 TM 代码时，性能能力仍按字段优先级解析，而 OSD 归属仍由硬件身份决定。
+例如，仅识别到 `TM2101` 时，诊断显示 `TM2101`，管家性能插件不提供档位。若后续字段还包含 `TM2420`，诊断仍显示 `TM2101`，锁定键提示仍由原厂负责，性能插件和 Fn+K 则按 `TM2420` 及下述运行条件判断。
 
 独立部署从所选原包的 `support_tm_list` 判断能否安装[小米设备服务](guide.md#服务归属与清理)，不依赖账号登录。版本对应关系见 [adapter.rs](../src/adapter.rs)。
 
@@ -97,7 +100,7 @@ return new HardwareState(mode, choices);
 
 - 显示狂暴不表示可切入。只有选项受额定供电影响的组才在接电读档时查询适配器；任何组切入狂暴前都要通过 `get_workLoad_mode_decepticon_enable` 预检。
 - 在界面手动选择省电时，`get_first_set_powersave` 返回 0 会先要求确认，取消或倒计时结束不切档。Fn+K 直接循环，不弹这个对话框。写入前读取状态，写入后核对实际档位。`get_workLoad_mode` 只接受 0、1、2、3、10、11，未知编码不用于切档或同步互联节能。
-- 独立部署和接管模式在识别到小米 TM 型号、运行时就绪后，监听 `root\wmi` 的 `HID_EVENT20`。按键 `[01 28 01 ...]` 按当前档位列表循环，档位通知 `[01 16 ...]` 只刷新可见界面。供电变化和 Windows 恢复也会请求刷新。共存、仅本地、配置中或 WMI 不可用时不处理热键；原版客户端运行时由原版切档。
+- 独立部署和接管模式在管家性能插件匹配到型号、运行时就绪后，监听 `root\wmi` 的 `HID_EVENT20`。按键 `[01 28 01 ...]` 按当前档位列表循环，档位通知 `[01 16 ...]` 只刷新可见界面。供电变化和 Windows 恢复也会请求刷新。共存、仅本地、配置中或 WMI 不可用时不处理热键。原版客户端运行时由原版切档。
 
 **0.6.4 已验证的范围：**
 
