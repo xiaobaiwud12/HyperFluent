@@ -595,6 +595,14 @@ pub fn uninstall(
                 deferred.insert(folder);
             }
         }
+        if full && fs::read_dir(&parent)?.next().is_none() {
+            fs::remove_dir(&parent)?;
+        } else if deferred.contains(working) {
+            // MSI removes App before reboot. Queue Runtime and HyperFluent after the version
+            // directory, so Windows removes them only if they are then empty.
+            move_on_restart(&parent, None)?;
+            move_on_restart(parent.parent().unwrap(), None)?;
+        }
     }
     println!(
         "{}",
