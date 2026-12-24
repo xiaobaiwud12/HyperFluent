@@ -2,7 +2,31 @@ using System.Text.Json;
 
 namespace HyperFluent.Desktop;
 
-internal readonly record struct DeviceOperation(string Label, string Command, Task Deadline, int? CastMode);
+internal readonly record struct DeviceOperation(string Label, string Command, Task Deadline, int? CastMode)
+{
+    private readonly TaskCompletionSource? padCallback = Command.StartsWith("padshare.", StringComparison.Ordinal)
+        ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+
+    internal void CompletePadCallback() => padCallback?.TrySetResult();
+
+    // A terminal callback can precede the RPC reply. Keep observing the original request
+    // without holding the window's Execute scope or applying a late error to the next action.
+    internal async Task WaitForPadReply(Task reply, Action<Exception> reportLateError)
+    {
+        if (await Task.WhenAny(reply, padCallback!.Task) == reply)
+        {
+            await reply;
+            return;
+        }
+        _ = ObserveLateReply();
+
+        async Task ObserveLateReply()
+        {
+            try { await reply; }
+            catch (Exception error) { reportLateError(error); }
+        }
+    }
+}
 
 internal sealed class CollaborationState
 {
@@ -35,10 +59,12 @@ internal sealed class CollaborationState
         aliases.UnionWith(ids);
     }
 
-    internal void Finish(string key)
+    internal bool Finish(string key, Task deadline)
     {
+        if (Pending.GetValueOrDefault(key).Deadline != deadline) return false;
         Pending.Remove(key);
         ForgetIdlePad(key);
+        return true;
     }
 
     private void ForgetIdlePad(string key)
@@ -103,10 +129,12 @@ internal sealed class CollaborationState
         }
 
         int? mode = pending.CastMode ?? (screen switch { "屏幕镜像" => 0, "屏幕扩展" => 1, _ => (int?)null });
-        if ((raw || name is "coop.exceptionToast" or "coop.castExit") &&
-            project is "0" or "1" && mode.HasValue && project != mode.Value.ToString()) return null;
-        if (pending.Command == "padshare.coop.dropToPad" &&
-            (mode == 1 && name == "coop.cloneModeOn" || mode == 0 && name == "coop.extendModeOn")) return null;
+        bool startingCast = pending.Command == "padshare.coop.dropToPad";
+        if (raw || name is "coop.exceptionToast" or "coop.castExit" || startingCast && name == "coop.dropModeChanged")
+        {
+            if (project is "0" or "1" && mode.HasValue && project != mode.Value.ToString()) return null;
+        }
+        if (startingCast && (mode == 1 && name == "coop.cloneModeOn" || mode == 0 && name == "coop.extendModeOn")) return null;
         var update = new PadUpdate(key, name, reason, mode);
         switch (name)
         {
@@ -137,7 +165,7 @@ internal sealed class CollaborationState
                 break;
             case "coop.exceptionToast":
                 if (update.FileError) return update;
-                if (raw || project is "0" or "1" || reason is "6" or "11" || pending.Command == "padshare.coop.dropToPad")
+                if (raw || project is "0" or "1" || reason is "6" or "11" || startingCast)
                     Screens.Remove(key);
                 break;
             default: return null;
@@ -152,7 +180,11 @@ internal sealed class CollaborationState
             "padshare.share.exit" => update.Mouse && name != "share.shareModeOn",
             _ => false
         };
-        if (complete) Pending.Remove(key);
+        if (complete)
+        {
+            Pending.Remove(key);
+            pending.CompletePadCallback();
+        }
         ForgetIdlePad(key);
         return update;
     }

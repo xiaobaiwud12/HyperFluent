@@ -30,9 +30,7 @@ public sealed partial class MainWindow
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         await deadline;
         if (cancelledDesktopOpens.GetValueOrDefault(id) == deadline) cancelledDesktopOpens.Remove(id);
-        if (!pendingActions.TryGetValue(id, out var pending) || pending.Deadline != deadline) return;
-        if (verification?.Device == id) return;
-        collaboration.Finish(id);
+        if (verification?.Device == id || !collaboration.Finish(id, deadline)) return;
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         Show($"「{label}」在 30 秒内未收到结果，请检查设备和网络连接后刷新。", InfoBarSeverity.Warning);
     }
@@ -504,13 +502,15 @@ public sealed partial class MainWindow
         JsonElement result;
         bool track = manager.Listening && (television || command is "padshare.coop.dropToPad" or "padshare.coop.castExit"
             or "padshare.share.start" or "padshare.share.exit" or "desktop.open" or "desktop.close");
-        if (track && command.StartsWith("padshare.", StringComparison.Ordinal))
+        bool pad = track && command.StartsWith("padshare.", StringComparison.Ordinal);
+        if (pad)
         {
             id = collaboration.Key(device);
             collaboration.Remember(id, device.Aliases);
             if (command == "padshare.coop.castExit") castMode = pendingActions.GetValueOrDefault(id).CastMode;
         }
         if (track) _ = WatchDeviceAction(id, label, command, castMode);
+        var operation = pendingActions.GetValueOrDefault(id);
         bool accepted = false;
         try
         {
@@ -519,7 +519,15 @@ public sealed partial class MainWindow
                 await RequestRing(id, command, parameters);
                 return;
             }
-            result = await manager.InvokeAsync(command, payload);
+            var reply = manager.InvokeAsync(command, payload);
+            if (pad)
+            {
+                await operation.WaitForPadReply(reply, error =>
+                    lastFailure = (command, DiagnosticReport.Describe(error)));
+                accepted = true;
+                return;
+            }
+            result = await reply;
             accepted = true;
         }
         catch (ManagerRuntime.DeviceNotFound)
@@ -530,9 +538,9 @@ public sealed partial class MainWindow
         finally
         {
             if (track && !accepted && command == "desktop.close") cancelledDesktopOpens.Remove(id);
-            if (track && !accepted && pendingActions.TryGetValue(id, out var failed) && failed.Command == command)
+            if (track && !accepted && pendingActions.TryGetValue(id, out var failed) && failed.Command == command
+                && collaboration.Finish(id, pad ? operation.Deadline : failed.Deadline))
             {
-                collaboration.Finish(id);
                 if (television) EndVerification();
                 if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
             }

@@ -10,12 +10,13 @@ internal static class Program
     private static int checks;
     private static int failures;
 
-    private static int Main()
+    private static async Task<int> Main()
     {
         PlacementChecks();
         PadConnectionChecks();
         DeviceSessionChecks();
         PadEventChecks();
+        await PadReplyChecks();
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
@@ -324,6 +325,63 @@ internal static class Program
         state.Pending["phone"] = new("phone", "desktop.close", Task.CompletedTask, null);
         Event("coop.castExit", new { deviceId = "phone" });
         Check("unrelated desktop is retained", state.Screens.ContainsKey("phone") && state.Pending.ContainsKey("phone"));
+    }
+
+    private static async Task PadReplyChecks()
+    {
+        var state = new CollaborationState();
+        var pad = Device("""{"deviceId":"pad","deviceType":2,"features":["padMirror"]}""");
+        var extend = CollaborationAction.Available(pad, null, false, null, null)
+            .Single(action => action.Tool == "padMirrorExtend");
+        DeviceOperation Start()
+        {
+            var operation = new DeviceOperation(extend.Label, extend.Command, new TaskCompletionSource().Task, extend.CastMode);
+            state.Pending[pad.Id] = operation;
+            return operation;
+        }
+        void Event(string name, object data) =>
+            state.ApplyPadEvent(CollaborationState.PadPrefix + name, JsonSerializer.SerializeToElement(data), [pad]);
+
+        var late = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Record(Exception error) => late.SetResult(error);
+        var limit = TimeSpan.FromSeconds(2);
+        var reply = new TaskCompletionSource();
+        var request = Start();
+        var wait = request.WaitForPadReply(reply.Task, Record);
+        Event("coop.exceptionToast", new { deviceId = "pad", exception = 14 });
+        Event("coop.exceptionToast", new { deviceId = "other", projectStatus = 1, exception = 1 });
+        Event("coop.dropModeChanged", new { deviceId = "pad", projectStatus = 0 });
+        Check("unrelated callbacks cannot release the command wait", !wait.IsCompleted && state.Pending.ContainsKey(pad.Id));
+        Event("coop.exceptionToast", new { deviceId = "pad", projectStatus = 1, exception = 1 });
+        await wait.WaitAsync(limit);
+        Check("error releases command wait before RPC success", !reply.Task.IsCompleted && !state.Busy);
+        reply.SetResult();
+
+        var staleReply = new TaskCompletionSource();
+        var stale = Start();
+        var waiting = stale.WaitForPadReply(staleReply.Task, Record);
+        Event("*", new { deviceId = "pad", exception = 6 });
+        await waiting.WaitAsync(limit);
+        var current = Start();
+        var error = new IOException("late RPC failure");
+        staleReply.SetException(error);
+        Check("late failure recorded without removing next request", await late.Task.WaitAsync(limit) == error &&
+            !state.Finish(pad.Id, stale.Deadline) && state.Pending[pad.Id] == current);
+        await current.WaitForPadReply(Task.CompletedTask, Record);
+        Check("RPC success still requires the pad callback", state.Busy);
+        Event("coop.castExit", new { deviceId = "pad" });
+        Check("cast exit releases the next request", !state.Busy);
+
+        var rejected = Start();
+        try
+        {
+            await rejected.WaitForPadReply(Task.FromException(error), Record);
+            Check("RPC failure must reach the caller", false);
+        }
+        catch (IOException caught)
+        {
+            Check("RPC failure reaches caller for cleanup", caught == error && state.Finish(pad.Id, rejected.Deadline) && !state.Busy);
+        }
     }
 
     private static DeviceEntry Device(string json)
