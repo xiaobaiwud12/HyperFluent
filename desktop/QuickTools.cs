@@ -37,14 +37,14 @@ public sealed partial class MainWindow
         "smartDesktop" => DeviceScreen(device) == "妙享桌面",
         "padMirrorClone" => DeviceScreen(device) == "屏幕镜像",
         "padMirrorExtend" => DeviceScreen(device) == "屏幕扩展",
-        "padShare" => device.Aliases.Any(sharedMouse.Contains),
+        "padShare" => MouseShared(device),
         "netCollab" => HotspotCode(device) is 5 or 8,
         _ => false
     };
 
     private bool ToolPending(DeviceEntry device, string tool)
     {
-        var action = pendingActions.GetValueOrDefault(device.Id);
+        var action = pendingActions.GetValueOrDefault(collaboration.Key(device));
         return tool switch
         {
             "smartDesktop" => action.Command is "desktop.open" or "desktop.close",

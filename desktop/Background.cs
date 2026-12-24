@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         if (phoneCalls.Count != 0) throw new InvalidOperationException("请先结束通话，再试一次。");
         if (EarphoneBusy) throw new InvalidOperationException("请先完成耳机操作，再试一次。");
         if (creatingSend != null || requests.Count != 0 || touchPrompt != null || padDrag != null ||
-            screens.Count != 0 || sharedMouse.Count != 0 || pendingActions.Count != 0 ||
+            collaboration.Busy ||
             lastDevices?.EnumerateArray().Any(item => new DeviceEntry(item).TelevisionConnected) == true ||
             CameraBusy || manager.ClipboardBusy || clipboardTransfers.Count != 0 || tasks.GetProperty("statuses").EnumerateArray()
                 .Where(item => !item.TryGetProperty("event", out var source) || source.GetString() != "taskArrived")
@@ -266,7 +266,7 @@ public sealed partial class MainWindow
             DismissEdge(false);
             ClearClipboardTransfers();
             EndVerification();
-            pendingActions.Clear();
+            collaboration.Clear();
             rings.Clear();
             mainFiles?.CancelScan();
             clipboard?.Close();
@@ -430,7 +430,7 @@ public sealed partial class MainWindow
                 });
                 return;
             }
-            if (method.StartsWith("smartshare.padshare.event.", StringComparison.Ordinal) ||
+            if (method.StartsWith(CollaborationState.PadPrefix, StringComparison.Ordinal) ||
                 method == desktopPrefix + "deviceScreenShareOpened" ||
                 method.StartsWith("smartshare.deviceRing.event.", StringComparison.Ordinal) ||
                 method == "smartshare.deviceInfo.event.phoneBatteryLevelResult")
@@ -512,11 +512,9 @@ public sealed partial class MainWindow
             castPicker?.Hide();
             castPicker = null;
             EndVerification();
-            screens.Clear();
+            collaboration.Clear();
             cancelledDesktopOpens.Clear();
             readingDesktop = null;
-            sharedMouse.Clear();
-            pendingActions.Clear();
             batteries.Clear();
             hotspots.Clear();
             quickTargetsByTool.Clear();

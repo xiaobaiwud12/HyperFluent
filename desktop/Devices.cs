@@ -6,11 +6,11 @@ namespace HyperFluent.Desktop;
 
 public sealed partial class MainWindow
 {
-    private readonly Dictionary<string, string> screens = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CollaborationState collaboration = new();
+    private Dictionary<string, string> screens => collaboration.Screens;
     private string? readingDesktop;
     private readonly Dictionary<string, Task> cancelledDesktopOpens = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> sharedMouse = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (string Label, string Command, Task Deadline, int? CastMode)> pendingActions = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, DeviceOperation> pendingActions => collaboration.Pending;
     private readonly Dictionary<string, int> hotspots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> batteries = new(StringComparer.OrdinalIgnoreCase);
     private JsonElement? lastDevices;
@@ -26,13 +26,11 @@ public sealed partial class MainWindow
         if (command == "desktop.close" && pendingActions.TryGetValue(id, out var original) && original.Command == "desktop.open")
             cancelledDesktopOpens[id] = original.Deadline;
         var deadline = Task.Delay(TimeSpan.FromSeconds(30));
-        pendingActions[id] = (label, command, deadline, castMode);
+        pendingActions[id] = new(label, command, deadline, castMode);
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         await deadline;
         if (cancelledDesktopOpens.GetValueOrDefault(id) == deadline) cancelledDesktopOpens.Remove(id);
-        if (!pendingActions.TryGetValue(id, out var pending) || pending.Deadline != deadline) return;
-        if (verification?.Device == id) return;
-        pendingActions.Remove(id);
+        if (verification?.Device == id || !collaboration.Finish(id, deadline)) return;
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         Show($"「{label}」在 30 秒内未收到结果，请检查设备和网络连接后刷新。", InfoBarSeverity.Warning);
     }
@@ -104,6 +102,40 @@ public sealed partial class MainWindow
         _ => "原厂服务未能完成操作"
     };
 
+    private void UpdatePad(string method, JsonElement data)
+    {
+        var update = collaboration.ApplyPadEvent(method, data, CurrentDevices());
+        if (update == null) return;
+        string id = update.Key;
+        switch (update.Event)
+        {
+            case "share.startShareMode":
+                _ = WatchDeviceAction(id, "与平板共享键鼠", "padshare.share.start");
+                return;
+            case "coop.startDrop":
+                _ = WatchDeviceAction(id, update.Mode == 0 ? "镜像屏幕到平板" : "扩展屏幕到平板", "padshare.coop.dropToPad", update.Mode);
+                return;
+            case "share.shareModeOn":
+                quickTargetsByTool["padShare"] = id;
+                break;
+            case "share.exceptionToast":
+            case "coop.exceptionToast":
+                bool mouse = update.Mouse;
+                string? reason = update.Reason;
+                string title = update.FileError ? "文件传输失败" : mouse ? "键鼠共享" : "平板投屏";
+                string detail = PadFailure(mouse, reason) + (reason == null ? "" : $"（{reason}）");
+                if (!mouse && reason == "6" && update.Mode == 1)
+                    detail += "。" + ExtendHint;
+                var key = (id, mouse);
+                var failure = ShowToast(padFailures.GetValueOrDefault(key), "warning", title, detail, 5, null);
+                padFailures[key] = failure;
+                failure.Dismissed = () => padFailures.Remove(key);
+                if (update.FileError) return;
+                break;
+        }
+        if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
+    }
+
     private void UpdateCollaboration(string method, JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object || EventFlag(data, "subscribed")) return;
@@ -113,10 +145,15 @@ public sealed partial class MainWindow
             ReceiveEdgeEvent(method[edge.Length..], data);
             return;
         }
+        if (method.StartsWith(CollaborationState.PadPrefix, StringComparison.Ordinal))
+        {
+            UpdatePad(method, data);
+            return;
+        }
         var source = new DeviceEntry(data);
         string? id = source.Find("deviceId", "devId", "idhash", "idHash");
         if (id == null) return;
-        if ((method.StartsWith("smartshare.padshare.event.", StringComparison.Ordinal) || method == "smartshare.desktop.event.deviceScreenShareOpened"
+        if ((method == "smartshare.desktop.event.deviceScreenShareOpened"
             || method.StartsWith("smartshare.deviceRing.event.", StringComparison.Ordinal)
             || method == "smartshare.netcollab.event.status")
             && lastDevices is { } devices)
@@ -124,20 +161,6 @@ public sealed partial class MainWindow
             var device = devices.EnumerateArray().Select(item => new DeviceEntry(item))
                 .FirstOrDefault(item => item.Aliases.Contains(id, StringComparer.OrdinalIgnoreCase));
             if (device != null) id = device.Id;
-        }
-        if (method == "smartshare.padshare.event.*")
-        {
-            if (data.TryGetProperty("method", out var eventName))
-            {
-                if (eventName.ValueKind != JsonValueKind.String || eventName.GetString() is not string name ||
-                    !name.StartsWith("smartshare.padshare.event.coop.", StringComparison.Ordinal)) return;
-                method = name;
-            }
-            else if (data.TryGetProperty("position", out _) && !data.TryGetProperty("exception", out _) &&
-                pendingActions.TryGetValue(id, out var cast) && cast.Command == "padshare.coop.dropToPad" && cast.CastMode is 0 or 1)
-            {
-                method = cast.CastMode == 0 ? "smartshare.padshare.event.coop.cloneModeOn" : "smartshare.padshare.event.coop.extendModeOn";
-            }
         }
         switch (method)
         {
@@ -168,46 +191,6 @@ public sealed partial class MainWindow
                 hotspotChanges.Remove(id);
                 if (code == 5) quickTargetsByTool["netCollab"] = id;
                 break;
-            case "smartshare.padshare.event.share.exceptionToast":
-            case "smartshare.padshare.event.coop.exceptionToast":
-                bool mouse = method == "smartshare.padshare.event.share.exceptionToast";
-                string? reason = source.Find("exception");
-                bool fileError = reason is "14" or "17" or "18" || mouse && reason == "6";
-                string title = fileError ? "文件传输失败" : mouse ? "键鼠共享" : "平板投屏";
-                string detail = PadFailure(mouse, reason) + (reason == null ? "" : $"（{reason}）");
-                if (!mouse && reason == "6" && pendingActions.GetValueOrDefault(id).CastMode == 1)
-                    detail += "。" + ExtendHint;
-                var key = (id, mouse);
-                var failure = ShowToast(padFailures.GetValueOrDefault(key), "warning", title, detail, 5, null);
-                padFailures[key] = failure;
-                failure.Dismissed = () => padFailures.Remove(key);
-                if (fileError) return;
-                if (mouse && reason is "2" or "11") sharedMouse.Remove(id);
-                if (!mouse && reason == "11") screens.Remove(id);
-                break;
-            case "smartshare.padshare.event.share.startShareMode":
-                if (!pendingActions.ContainsKey(id) && !sharedMouse.Contains(id))
-                    _ = WatchDeviceAction(id, "与平板共享键鼠", "padshare.share.start");
-                return;
-            case "smartshare.padshare.event.share.shareModeOn":
-                sharedMouse.Add(id);
-                quickTargetsByTool["padShare"] = id;
-                break;
-            case "smartshare.padshare.event.share.shareModeExit": sharedMouse.Remove(id); break;
-            case "smartshare.padshare.event.coop.startDrop":
-                if (pendingActions.ContainsKey(id) || screens.ContainsKey(id) || !data.TryGetProperty("projectStatus", out var project)) return;
-                if (project.ToString() is "0" or "1")
-                    _ = WatchDeviceAction(id, project.ToString() == "0" ? "镜像屏幕到平板" : "扩展屏幕到平板", "padshare.coop.dropToPad", project.ToString() == "0" ? 0 : 1);
-                return;
-            case "smartshare.padshare.event.coop.cloneModeOn": screens[id] = "屏幕镜像"; break;
-            case "smartshare.padshare.event.coop.extendModeOn": screens[id] = "屏幕扩展"; break;
-            case "smartshare.padshare.event.coop.dropModeChanged":
-                if (!data.TryGetProperty("projectStatus", out var mode)) return;
-                if (mode.ToString() == "2") screens.Remove(id);
-                else if (mode.ToString() is "0" or "1") screens[id] = mode.ToString() == "0" ? "屏幕镜像" : "屏幕扩展";
-                else return;
-                break;
-            case "smartshare.padshare.event.coop.castExit": screens.Remove(id); break;
             case "smartshare.desktop.event.deviceScreenShareOpened":
                 if (!data.TryGetProperty("state", out var state) || state.ToString() is not ("0" or "1" or "2")) return;
                 if (string.Equals(readingDesktop, id, StringComparison.OrdinalIgnoreCase)) readingDesktop = null;
@@ -237,16 +220,6 @@ public sealed partial class MainWindow
                 if (request.Command is "desktop.open" or "desktop.close") pendingActions.Remove(id);
                 break;
             default: return;
-        }
-        if (method.StartsWith("smartshare.padshare.event.", StringComparison.Ordinal)
-            && pendingActions.TryGetValue(id, out var pending))
-        {
-            bool mouseCommand = pending.Command.StartsWith("padshare.share.", StringComparison.Ordinal);
-            bool waitingForExit = pending.Command == "padshare.coop.castExit" && screens.ContainsKey(id);
-            if (pending.Command == "padshare.share.exit" && method.EndsWith(".shareModeOn", StringComparison.Ordinal)) return;
-            if (method.StartsWith(mouseCommand ? "smartshare.padshare.event.share." : "smartshare.padshare.event.coop.", StringComparison.Ordinal)
-                && (!waitingForExit || method.EndsWith(".exceptionToast", StringComparison.Ordinal)))
-                pendingActions.Remove(id);
         }
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
     }
@@ -418,9 +391,9 @@ public sealed partial class MainWindow
                 if (!device.Offline)
                 {
                     if (DeviceScreen(device) is { } screen) state = screen;
-                    else if (device.Aliases.Any(sharedMouse.Contains)) state = "键鼠共享";
+                    else if (MouseShared(device)) state = "键鼠共享";
                     else if (HotspotCode(device) == 5) state = "热点已连接";
-                    if (pendingActions.TryGetValue(device.Id, out var action))
+                    if (pendingActions.TryGetValue(collaboration.Key(device), out var action))
                         state = action.Command is "desktop.close" or "padshare.share.exit" or "padshare.coop.castExit" ? "正在断开…" : "正在连接…";
                     if (device.Has("hotspot", 2) && ToolPending(device, "netCollab")) state = HotspotState(device).Detail;
                 }
@@ -480,13 +453,16 @@ public sealed partial class MainWindow
         return devices is { } available ? available.EnumerateArray().Select(item => new DeviceEntry(item)) : [];
     }
 
-    private string? DeviceScreen(DeviceEntry device) =>
-        device.Aliases.Select(alias => screens.GetValueOrDefault(alias)).FirstOrDefault(value => value != null);
+    private bool MouseShared(DeviceEntry device) => collaboration.SharedMouse.Contains(collaboration.Key(device));
+
+    private string? DeviceScreen(DeviceEntry device) => device.Find("deviceType") == "2"
+        ? screens.GetValueOrDefault(collaboration.Key(device))
+        : device.Aliases.Select(alias => screens.GetValueOrDefault(alias)).FirstOrDefault(value => value != null);
 
     private IEnumerable<CollaborationAction> DeviceActions(DeviceEntry device)
     {
-        var pending = pendingActions.GetValueOrDefault(device.Id);
-        return CollaborationAction.Available(device, DeviceScreen(device), device.Aliases.Any(sharedMouse.Contains),
+        var pending = pendingActions.GetValueOrDefault(collaboration.Key(device));
+        return CollaborationAction.Available(device, DeviceScreen(device), MouseShared(device),
             pending.Command, pending.CastMode);
     }
 
@@ -526,7 +502,15 @@ public sealed partial class MainWindow
         JsonElement result;
         bool track = manager.Listening && (television || command is "padshare.coop.dropToPad" or "padshare.coop.castExit"
             or "padshare.share.start" or "padshare.share.exit" or "desktop.open" or "desktop.close");
+        bool pad = track && command.StartsWith("padshare.", StringComparison.Ordinal);
+        if (pad)
+        {
+            id = collaboration.Key(device);
+            collaboration.Remember(id, device.Aliases);
+            if (command == "padshare.coop.castExit") castMode = pendingActions.GetValueOrDefault(id).CastMode;
+        }
         if (track) _ = WatchDeviceAction(id, label, command, castMode);
+        var operation = pendingActions.GetValueOrDefault(id);
         bool accepted = false;
         try
         {
@@ -535,7 +519,15 @@ public sealed partial class MainWindow
                 await RequestRing(id, command, parameters);
                 return;
             }
-            result = await manager.InvokeAsync(command, payload);
+            var reply = manager.InvokeAsync(command, payload);
+            if (pad)
+            {
+                await operation.WaitForPadReply(reply, error =>
+                    lastFailure = (command, DiagnosticReport.Describe(error)));
+                accepted = true;
+                return;
+            }
+            result = await reply;
             accepted = true;
         }
         catch (ManagerRuntime.DeviceNotFound)
@@ -547,10 +539,10 @@ public sealed partial class MainWindow
         {
             if (track && !accepted && command == "desktop.close") cancelledDesktopOpens.Remove(id);
             if (track && !accepted && pendingActions.TryGetValue(id, out var failed) && failed.Command == command
-                && pendingActions.Remove(id) && lastDevices.HasValue)
+                && collaboration.Finish(id, pad ? operation.Deadline : failed.Deadline))
             {
                 if (television) EndVerification();
-                DisplayDevices(lastDevices.Value, lastCached);
+                if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
             }
         }
         if (television) await LoadDevices();
@@ -614,7 +606,7 @@ public sealed partial class MainWindow
         }
         var aliases = device.Aliases.ToArray();
         string? screen = DeviceScreen(device);
-        bool mouse = aliases.Any(sharedMouse.Contains);
+        bool mouse = MouseShared(device);
         string? kind = device.Find("deviceType");
         string detail = device.Kind;
         if (device.EarphoneId is int local && earphones.TryGetValue(local, out var buds))
@@ -644,7 +636,7 @@ public sealed partial class MainWindow
                 2 => "  ·  仅显示窗口",
                 _ => "  ·  投屏已连接"
             };
-        if (pendingActions.TryGetValue(id, out var operation))
+        if (pendingActions.TryGetValue(collaboration.Key(device), out var operation))
         {
             detail += operation.Command switch
             {
