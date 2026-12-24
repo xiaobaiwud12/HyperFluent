@@ -184,7 +184,13 @@ if ($scenario -in 'managed','account','device','takeover','coexist','managed-upg
         Test-DeploymentUpgrade
         return
     }
+    $freshTakeover = $scenario -eq 'takeover' -and !(Test-Path $phase)
     . "$PSScriptRoot\Runtime.ps1"
+    if ($freshTakeover) {
+        Write-Stage 'reboot before checking original devices and uninstalling'
+        shutdown.exe /r /t 0
+        return
+    }
     if ($script:msiCode -eq 3010) {
         [IO.File]::WriteAllText($phase,"$version-$scenario")
         Write-Stage 'pending removal, reboot requested'

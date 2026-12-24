@@ -113,13 +113,30 @@ function Test-AccountConflict {
     Remove-Item -LiteralPath $cache -Force
 }
 
+function Official-DriverPackages {
+    $packages = @(Get-WindowsDriver -Online | Where-Object { $_.ProviderName -match 'Xiaomi|Timi' } |
+        Sort-Object Driver | ForEach-Object {
+            $inf = [IO.Path]::GetFileName($_.OriginalFileName)
+            Write-Stage "official package $($_.Driver) $inf $($_.Version)"
+            "$($_.Driver)|$inf|$($_.Version)"
+        })
+    Require ([bool]($packages -match '\|virtualhid\.inf\|')) 'original virtual HID package present'
+    $packages -join "`n"
+}
+
 function Official-State {
     $services = @(Get-CimInstance Win32_Service | Where-Object Name -in ($serviceNames + @('MiService','MiDeviceService','MiPlayCastService')) |
         Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.StartMode)|$($_.PathName)" })
     $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DriverProviderName -match 'Xiaomi|Timi' } |
-        Sort-Object DeviceID | ForEach-Object { "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)" })
+        Sort-Object DeviceID | ForEach-Object {
+            Write-Stage "official driver $($_.DeviceClass) $($_.InfName) $($_.DriverVersion)"
+            "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)"
+        })
     Write-Stage "official services=$($services.Count) drivers=$($drivers.Count)"
     Require ($services.Count -ge $serviceNames.Count -and $drivers.Count -gt 0) 'original services and drivers registered'
+    if ($scenario -eq 'takeover') {
+        Require ([bool]($drivers -match '^Xiaomi\\VirtualHID\\')) 'original virtual HID device enumerated'
+    }
     $records = foreach ($client in 'MiService','XiaomiPCManager') {
         $entry = Get-ItemProperty "$clients\$client"
         Require ($entry.InstallPath -and !$entry.HyperFluentManaged) "original $client registration"
@@ -296,10 +313,16 @@ function Configure-Deployment([string]$Mode, [string]$Root, [string]$PreviousVer
 function Remove-OfficialDesktop([string]$Before) {
     $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     Set-ItemProperty $startup HyperFluent ('"' + $exe + '" --background')
+    if ($scenario -eq 'takeover') {
+        Require ((Official-State) -ceq $Before) 'original services and drivers intact before uninstall'
+    }
     Install-Msi Candidate /x
     Assert-Clean
     Require (!(Get-ItemProperty $startup -Name HyperFluent -ErrorAction SilentlyContinue)) 'own startup removed'
     Require ((Official-State) -ceq $before) 'original services and drivers preserved'
+    if ($scenario -eq 'takeover') {
+        Require ((Official-DriverPackages) -ceq [IO.File]::ReadAllText("$lab\packages.txt")) 'original driver packages preserved'
+    }
     Require ((Test-Path "$official\XiaomiPCManager.exe") -and !(Test-Path $managed)) 'original client preserved, no managed install'
     Require ((Get-Content $accountFile -Raw) -eq 'preserve') 'original user data preserved'
 }
@@ -307,6 +330,12 @@ function Remove-OfficialDesktop([string]$Before) {
 if ($HelpersOnly) { return }
 if (Test-Path $phase) {
     Require ((Get-Content $phase -Raw) -eq "$version-$scenario") 'runtime removal checkpoint'
+    if ($scenario -eq 'takeover') {
+        Assert-Installed
+        Assert-OfficialRuntime
+        Remove-OfficialDesktop ([IO.File]::ReadAllText("$lab\original.txt"))
+        return
+    }
     Assert-Removed
     return
 }
@@ -363,6 +392,7 @@ if ($scenario -in 'managed','account','device') {
     }
     if ($scenario -eq 'managed' -and $runtime -eq '6.0.2.47') {
         Configure-Deployment '独立部署' $managed
+        if ($build -eq 19044) { Wait-ManagedServicesAfterExit }
         $app = Start-DeploymentDesktop '独立部署' $managed $version
         Close-DeploymentDesktop $app
     }
@@ -383,9 +413,17 @@ else {
     New-AccountFile
     if ($scenario -eq 'coexist') { Configure-Deployment '与原版共存' $official }
     else {
+        $packages = Official-DriverPackages
         Configure-Deployment '接管互联' $official
         $app = Start-DeploymentDesktop '接管互联' $official $version
         Close-DeploymentDesktop $app
+        # VirtualHID can be unplugged when the original host exits. Compare the driver store
+        # immediately and the complete live PnP inventory after enumeration at boot.
+        Require ((Official-DriverPackages) -ceq $packages) 'original packages intact after host exit'
+        [IO.File]::WriteAllText("$lab\packages.txt",$packages)
+        [IO.File]::WriteAllText("$lab\original.txt",$before)
+        [IO.File]::WriteAllText($phase,"$version-$scenario")
+        return
     }
     Remove-OfficialDesktop $before
 }

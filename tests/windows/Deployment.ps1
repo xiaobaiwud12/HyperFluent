@@ -7,23 +7,40 @@ function Assert-DeploymentPreferences([string]$Mode) {
 }
 
 function Assert-ManagedDeployment {
+    $upgrade = $scenario -eq 'managed-upgrade'
+    $expected = $serviceNames
     Require ((Core @('verify',$managed)).runtime -ceq $runtime) "verified managed runtime $runtime"
-    Require ((Core @('clients','status')).state -ceq 'registered') 'managed account and manager records'
+    if ($upgrade) {
+        Require ((Core @('clients','status')).state -ceq 'registered') 'managed account and manager records'
+        $expected += 'MiService'
+    }
     foreach ($group in $groups) {
         $state = (Core @($group,'status')).state
         Require ($state -ceq 'installed') "$group state=$state"
     }
     # Observe automatic startup before the desktop can start or repair anything.
-    $expected = $serviceNames + 'MiService'
-    Wait-For 'six interconnect services and MiService running' {
+    Wait-For "all $($expected.Count) managed services running" {
         @(Get-Service -Name $expected | Where-Object Status -eq Running).Count -eq $expected.Count
     } 180 | Out-Null
     $services = Core @('services','status')
     foreach ($name in $expected) {
         $item = @($services | Where-Object name -eq $name)
-        Require ($item.Count -eq 1 -and $item[0].startType -eq 2 -and $item[0].state -ceq 'running') `
-            "owned automatic $name state=$($item.state) startType=$($item.startType)"
+        Require ($item.Count -eq 1 -and $item[0].state -ceq 'running' -and (!$upgrade -or $item[0].startType -eq 2)) `
+            "owned $name state=$($item.state) startType=$($item.startType)"
     }
+}
+
+function Wait-ManagedServicesAfterExit {
+    # On 19044 dist_service can exit with the host. Observe SCM recovery without starting it.
+    $distName = (Get-Service dist_service).DisplayName
+    $pending = Get-Service -Name $serviceNames | Where-Object Status -ne Running
+    foreach ($service in $pending) { Write-Stage "after desktop exit $($service.Name) $($service.Status)" }
+    # A first SCM snapshot can precede the failure. Revalidate the actual deployment after exit.
+    Assert-ManagedDeployment
+    Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031;
+        StartTime=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime} -ErrorAction SilentlyContinue |
+        Where-Object { $_.Properties[0].Value -eq $distName } |
+        ForEach-Object { Write-Stage "dist_service event 7031 at $($_.TimeCreated.ToString('HH:mm:ss.fff'))" }
 }
 
 function Open-DeploymentSettings($Window, [string]$Mode, [string]$Expected, [int]$Enabled = -1) {
@@ -171,14 +188,7 @@ function Test-DeploymentUpgrade {
             if (!$takeover) { Assert-ManagedDeployment }
             Configure-Deployment $mode $root -PreviousVersion $baseline
             if (!$takeover -and $build -eq 19044) {
-                # The previous client reads service status once at launch. Check all seven
-                # again after the wizard exits, including any SCM recovery of dist_service.
-                $distName = (Get-Service dist_service).DisplayName
-                Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031;
-                    StartTime=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime} -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Properties[0].Value -eq $distName } |
-                    ForEach-Object { Write-Stage "previous dist_service event 7031 at $($_.TimeCreated.ToString('HH:mm:ss.fff'))" }
-                Assert-ManagedDeployment
+                Wait-ManagedServicesAfterExit
             }
             $previous = Start-DeploymentDesktop $mode $root $baseline
             Install-Msi Candidate
