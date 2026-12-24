@@ -4,9 +4,22 @@ namespace HyperFluent.Desktop;
 
 internal sealed class ShareHostStartup(Func<bool> ready, Action checkExit, TimeProvider clock)
 {
-    // A cold MiSmartShareHost can still be initializing Lyra at 20 seconds.
-    internal async Task WaitAsync(Process? host, bool launched)
+    internal async Task WaitForLaunchAsync(Process host, Action<int, bool> onExit)
     {
+        // Snapshot this launch's phase before dispatching the exit to the window.
+        // Startup failures still reset session state but already have a specific error.
+        bool pipeReady = false;
+        host.Exited += (_, _) => onExit(host.ExitCode, Volatile.Read(ref pipeReady));
+        host.EnableRaisingEvents = true;
+        await WaitAsync(host, launched: true);
+        Volatile.Write(ref pipeReady, true);
+    }
+
+    internal Task WaitForExistingAsync(Process? host) => WaitAsync(host, launched: false);
+
+    private async Task WaitAsync(Process? host, bool launched)
+    {
+        // A cold MiSmartShareHost can still be initializing Lyra at 20 seconds.
         int seconds = launched ? 30 : 20;
         long start = clock.GetTimestamp();
         while (true)

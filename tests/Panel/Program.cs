@@ -56,7 +56,10 @@ internal static class Program
             clock.Milliseconds = ++probes == 1 ? 20046 : 21500;
             return probes == 2;
         }
-        await new ShareHostStartup(ColdPipe, () => { }, clock).WaitAsync(host, launched: true);
+        var exits = System.Threading.Channels.Channel.CreateUnbounded<(int Code, bool Ready)>();
+        void OnExit(int code, bool ready) => exits.Writer.TryWrite((code, ready));
+        Task<(int Code, bool Ready)> NextExit() => exits.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        await new ShareHostStartup(ColdPipe, () => { }, clock).WaitForLaunchAsync(host, OnExit);
         Check("cold host still initializing at 20046 ms can become ready", probes == 2 && !host.HasExited);
 
         try
@@ -65,7 +68,7 @@ internal static class Program
             {
                 clock.Milliseconds += 20000;
                 return false;
-            }, () => { }, clock).WaitAsync(host, launched: false);
+            }, () => { }, clock).WaitForExistingAsync(host);
             Check("existing host timeout required", false);
         }
         catch (TimeoutException error)
@@ -82,40 +85,50 @@ internal static class Program
             {
                 clock.Milliseconds += 30000;
                 return false;
-            }, () => { }, clock).WaitAsync(stalled, launched: true);
+            }, () => { }, clock).WaitForLaunchAsync(stalled, OnExit);
             Check("stalled host timeout required", false);
         }
         catch (TimeoutException error)
         {
             Check("30 s timeout cleans up only the launched process", stalled.HasExited && !host.HasExited &&
                 error.Message.Contains("30 秒") && error.Message.Contains("已清理本次启动的宿主"));
+            Check("timeout exit resets state without a competing notice", await NextExit() == (stalled.ExitCode, false));
         }
 
+        using var cancelled = StartFixture();
+        using var cancelledInput = cancelled.StandardInput;
         int checksForExit = 0;
         try
         {
             await new ShareHostStartup(() => false, () =>
             {
                 if (++checksForExit == 2) throw new OperationCanceledException();
-            }, clock).WaitAsync(host, launched: true);
+            }, clock).WaitForLaunchAsync(cancelled, OnExit);
             Check("desktop exit cancels pending startup", false);
         }
         catch (OperationCanceledException)
         {
-            Check("desktop exit interrupts startup before timeout", checksForExit == 2 && !host.HasExited);
+            Check("desktop exit interrupts startup before timeout", checksForExit == 2 && !cancelled.HasExited);
         }
+        cancelledInput.Close();
+        Check("cancelled startup has no session exit notice", await NextExit() == (37, false));
 
-        input.Close();
+        using var early = StartFixture();
+        using var earlyInput = early.StandardInput;
+        earlyInput.Close();
         try
         {
-            await new ShareHostStartup(() => false, () => { }, TimeProvider.System).WaitAsync(host, launched: true)
+            await new ShareHostStartup(() => false, () => { }, TimeProvider.System).WaitForLaunchAsync(early, OnExit)
                 .WaitAsync(TimeSpan.FromSeconds(5));
             Check("early exit must fail", false);
         }
         catch (InvalidOperationException error)
         {
-            Check("early exit preserves child status", host.ExitCode == 37 && error.Message.Contains("0x00000025"));
+            Check("early exit preserves child status", early.ExitCode == 37 && error.Message.Contains("0x00000025"));
         }
+        Check("early exit resets state without a competing notice", await NextExit() == (37, false));
+        input.Close();
+        Check("ready host still reports genuine exit", await NextExit() == (37, true));
     }
 
     private static void TransferChecks()

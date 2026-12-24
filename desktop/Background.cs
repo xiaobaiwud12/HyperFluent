@@ -476,7 +476,7 @@ public sealed partial class MainWindow
             Show($"互联回调异常 · {error}", InfoBarSeverity.Warning);
             if (!AppWindow.IsVisible) ShowToast(null, "connection", "互联回调异常", error, 5, ViewComponents);
         });
-        manager.HostExited += code => queue.TryEnqueue(() =>
+        manager.HostExited += (code, pipeReady) => queue.TryEnqueue(() =>
         {
             if (quitting || manager.OwnsHost) return;
             StopSharePower();
@@ -547,7 +547,7 @@ public sealed partial class MainWindow
             ReceiveInfo.Text = "读取本机互传名称和保存位置。";
             DevicesHint.Text = DeviceHint.Text = "互联已停止。";
             RefreshQuickTiles();
-            if (code != 0) Show($"互联宿主退出，退出码 0x{code:X8}。", InfoBarSeverity.Error);
+            if (pipeReady && code != 0) Show($"互联宿主退出，退出码 0x{code:X8}。", InfoBarSeverity.Error);
             UpdateDashboard();
         });
         changes.Tick += RefreshChanges;
