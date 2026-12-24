@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using HyperFluent.Desktop;
 using Windows.Graphics;
@@ -10,8 +11,14 @@ internal static class Program
     private static int checks;
     private static int failures;
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
+        if (args is ["--host-fixture"])
+        {
+            Console.ReadLine();
+            return 37;
+        }
+        await HostStartupChecks();
         PlacementChecks();
         PadConnectionChecks();
         DeviceSessionChecks();
@@ -20,6 +27,95 @@ internal static class Program
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
+    }
+
+    private sealed class StartupClock : TimeProvider
+    {
+        internal long Milliseconds;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Milliseconds;
+    }
+
+    private static Process StartFixture() => Process.Start(new ProcessStartInfo("dotnet")
+    {
+        ArgumentList = { typeof(Program).Assembly.Location, "--host-fixture" },
+        RedirectStandardInput = true,
+        UseShellExecute = false,
+        CreateNoWindow = true
+    })!;
+
+    private static async Task HostStartupChecks()
+    {
+        // The child exits when its stdin closes. Only the deadline and pipe probe are simulated.
+        using var host = StartFixture();
+        using var input = host.StandardInput;
+        var clock = new StartupClock();
+        int probes = 0;
+        bool ColdPipe()
+        {
+            clock.Milliseconds = ++probes == 1 ? 20046 : 21500;
+            return probes == 2;
+        }
+        await new ShareHostStartup(ColdPipe, () => { }, clock).WaitAsync(host, launched: true);
+        Check("cold host still initializing at 20046 ms can become ready", probes == 2 && !host.HasExited);
+
+        try
+        {
+            await new ShareHostStartup(() =>
+            {
+                clock.Milliseconds += 20000;
+                return false;
+            }, () => { }, clock).WaitAsync(host, launched: false);
+            Check("existing host timeout required", false);
+        }
+        catch (TimeoutException error)
+        {
+            Check("existing host retains 20 s bound without cleanup", error.Message.Contains("20 秒") &&
+                !error.Message.Contains("清理") && !host.HasExited);
+        }
+
+        using var stalled = StartFixture();
+        using var stalledInput = stalled.StandardInput;
+        try
+        {
+            await new ShareHostStartup(() =>
+            {
+                clock.Milliseconds += 30000;
+                return false;
+            }, () => { }, clock).WaitAsync(stalled, launched: true);
+            Check("stalled host timeout required", false);
+        }
+        catch (TimeoutException error)
+        {
+            Check("30 s timeout cleans up only the launched process", stalled.HasExited && !host.HasExited &&
+                error.Message.Contains("30 秒") && error.Message.Contains("已清理本次启动的宿主"));
+        }
+
+        int checksForExit = 0;
+        try
+        {
+            await new ShareHostStartup(() => false, () =>
+            {
+                if (++checksForExit == 2) throw new OperationCanceledException();
+            }, clock).WaitAsync(host, launched: true);
+            Check("desktop exit cancels pending startup", false);
+        }
+        catch (OperationCanceledException)
+        {
+            Check("desktop exit interrupts startup before timeout", checksForExit == 2 && !host.HasExited);
+        }
+
+        input.Close();
+        try
+        {
+            await new ShareHostStartup(() => false, () => { }, TimeProvider.System).WaitAsync(host, launched: true)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Check("early exit must fail", false);
+        }
+        catch (InvalidOperationException error)
+        {
+            Check("early exit preserves child status", host.ExitCode == 37 && error.Message.Contains("0x00000025"));
+        }
     }
 
     private static void TransferChecks()

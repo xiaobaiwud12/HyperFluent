@@ -42,6 +42,7 @@ internal sealed class ManagerRuntime
     internal event Action<string>? EventError;
     internal event Action<int>? HostExited;
     internal required Func<Task<bool>> AllowShare { get; init; }
+    internal required Action ThrowIfExiting { get; init; }
     internal bool Listening => OwnsHost && events != null;
     internal bool OwnsHost => ownedHost is { HasExited: false };
     internal Dictionary<string, string> Services { get; private set; } = [];
@@ -502,10 +503,12 @@ internal sealed class ManagerRuntime
             if (ManagedRuntime) throw new InvalidOperationException("未检测到原版安装，请在设置中重新选择运行方式。");
             if (!Running("XiaomiPCManager")) (await OpenAsync("--AutoRun=1")).Dispose();
         }
+        bool launched = false;
         if (!UseOfficialHost && !Running(ShareHost) && !Running("XiaomiPCManager"))
         {
             if (!await AllowShare())
                 throw new InvalidOperationException("尚未确认本版本的互联授权。");
+            ThrowIfExiting();
             if (HasPipe(SharePipe))
                 throw new InvalidOperationException("互联管道已被其他程序占用。");
             if (ManagedRuntime && Interconnect.Any(name => Services[name] != "running"))
@@ -513,10 +516,12 @@ internal sealed class ManagerRuntime
             CloseEvents();
             ownedHost?.Dispose();
             ownedHost = Launch(ShareHost, "--owner-pid", Environment.ProcessId.ToString());
+            launched = true;
             ownedHost.Exited += OnHostExit;
             ownedHost.EnableRaisingEvents = true;
         }
-        await WaitForPipeAsync(SharePipe, "互联宿主", ownedHost);
+        var startup = new ShareHostStartup(() => HasPipe(SharePipe), ThrowIfExiting, TimeProvider.System);
+        await startup.WaitAsync(launched || OwnsHost ? ownedHost : null, launched);
         if (OwnsHost && events == null)
         {
             int hostId = ownedHost!.Id;
