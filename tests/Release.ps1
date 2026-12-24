@@ -13,6 +13,26 @@ function Reject([string]$Reason, [scriptblock]$Operation) {
     throw "Gate accepted an invalid result: $Reason"
 }
 
+# Exercise the pure time calculation without invoking the guarded guest installer.
+$guestScript = Get-Command "$PSScriptRoot/windows/Guest.ps1"
+$deadlineFunction = $guestScript.ScriptBlock.Ast.Find({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-EvaluationDeadline'
+}, $false)
+. ([scriptblock]::Create($deadlineFunction.Extent.Text))
+$now = [DateTimeOffset]::FromUnixTimeSeconds(1800000000)
+$eval = @{ LicenseStatus=5; GracePeriodRemaining=0; EvaluationEndDate=[datetime]::FromFileTimeUtc(0) }
+$window = @{ start=1799999000; ready=1799999800; installDate=1799999500; until=1800000600 }
+Reject 'Missing evidence' { Get-EvaluationDeadline $eval $null 1799999500 $now }
+Reject 'install time' { Get-EvaluationDeadline $eval $window 1799998700 $now }
+if ((Get-EvaluationDeadline $eval $window 1799999500 $now) -ne 1800000600) { throw 'Approved time rejected' }
+$eval.EvaluationEndDate = $now.AddMinutes(2).UtcDateTime
+if ((Get-EvaluationDeadline $eval $window 1799999500 $now) -ne 1800000120) { throw 'Windows expiry ignored' }
+$eval.EvaluationEndDate = $now.AddMinutes(-1).UtcDateTime
+$eval.LicenseStatus = 1
+$eval.GracePeriodRemaining = 10
+Reject 'period ended' { Get-EvaluationDeadline $eval $window 1799999500 $now }
+
 $folder = [IO.Directory]::CreateTempSubdirectory('hf-release-')
 try {
     $version = '0.6.4'

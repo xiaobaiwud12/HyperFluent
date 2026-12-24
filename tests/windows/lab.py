@@ -35,6 +35,7 @@ def configure_guest(settings):
 def guest_script(name, settings):
     script = (HERE / name).read_text(encoding="utf-8")
     return (script.replace("__LAB_SERIAL__", settings.serial)
+            .replace("__LAB_BUILD__", settings.build)
             .replace("__LAB_VENDOR__", settings.vendor)
             .replace("__LAB_BOARD__", settings.board)
             .replace("__LAB_ROLE__", settings.role).encode("utf-8-sig"))
@@ -174,10 +175,25 @@ def launch(settings, target, discs):
                     process.kill()
                     process.wait()
     events = [json.loads(line) for line in (target / "events.log").read_text().splitlines()]
-    if not any(event.get("event") == "SHUTDOWN" and event["data"]["reason"] == "guest-shutdown"
-               for event in events):
-        raise RuntimeError("Missing guest shutdown")
-    return (target / "serial.log").read_text(encoding="ascii", errors="replace")
+    messages = (target / "serial.log").read_text(encoding="ascii", errors="replace")
+    check_shutdown(events, messages, settings.action)
+    return messages
+
+
+def check_shutdown(events, messages, action):
+    shutdowns = [e["data"]["reason"] for e in events if e.get("event") == "SHUTDOWN"]
+    if shutdowns != ["guest-shutdown"]:
+        raise RuntimeError("Expected one normal guest shutdown")
+    if action == "run":
+        lines = messages.splitlines()
+        requested = sum(line.startswith(("HF reboot requested", "HF pending removal, reboot requested",
+                                         "HF reboot before ")) for line in lines)
+        resets = [e["data"]["reason"] for e in events if e.get("event") == "RESET"]
+        if resets != ["guest-reset"] * requested or sum(s.startswith("HF BOOT ") for s in lines) != requested + 1:
+            raise RuntimeError("Unexpected guest restart or incomplete boot")
+        for line in lines:
+            if line.startswith("HF evaluation until ") and time.time() >= int(line.split()[-1]):
+                raise RuntimeError("Guest evaluation window ended during the test")
 
 
 def base_markers(messages):
@@ -186,6 +202,29 @@ def base_markers(messages):
 
 def base_record(settings):
     return {"build": settings.build, "baseKey": settings.base_key, "hardware": settings.hardware}
+
+
+def evaluation_window(base, settings):
+    # An overlay never starts a new evaluation. Use the original installation's QMP timeline.
+    path = base.parent / "evaluations" / (base.name + ".json")
+    if not path.exists():
+        return None
+    evidence = json.loads(path.read_text(encoding="utf-8-sig"))
+    end = evidence["until"]
+    source = (base.parent / evidence["source"]).resolve(strict=True)
+    if (evidence["approved"] is not True or evidence["base"] != base.name
+            or evidence["baseKey"] != settings.base_key or evidence["build"] != settings.build
+            or source.parent != base.parent or type(end) is not int):
+        raise ValueError("Invalid or unapproved lab evaluation")
+    events = [json.loads(line) for line in (source / "events.log").read_text().splitlines()]
+    check_shutdown(events, "", "prepare")
+    start = next(e["timestamp"]["seconds"] for e in events if "timestamp" in e)
+    ready = next(e["timestamp"]["seconds"] for e in events if e.get("event") == "SHUTDOWN")
+    installed = evidence["installDate"]
+    if (type(installed) is not int or not start < installed <= ready <= time.time() < end
+            or end > installed + 90 * 86400):
+        raise ValueError("Invalid or expired evaluation period")
+    return {"start": start, "ready": ready, "installDate": installed, "until": end}
 
 
 def check_base(settings):
@@ -201,6 +240,7 @@ def check_base(settings):
     for path in (base / "disk.qcow2", base / "vars.fd"):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty base file: {path}")
+    settings.evaluation = evaluation_window(base, settings)
     return base
 
 
@@ -220,6 +260,8 @@ def run_checks(settings, target):
         "Candidate.msi": packages / (prefix + ".msi"),
         "Candidate.zip": packages / (prefix + ".zip"),
     }
+    if settings.evaluation:
+        files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
     if settings.scenario in ("lifecycle", "update", "managed-upgrade"):
         files["Previous.msi"] = Path(settings.previous)
     if diagnostic:
