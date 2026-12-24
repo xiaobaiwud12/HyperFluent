@@ -4,6 +4,7 @@ if ([Environment]::OSVersion.Version.Build -eq 19044) {
     Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class LabInput {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr last, string className, string title);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, int extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(int handle);
     [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
@@ -11,6 +12,20 @@ public static class LabInput {
     [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr handle, uint flags);
 }
 '@
+}
+
+function Deployment-View($Window) {
+    if ($build -ne 19044) { return $Window }
+    # On 19044 the WinUI subtree is exposed on the input site, not its top-level HWND.
+    Wait-For 'deployment WinUI input site' {
+        $owner = [IntPtr]$Window.Current.NativeWindowHandle
+        $bridge = [LabInput]::FindWindowEx($owner,0,'Microsoft.UI.Content.DesktopChildSiteBridge',$null)
+        if (!$bridge.ToInt64()) { return }
+        $child = [LabInput]::FindWindowEx($bridge,0,'InputSiteWindowClass',$null)
+        if (!$child.ToInt64()) { return }
+        $view = [System.Windows.Automation.AutomationElement]::FromHandle($child)
+        if ($view.Current.ProcessId -eq $Window.Current.ProcessId -and [LabInput]::GetAncestor($child,2) -eq $owner) { $view }
+    }
 }
 
 function Click-Setup($Window, [int]$Left, [int]$Top) {
@@ -98,13 +113,15 @@ function Invoke-Control($Parent, [string]$Key, [switch]$ByName) {
 }
 
 function Wait-Step($Parent, [int]$Step) {
+    $startup = @{}
     Wait-For "setup step $Step" {
         if ($build -eq 26100 -and $Step -eq 6 -and $scenario -in 'takeover','takeover-upgrade','coexist','managed','managed-upgrade') {
             Decline-Prompt 'Let Windows and apps access your location?'
         }
+        if ($Step -eq 6 -and $scenario -in 'takeover','takeover-upgrade') { Watch-TakeoverHost $startup }
         $draft = (Get-ItemProperty -LiteralPath $prefs -Name SetupDraft -ErrorAction SilentlyContinue).SetupDraft
         if (!$draft -or ($draft | ConvertFrom-Json).Step -ne $Step) { return }
-        if ($build -eq 19044) { return $Parent.Current.IsEnabled }
+        if ($build -eq 19044 -and $Parent.Current.ClassName -eq 'WinUIDesktopWin32WindowClass') { return $Parent.Current.IsEnabled }
         $next = Find-Control $Parent 'SetupNext'
         $next -and $next.Current.IsEnabled
     } | Out-Null
