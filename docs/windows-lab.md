@@ -232,7 +232,7 @@ target.mkdir()
 | `lifecycle`、`update` | 还要 `--previous` |
 | `update` | 还要 `--fixture`（由 `Build-UpdateFixture.ps1` 生成） |
 | `managed`、`account`、`device`、`takeover`、`coexist` | 只在获得原厂条款授权后传 `--accept-xiaomi-terms`，并用 `--installer` 指定匹配 `--tier` 的本地原厂安装包 |
-| `coexist` | 另需 `--webview`，ZIP 根目录含 Microsoft 签名的 `msedgewebview2.exe`。原版客户端在来宾中确认隐私政策并启动互联宿主 |
+| `coexist` | 另需 `--webview`，ZIP 根目录含 Microsoft 签名的 `msedgewebview2.exe`。原版客户端在来宾中确认隐私政策并启动互联宿主。19044 在原版客户端的 Cross-device Clipboard 通知上点 Got it，向导第一步取得焦点后仍须检查前台和点击点 |
 | 可选 | `--redist`（VC++ 运行库安装包）、`--tier primary|compatible`、`--timeout`、`--accel`、`--cpu` |
 
 `--scenario` 可选 `lifecycle`（默认）、`clean`、`interrupt`、`pickers`、`managed`、`account`、`device`、`takeover`、`coexist`、`update`、`managed-upgrade`、`takeover-upgrade`。`device` 验证独立自启、OSD 单实例、初始无账号及后补账号。`account` 专测外部登记冲突、错误阶段、脱敏和恢复。
@@ -264,6 +264,8 @@ target.mkdir()
 旧程序首次完成向导后，等首页显示监听状态、已启用模块数与向导读回一致，再进入设置核对模式、正常退出（0）并重开。新客户端仍在配置提交、归属核对后立即关窗。升级后与重启后首次开窗前分别核对唯一 MSI 登记和偏好。核实新程序目录与 ZIP 全部文件、服务及驱动归属，再开主窗，核对唯一宿主路径、当前桌面 PID、管道、退出和卸载重启结果。八格都核对监听提示与设置页交互，19044 另核对主窗口可见且响应。缺证保留失败目录。
 
 19044 独立部署向导退出后可能出现 dist_service 的 SCM 7031 事件。全新场景仍在提交配置后立即关窗并要求退出 0。记录服务状态，只观察系统自身的恢复，六服务全部运行后再普通打开，超时阻断。此项验证服务就绪后的可用性，立即重开时若出现 5/6 服务仍须另记反例。独立升级重开旧版前还要再验 7 项服务、登记、驱动和运行时。
+
+单独排查立即重开时，保留第二个窗口并记录 PID。若首页提示 5/6，待系统自行恢复六服务后，在同窗依次进入「组件」、点顶部「刷新」及「启动互联」。核对服务 PID、启动方式和路径，检查宿主归属、首页监听、设置及退出码。避免点击会修改服务的「启用互联服务」。直接启动成功时记录未触发此分支。
 
 接管升级重启后按原厂设置可能自动启动管家。仅在临时来宾、当前会话、原厂路径和唯一进程匹配、参数为 --AutoRun=1、无主窗和互联宿主时结束这个后台进程，随后仍检查完全没有竞争进程。保留原厂启动设置、登记、服务和驱动。
 
