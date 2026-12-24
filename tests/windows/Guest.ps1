@@ -144,6 +144,12 @@ function Install-VcRuntime {
 if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
     Install-VcRuntime
 }
+if ($scenario -eq 'recovery-064') {
+    . "$PSScriptRoot\Recovery064.ps1"
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
 if ($scenario -in 'pickers','update') {
     if ($scenario -eq 'pickers') { . "$PSScriptRoot\Pickers.ps1" }
     else { . "$PSScriptRoot\Update.ps1" }

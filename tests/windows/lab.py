@@ -264,7 +264,7 @@ def run_checks(settings, target):
     }
     if settings.evaluation:
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
-    if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade"):
+    if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
         files["Previous.msi"] = Path(settings.previous)
     if diagnostic:
         manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
@@ -272,9 +272,17 @@ def run_checks(settings, target):
         source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
                   f"run={manifest['sourceRunId']} attempt={manifest['sourceAttempt']}")
         files["Source.txt"] = source.encode("ascii")
+    if settings.scenario in ("update", "recovery-064"):
+        files["Update.ps1"] = guest_script("Update.ps1", settings)
     if settings.scenario == "update":
         files["Offline.dll"] = Path(settings.fixture)
-        files["Update.ps1"] = b"\xef\xbb\xbf" + (HERE / "Update.ps1").read_bytes()
+    if settings.scenario == "recovery-064":
+        if not diagnostic or settings.base_key != "11" or settings.version != "0.6.4" or settings.fixture:
+            raise ValueError("Recovery requires a diagnostic-only 0.6.4 standard Win11 guest without a fixture")
+        files["Recovery064.ps1"] = guest_script("Recovery064.ps1", settings)
+        for label, directory in zip(("Review", "Mixed"), settings.old_builds, strict=True):
+            for ext in (".msi", ".zip"):
+                files[label + ext] = Path(directory) / (prefix + ext)
     settings.runtime = None
     if settings.installer:
         files["Xiaomi.exe"] = Path(settings.installer)
@@ -313,6 +321,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--packages")
     parser.add_argument("--previous")
+    parser.add_argument("--old-builds", nargs=2, metavar=("REVIEW", "MIXED"))
     parser.add_argument("--fixture")
     parser.add_argument("--installer")
     parser.add_argument("--tier", choices=["primary", "compatible"], default="primary")
@@ -322,9 +331,11 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=[
         "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
-        "coexist", "update", "managed-upgrade", "takeover-upgrade",
+        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064",
     ], default="lifecycle")
     settings = parser.parse_args()
+    if settings.scenario == "recovery-064" and settings.action != "run":
+        parser.error("Recovery is a run-only diagnostic")
     if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
         if settings.tier != "primary" or settings.fixture or (settings.version == "0.6.4" and not settings.redist):
             parser.error("Deployment upgrade requires primary, no fixture and the baseline prerequisites")
@@ -338,8 +349,11 @@ def main():
         parser.error("prepare and run require --name")
     if settings.action == "run":
         required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
-        if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade"):
+        if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
             required["--previous"] = settings.previous
+        if settings.scenario == "recovery-064":
+            required["--old-builds"] = settings.old_builds
+            required["--redist"] = settings.redist
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
         if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade",
