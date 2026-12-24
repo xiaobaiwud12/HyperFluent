@@ -369,6 +369,7 @@ if ($scenario -in 'managed','account','device') {
     }
     if ($scenario -eq 'managed' -and $runtime -eq '6.0.2.47') {
         Configure-Deployment '独立部署' $managed
+        if ($build -eq 19044) { Wait-ManagedServicesAfterExit }
         $app = Start-DeploymentDesktop '独立部署' $managed $version
         Close-DeploymentDesktop $app
     }

@@ -26,6 +26,21 @@ function Assert-ManagedDeployment {
     }
 }
 
+function Wait-ManagedServicesAfterExit {
+    # On 19044 dist_service can exit with the host. Observe SCM recovery without starting it.
+    $distName = (Get-Service dist_service).DisplayName
+    $pending = Get-Service -Name $serviceNames | Where-Object Status -ne Running
+    foreach ($service in $pending) { Write-Stage "after desktop exit $($service.Name) $($service.Status)" }
+    Wait-For 'six interconnect services running before reopening' {
+        @(Get-Service -Name $serviceNames | Where-Object Status -eq Running).Count -eq $serviceNames.Count
+    } | Out-Null
+    Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031;
+        StartTime=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime} -ErrorAction SilentlyContinue |
+        Where-Object { $_.Properties[0].Value -eq $distName } |
+        ForEach-Object { Write-Stage "dist_service event 7031 at $($_.TimeCreated.ToString('HH:mm:ss.fff'))" }
+    Write-Stage 'ok six services running before reopening'
+}
+
 function Open-DeploymentSettings($Window, [string]$Mode, [string]$Expected, [int]$Enabled = -1) {
     Wait-For 'desktop listening' { Find-Control $Window '独立互联已启动，正在监听设备和传输请求。' -ByName } | Out-Null
     Require ((Find-Control $Window Nav) -and !(Find-Control $Window SetupNext)) 'normal launch without setup'
@@ -171,13 +186,7 @@ function Test-DeploymentUpgrade {
             if (!$takeover) { Assert-ManagedDeployment }
             Configure-Deployment $mode $root -PreviousVersion $baseline
             if (!$takeover -and $build -eq 19044) {
-                # The previous client reads service status once at launch. Check all seven
-                # again after the wizard exits, including any SCM recovery of dist_service.
-                $distName = (Get-Service dist_service).DisplayName
-                Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031;
-                    StartTime=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime} -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Properties[0].Value -eq $distName } |
-                    ForEach-Object { Write-Stage "previous dist_service event 7031 at $($_.TimeCreated.ToString('HH:mm:ss.fff'))" }
+                Wait-ManagedServicesAfterExit
                 Assert-ManagedDeployment
             }
             $previous = Start-DeploymentDesktop $mode $root $baseline
