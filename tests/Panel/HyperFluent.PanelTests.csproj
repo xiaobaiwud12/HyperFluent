@@ -13,6 +13,7 @@
     <Compile Include="..\..\desktop\DeviceEntry.cs" Link="Product\DeviceEntry.cs" />
     <Compile Include="..\..\desktop\CollaborationAction.cs" Link="Product\CollaborationAction.cs" />
     <Compile Include="..\..\desktop\CollaborationState.cs" Link="Product\CollaborationState.cs" />
+    <Compile Include="..\..\desktop\ShareHostStartup.cs" Link="Product\ShareHostStartup.cs" />
     <Compile Include="..\..\desktop\FileArt.cs" Link="Product\FileArt.cs" />
     <Compile Include="..\..\desktop\TransferUpdate.cs" Link="Product\TransferUpdate.cs" />
     <PackageReference Include="System.Management" Version="10.0.13" />

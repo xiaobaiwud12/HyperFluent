@@ -32,7 +32,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(bool uninstalling = false)
     {
-        manager = new ManagerRuntime { AllowShare = AllowShare };
+        manager = new ManagerRuntime { AllowShare = AllowShare, ThrowIfExiting = ThrowIfExiting };
         pluginCatalog = new HardwarePluginCatalog();
         xiaomiModes = new XiaomiModes(manager);
         hardware = [xiaomiModes, new PanelBrightness(), .. pluginCatalog.Load()];

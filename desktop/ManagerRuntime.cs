@@ -40,8 +40,9 @@ internal sealed class ManagerRuntime
     internal event Action<JsonElement>? Received;
     internal event Action? ListeningStarted;
     internal event Action<string>? EventError;
-    internal event Action<int>? HostExited;
+    internal event Action<int, bool>? HostExited;
     internal required Func<Task<bool>> AllowShare { get; init; }
+    internal required Action ThrowIfExiting { get; init; }
     internal bool Listening => OwnsHost && events != null;
     internal bool OwnsHost => ownedHost is { HasExited: false };
     internal Dictionary<string, string> Services { get; private set; } = [];
@@ -502,21 +503,31 @@ internal sealed class ManagerRuntime
             if (ManagedRuntime) throw new InvalidOperationException("未检测到原版安装，请在设置中重新选择运行方式。");
             if (!Running("XiaomiPCManager")) (await OpenAsync("--AutoRun=1")).Dispose();
         }
+        var startup = new ShareHostStartup(() => HasPipe(SharePipe), ThrowIfExiting, TimeProvider.System);
         if (!UseOfficialHost && !Running(ShareHost) && !Running("XiaomiPCManager"))
         {
             if (!await AllowShare())
                 throw new InvalidOperationException("尚未确认本版本的互联授权。");
+            ThrowIfExiting();
             if (HasPipe(SharePipe))
                 throw new InvalidOperationException("互联管道已被其他程序占用。");
             if (ManagedRuntime && Interconnect.Any(name => Services[name] != "running"))
                 throw new InvalidOperationException("请在「组件」中启用互联服务。");
             CloseEvents();
             ownedHost?.Dispose();
-            ownedHost = Launch(ShareHost, "--owner-pid", Environment.ProcessId.ToString());
-            ownedHost.Exited += OnHostExit;
-            ownedHost.EnableRaisingEvents = true;
+            var host = Launch(ShareHost, "--owner-pid", Environment.ProcessId.ToString());
+            ownedHost = host;
+            try { await startup.WaitForLaunchAsync(host, (code, ready) => HostExited?.Invoke(code, ready)); }
+            catch (OperationCanceledException)
+            {
+                // On desktop exit the host follows --owner-pid. Maintenance must not
+                // send system.shutdown to a pipe that hasn't become ready.
+                host.Dispose();
+                ownedHost = null;
+                throw;
+            }
         }
-        await WaitForPipeAsync(SharePipe, "互联宿主", ownedHost);
+        else await startup.WaitForExistingAsync(OwnsHost ? ownedHost : null);
         if (OwnsHost && events == null)
         {
             int hostId = ownedHost!.Id;
@@ -602,8 +613,6 @@ internal sealed class ManagerRuntime
         events?.Dispose();
         events = null;
     }
-
-    private void OnHostExit(object? sender, EventArgs args) => HostExited?.Invoke(((Process)sender!).ExitCode);
 
     internal async Task StopShareAsync()
     {
