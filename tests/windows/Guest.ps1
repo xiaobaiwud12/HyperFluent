@@ -5,7 +5,10 @@ if ($env:COMPUTERNAME -ne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber
     throw 'Requires a disposable elevated HyperFluent guest'
 }
 
-function Write-Stage([string]$Label) { $Serial.WriteLine("HF $Label") }
+function Write-Stage([string]$Label) {
+    if ($Label.StartsWith('PASS ') -and (Test-Path "$PSScriptRoot\Source.txt")) { $Label = "DIAGNOSTIC $Label" }
+    $Serial.WriteLine("HF $Label")
+}
 function Get-EvaluationDeadline($License, $Window, [long]$Installed, [DateTimeOffset]$Now) {
     if ($Installed -le 0 -or $Installed -gt $Now.ToUnixTimeSeconds() -or
         ($Window -and ($Installed -ne $Window.installDate -or $Installed -lt $Window.start -or $Installed -gt $Window.ready))) {
@@ -172,13 +175,15 @@ if ($scenario -eq 'interrupt') {
     shutdown.exe /s /t 0
     return
 }
-if ($scenario -eq 'managed-upgrade') {
-    . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
-    . "$PSScriptRoot\ManagedUpgrade.ps1"
-    Test-ManagedUpgrade
-    return
-}
-if ($scenario -in 'managed','account','device','takeover','coexist') {
+if ($scenario -in 'managed','account','device','takeover','coexist','managed-upgrade','takeover-upgrade') {
+    . "$PSScriptRoot\Payload.ps1"
+    . "$PSScriptRoot\Deployment.ps1"
+    if (Test-Path "$PSScriptRoot\Source.txt") { Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw) }
+    if ($scenario -in 'managed-upgrade','takeover-upgrade') {
+        . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
+        Test-DeploymentUpgrade
+        return
+    }
     . "$PSScriptRoot\Runtime.ps1"
     if ($script:msiCode -eq 3010) {
         [IO.File]::WriteAllText($phase,"$version-$scenario")

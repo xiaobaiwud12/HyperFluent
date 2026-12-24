@@ -221,7 +221,11 @@ try {
         $prefix = Get-LabPrefix $manifest $phase $tag $publication
         $cases = @(Get-LabCases $phase)
         $upgrades = @($cases | Where-Object upgrade | ForEach-Object key)
-        if (Compare-Object @('10-lifecycle','11-lifecycle','11-update') $upgrades -CaseSensitive) {
+        $expectedUpgrades = @(
+            '10-lifecycle','10-managed-upgrade','10-takeover-upgrade',
+            '11-lifecycle','11-update','11-managed-upgrade','11-takeover-upgrade'
+        )
+        if (Compare-Object $expectedUpgrades $upgrades -CaseSensitive) {
             throw "Wrong upgrade matrix: $phase"
         }
         $guests = foreach ($test in $cases) {
@@ -243,10 +247,12 @@ try {
             }
             $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
             if ($test.upgrade) {
-                $expected = if ($test.key -eq '11-update') {
-                    '--previous previous.msi --fixture offline.dll --redist VcRedist.exe'
-                } else {
-                    '--previous previous.msi --redist VcRedist.exe'
+                $expected = switch ($test.key) {
+                    '11-update' { '--previous previous.msi --fixture offline.dll --redist VcRedist.exe' }
+                    { $_ -in '10-managed-upgrade','10-takeover-upgrade','11-managed-upgrade','11-takeover-upgrade' } {
+                        '--previous previous.msi --redist VcRedist.exe --installer primary.exe --tier primary --accept-xiaomi-terms'
+                    }
+                    default { '--previous previous.msi --redist VcRedist.exe' }
                 }
                 if (($inputs -join ' ') -cne $expected) { throw "Wrong upgrade inputs: $phase $($test.key)" }
             } elseif ($test.key -ne '10-managed' -and $inputs -contains '--redist') {
@@ -266,8 +272,8 @@ try {
                 $receipt.runtime = $test.runtime
             }
             $expectedBase = switch ($test.key) {
-                { $_ -in '10-takeover','10-coexist' } { '10-oem' }
-                { $_ -in '11-takeover','11-coexist' } { '11-oem' }
+                { $_ -in '10-takeover','10-coexist','10-takeover-upgrade' } { '10-oem' }
+                { $_ -in '11-takeover','11-coexist','11-takeover-upgrade' } { '11-oem' }
                 '11-device' { '11-device' }
                 default { $test.os }
             }
@@ -294,12 +300,12 @@ try {
             @{key=$test.key; baseKey=$receipt.guest.baseKey; name=$receipt.guest.name; receipt=$line
                 runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
         }
-        $expectedCount = if ($phase -eq 'candidate') { 17 } else { 3 }
+        $expectedCount = if ($phase -eq 'candidate') { 21 } else { 7 }
         if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
         $record = @{
             schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; version=$version
             sourceAttempt=$attempt; completedAt=$created; createdAt=$created
-            phase=$phase; tag=$tag; guests=$guests; upstream=if ($phase -eq 'candidate') { $catalog.version }
+            phase=$phase; tag=$tag; guests=$guests; upstream=if ($phase -eq 'candidate') { $catalog.version } else { @('6.0.2.47') }
             assets=$manifest.assets; baseline=$baseline.tag_name; baselineDigest=$baseline.digest
             releaseId=$publication.releaseId; verificationRunId=$publication.verificationRunId; verificationAttempt=$publication.verificationAttempt
         } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
@@ -342,6 +348,19 @@ try {
         $record.baselineDigest='e' * 64
         Reject 'upgrade baseline' $check
         $record.baselineDigest=$baseline.digest
+        foreach ($key in $expectedUpgrades | Where-Object { $_ -like '*-upgrade' }) {
+            $deployment = $record.guests | Where-Object key -ceq $key
+            if ($deployment.runtime -cne '6.0.2.47') { throw "Expected primary runtime: $key" }
+            foreach ($field in 'runtime','previous','receipt') {
+                $original = $deployment.$field
+                $deployment.$field = 'wrong'
+                Reject "Invalid guest result: $key" $check
+                $deployment.$field = $original
+            }
+            $record.guests = @($guests | Where-Object key -cne $key)
+            Reject 'Windows acceptance matrix incomplete' $check
+            $record.guests = $guests
+        }
         if ($phase -eq 'candidate') {
             $primary = $record.guests | Where-Object key -ceq '10-managed-primary'
             $compatible = $record.guests | Where-Object key -ceq '10-managed'
@@ -356,6 +375,9 @@ try {
             Reject 'Upstream installer checks incomplete' $check
             $record.upstream=$catalog.version
         } else {
+            $record.upstream = @()
+            Reject 'Upstream installer checks incomplete' $check
+            $record.upstream = @('6.0.2.47')
             foreach ($field in 'releaseId','verificationRunId','verificationAttempt') {
                 $record.$field = 99
                 Reject 'Publication identity changed' $check
@@ -385,9 +407,9 @@ try {
         $options = @{Lab=$lab; Packages=$packages; Manifest="$packages/release-manifest.json"; Baseline=$previous; Tag=$tag; AcceptXiaomiTerms=$true}
         $preRun = { & $runner @options -Phase candidate -BaseKey '11' }
         $verified = @(& $preRun 6>&1 | Where-Object { "$_" -like 'Verified *' })
-        if ($verified.Count -ne 7 -or ($checked -join ',') -cne 'ordinary,6.0.2.47') { throw 'Wrong Win11 pre-run scope' }
+        if ($verified.Count -ne 8 -or ($checked -join ',') -cne 'ordinary,6.0.2.47') { throw 'Wrong Win11 pre-run scope' }
         if (Test-Path "$lab/candidate.json") { throw 'Pre-run wrote an acceptance summary' }
-        Write-Host 'PASS candidate pre-run: 7 verified ordinary Win11 receipts'
+        Write-Host 'PASS candidate pre-run: 8 verified ordinary Win11 receipts'
         Reject 'only available for candidate' { & $runner @options -Phase published -BaseKey '11' }
         Reject 'No candidate cases' { & $runner @options -Phase candidate -BaseKey '11-clean' }
         Reject 'BaseKey' { & $runner @options -Phase candidate -BaseKey '' }

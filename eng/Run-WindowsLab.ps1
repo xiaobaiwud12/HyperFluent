@@ -30,7 +30,10 @@ $packagesPath = (Get-Item -LiteralPath $Packages).FullName
 $build = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 $commit = git -C "$PSScriptRoot/.." rev-parse HEAD
 & "$PSScriptRoot/Verify-ReleaseAssets.ps1" $packagesPath $Manifest $build.version $build.sourceRunId $commit $build.sourceAttempt
-if ($Phase -eq 'candidate' -and !$AcceptXiaomiTerms) { throw 'Review the Xiaomi terms before running the official installer in the guest' }
+if (!$AcceptXiaomiTerms) { throw 'Review the Xiaomi terms before running the official installer in the guest' }
+if ($build.version -ceq '0.6.4' -and ($Baseline.tag_name -cne 'v0.6.3' -or $Baseline.version -cne '0.6.3')) {
+    throw 'Expected the original v0.6.3 upgrade baseline'
+}
 $settings = Get-Content -LiteralPath "$root/inputs.json" -Raw | ConvertFrom-Json
 $previous = Get-Item -LiteralPath (Join-Path $settings.baselines $Baseline.name)
 if ((Get-FileHash -LiteralPath $previous.FullName).Hash.ToLowerInvariant() -cne $Baseline.digest) { throw 'Wrong stable MSI' }
@@ -47,12 +50,10 @@ try {
     }
     $inputsByVersion = $settings.installers
     $upstream = @()
-    if ($Phase -eq 'candidate') {
-        foreach ($profile in Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json) {
-            if ($preRun -and $profile.version -cnotin $cases.runtime) { continue }
-            pwsh -NoProfile -File "$PSScriptRoot/Check-Upstream.ps1" -Installer $inputsByVersion.($profile.version) -Version $profile.version
-            $upstream += $profile.version
-        }
+    foreach ($profile in Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json) {
+        if ($profile.version -cnotin $cases.runtime) { continue }
+        pwsh -NoProfile -File "$PSScriptRoot/Check-Upstream.ps1" -Installer $inputsByVersion.($profile.version) -Version $profile.version
+        $upstream += $profile.version
     }
     if ($cases.scenario -contains 'update' -and !(Test-Path -LiteralPath $fixture)) {
         & "$windows/Build-UpdateFixture.ps1" -Previous $Baseline.version -Output $fixture

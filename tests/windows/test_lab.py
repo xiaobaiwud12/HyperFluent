@@ -128,7 +128,7 @@ class LabRoles(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.check_shutdown(events, log, "run")
 
-    def test_managed_upgrade_is_diagnostic_only(self):
+    def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")
         self.write_base("26100", "HF BASE READY 26100")
@@ -152,12 +152,29 @@ class LabRoles(unittest.TestCase):
             self.assertEqual(files["Xiaomi.exe"], Path(settings.installer))
             self.assertEqual(files["VcRedist.exe"], Path(settings.redist))
             self.assertEqual(files["Runtime.txt"], b"6.0.2.47")
-            self.assertIn("ManagedUpgrade.ps1", files)
+            self.assertIn("Deployment.ps1", files)
             self.assertNotIn("Offline.dll", files)
             launch.return_value = "HF PASS managed-upgrade 0.6.4 26100\n"
             with self.assertRaises(RuntimeError):
                 lab.run_checks(settings, target)
             receipt.assert_not_called()
+            for scenario in ("managed-upgrade", "takeover-upgrade"):
+                settings.scenario = scenario
+                lab.configure_guest(settings)
+                self.assertEqual(settings.base_key, "11-oem" if scenario == "takeover-upgrade" else "11")
+                self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+                launch.return_value = f"HF PASS {scenario} 0.6.4 26100\n"
+                formal = self.base / scenario
+                formal.mkdir()
+                lab.run_checks(settings, formal)
+                files = disc.call_args.args[2]
+                self.assertNotIn("Source.txt", files)
+                self.assertNotIn("Offline.dll", files)
+                self.assertEqual(files["Previous.msi"], Path(settings.previous))
+                self.assertEqual(files["Xiaomi.exe"], Path(settings.installer))
+                self.assertEqual(files["VcRedist.exe"], Path(settings.redist))
+                receipt.assert_called_once()
+                receipt.reset_mock()
 
 
 if __name__ == "__main__":

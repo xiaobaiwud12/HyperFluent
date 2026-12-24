@@ -120,7 +120,12 @@ function Official-State {
         Sort-Object DeviceID | ForEach-Object { "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)" })
     Write-Stage "official services=$($services.Count) drivers=$($drivers.Count)"
     Require ($services.Count -ge $serviceNames.Count -and $drivers.Count -gt 0) 'original services and drivers registered'
-    ($services + $drivers) -join "`n"
+    $records = foreach ($client in 'MiService','XiaomiPCManager') {
+        $entry = Get-ItemProperty "$clients\$client"
+        Require ($entry.InstallPath -and !$entry.HyperFluentManaged) "original $client registration"
+        "$client|$($entry.InstallPath)|$($entry.AppId)"
+    }
+    ($services + $drivers + $records) -join "`n"
 }
 
 function Start-OfficialClient {
@@ -150,7 +155,7 @@ function Start-OfficialClient {
     return $hostProcess[0]
 }
 
-function Test-Official {
+function Install-Official {
     $board = Get-CimInstance Win32_BaseBoard
     Require ([bool]$board.Product) 'virtual motherboard reported'
     $source = "$lab\XiaomiPCManager_$runtime.exe"
@@ -165,18 +170,34 @@ function Test-Official {
             ForEach-Object { Write-Stage "setup fault $($_.Properties[3].Value) $($_.Properties[6].Value)" }
     }
     Require ($setup.ExitCode -eq 0 -and (Test-Path "$official\XiaomiPCManager.exe")) 'official installation'
+}
+
+function Assert-OfficialRuntime {
     Require ((Core @('verify',$official)).runtime -eq $runtime) 'signed official runtime'
     $external = @((Core @('services','status')) | Where-Object { $_.name -in $serviceNames -and $_.state -eq 'external' })
     Require ($external.Count -eq $serviceNames.Count) 'official services not owned'
-    $before = Official-State
-    $accountFile = "$env:APPDATA\MI\MiSmartShare\clipboard_file\1234567890123.bmp"
+}
+
+$accountFile = "$env:APPDATA\MI\MiSmartShare\clipboard_file\1234567890123.bmp"
+
+function New-AccountFile {
     Require (!(Test-Path $accountFile)) 'no prior account data in guest'
     [IO.Directory]::CreateDirectory((Split-Path $accountFile)) | Out-Null
     [IO.File]::WriteAllText($accountFile,'preserve')
-    $mode = if ($scenario -eq 'takeover') { '接管互联' } else { '与原版共存' }
+}
+
+function Configure-Deployment([string]$Mode, [string]$Root) {
+    $coexist = $scenario -eq 'coexist'
+    Require (!(Test-Path $prefs)) 'no prior setup or consent'
     if ($build -eq 19044) { Decline-Prompt 'Networks' }
     Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'original client and interconnect host initially closed'
-    if ($scenario -eq 'coexist') { $originalHost = Start-OfficialClient }
+    if ($coexist) { $originalHost = Start-OfficialClient }
+    else {
+        # Only appearance and close policy are test inputs. The wizard commits mode and consent.
+        New-Item -Path $prefs | Out-Null
+        Set-ItemProperty $prefs Theme 2 -Type DWord
+        Set-ItemProperty $prefs KeepRunning 0 -Type DWord
+    }
     Write-Stage "official processes: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
     $desktop = Start-Process $exe -PassThru
     $window = App-Window $desktop
@@ -189,17 +210,17 @@ function Test-Official {
         $button = Wait-For 'coexist option' { Find-Control $window '保留原版入口（高级）' -ByName }
         $button.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     }
-    Wait-For 'official mode selected' { ((Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json).Mode -eq $mode } | Out-Null
+    Wait-For 'deployment mode selected' { ((Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json).Mode -eq $mode } | Out-Null
     foreach ($step in 2,3,4,5) {
         Invoke-Control $window SetupNext
         Wait-Step $window $step
     }
     Write-Stage "before verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
-    if ($scenario -eq 'takeover') {
-        Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'takeover ready without competing client or host'
+    if (!$coexist) {
+        Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'deployment ready without competing client or host'
     }
     Invoke-Control $window SetupNext
-    if ($scenario -eq 'takeover') { Invoke-Control $window '确认开启' -ByName }
+    if (!$coexist) { Invoke-Control $window '确认开启' -ByName }
     try { Wait-Step $window 6 }
     catch {
         Write-Stage "after verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
@@ -215,19 +236,26 @@ function Test-Official {
     $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
     Require ($null -ne $draft.Selection) "module selection read back, enabled=$($draft.Selection.Count)"
     Invoke-Control $window SetupNext
-    Wait-For 'official setup commit' {
+    Wait-For 'deployment setup commit' {
         $record = Get-ItemProperty -LiteralPath $prefs
         $record.SetupMode -eq $mode -and $record.RuntimeVersion -eq $runtime -and !$record.SetupDraft
     } | Out-Null
-    Write-Stage 'ok official mode committed'
+    Write-Stage 'ok deployment mode committed'
     $active = @(Get-CimInstance Win32_Process -Filter "Name='MiSmartShareHost.exe'")
-    Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$official\MiSmartShare\MiSmartShareHost.exe") 'single active official host executable'
+    Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$Root\MiSmartShare\MiSmartShareHost.exe") 'single active host executable'
     if ($scenario -eq 'coexist') {
         Require (!$originalHost.HasExited -and $originalHost.Id -eq $active[0].ProcessId) 'coexist retained original interconnect host'
     } else {
-        Require ($active[0].CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)") 'takeover host owned by desktop'
+        Require ($active[0].CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)") 'host owned by desktop'
     }
     Require ([bool](Get-Process XiaomiPCManager -ErrorAction SilentlyContinue) -eq ($scenario -eq 'coexist')) 'expected original client ownership'
+    if (!$coexist) {
+        Assert-DeploymentPreferences $Mode
+        Close-DeploymentDesktop $desktop
+    }
+}
+
+function Remove-OfficialDesktop([string]$Before) {
     $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     Set-ItemProperty $startup HyperFluent ('"' + $exe + '" --background')
     Install-Msi Candidate /x
@@ -246,10 +274,15 @@ if (Test-Path $phase) {
 }
 Assert-Clean
 [IO.File]::WriteAllText($sentinel,'preserve')
-Install-Msi Candidate
-Assert-Installed
 Require (!(Test-Path $managed) -and !(Test-Path $official)) 'no existing runtime'
 Require (!(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'no previous interconnect services'
+if ($scenario -eq 'takeover') { Install-Official }
+Install-Msi Candidate
+Assert-Installed
+if ($scenario -eq 'takeover' -or ($scenario -eq 'managed' -and $runtime -eq '6.0.2.47')) {
+    Assert-Product Candidate $version
+    Assert-Payload
+}
 Require ((Core @('inspect',$original)).runtime -eq $runtime) "signed source $runtime"
 if ($scenario -in 'managed','account','device') {
     if (Test-Path "$PSScriptRoot\VcRedist.exe") {
@@ -290,6 +323,11 @@ if ($scenario -in 'managed','account','device') {
         Require ((Get-Service MiService).Status -eq 'Running') 'MiService started'
         Require ((Core @('clients','status')).state -eq 'registered') 'managed account and manager client records'
     }
+    if ($scenario -eq 'managed' -and $runtime -eq '6.0.2.47') {
+        Configure-Deployment '独立部署' $managed
+        $app = Start-DeploymentDesktop '独立部署' $managed $version
+        Close-DeploymentDesktop $app
+    }
     Require (!(Test-Path -LiteralPath $cache)) 'uninstall source absent'
     Install-Msi Candidate /x 1603
     Assert-Installed
@@ -300,4 +338,16 @@ if ($scenario -in 'managed','account','device') {
     Install-Msi Candidate /x @(0,3010)
     if ($script:msiCode -eq 0) { Assert-Removed }
 }
-else { Test-Official }
+else {
+    if ($scenario -eq 'coexist') { Install-Official }
+    Assert-OfficialRuntime
+    $before = Official-State
+    New-AccountFile
+    if ($scenario -eq 'coexist') { Configure-Deployment '与原版共存' $official }
+    else {
+        Configure-Deployment '接管互联' $official
+        $app = Start-DeploymentDesktop '接管互联' $official $version
+        Close-DeploymentDesktop $app
+    }
+    Remove-OfficialDesktop $before
+}
