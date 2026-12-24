@@ -15,6 +15,7 @@ internal static class Program
         PlacementChecks();
         PadConnectionChecks();
         DeviceSessionChecks();
+        PadEventChecks();
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
@@ -230,6 +231,99 @@ internal static class Program
             CollaborationAction.Target(new[] { phone }, "smartDesktop", device => false, null)?.Id == "one");
         Check("ambiguous targets are not guessed",
             CollaborationAction.Target(new[] { phone, otherPhone }, "smartDesktop", device => false, null) == null);
+    }
+
+    private static void PadEventChecks()
+    {
+        const string prefix = "smartshare.padshare.event.";
+        var pad = Device("""{"deviceId":"pad","devId":"old","idhash":"hash","deviceType":2,"features":["padShare","padMirror"]}""");
+        var changed = Device("""{"deviceId":"new","idHash":"HASH","deviceType":2}""");
+        var state = new CollaborationState();
+        void Start(string command, int? mode = null)
+        {
+            state.Remember(pad.Id, pad.Aliases);
+            state.Pending[pad.Id] = new("test", command, Task.CompletedTask, mode);
+        }
+        CollaborationState.PadUpdate? Event(string name, object data) =>
+            state.ApplyPadEvent(prefix + name, JsonSerializer.SerializeToElement(data), [changed]);
+
+        Start("padshare.coop.dropToPad", 1);
+        Check("new device id resolves to pending pad", state.Pending.ContainsKey(state.Key(changed)));
+        Event("coop.exceptionToast", new { deviceId = "other", exception = 6 });
+        Event("share.shareModeExit", new { deviceId = "pad" });
+        Event("*", new { deviceId = "pad", method = "unrelated", position = 1 });
+        Event("*", new { deviceId = "other", idhash = "hash", exception = 6 });
+        Event("*", new { id = "pad", exception = 6 });
+        Event("*", new { deviceId = "pad", projectStatus = 0, position = 1 });
+        Event("coop.cloneModeOn", new { deviceId = "pad" });
+        Event("*", new { deviceId = "pad", projectStatus = 0, exception = 1 });
+        Event("coop.exceptionToast", new { deviceId = "pad", projectStatus = 0, exception = 1 });
+        Event("coop.castExit", new { deviceId = "pad", projectStatus = 0 });
+        Check("other device, mouse and ambiguous events leave cast pending", state.Pending.ContainsKey("pad") && state.Screens.Count == 0);
+        var failed = Event("*", new { devId = "OLD", exception = 6 });
+        Check("wildcard cast timeout releases idle guard and retains mode for hint", failed is { Mode: 1, Mouse: false } && !state.Busy);
+        Check("all pad actions available after error",
+            CollaborationAction.Available(pad, state.Screens.GetValueOrDefault("pad"), state.SharedMouse.Contains("pad"),
+                state.Pending.GetValueOrDefault("pad").Command, null).Count() == 3);
+
+        Start("padshare.coop.dropToPad", 1);
+        Event("coop.startDrop", new { deviceId = "pad", projectStatus = 1 });
+        Event("coop.exceptionToast", new { deviceId = "pad", exception = 1, projectStatus = 1 });
+        Check("observed projectStatus=1 failure finishes before command reply", !state.Busy);
+        Start("padshare.coop.dropToPad", 1);
+        Event("*", new { deviceId = "pad", exception = 6, position = 1 });
+        Check("exception cannot be mistaken for position success", !state.Busy);
+        Start("padshare.coop.dropToPad", 1);
+        Event("*", new { idHash = "hash", position = 1 });
+        Check("legacy position callback acknowledges extension", state.Screens["pad"] == "屏幕扩展" && state.Pending.Count == 0);
+        Event("*", new { method = prefix + "coop.exceptionToast", deviceId = "new", exception = "6" });
+        Check("initialization timeout clears an already reported screen", !state.Busy);
+        Event("coop.castExit", new { deviceId = "pad" });
+        Check("duplicate exit stays idle", !state.Busy);
+        Event("coop.extendModeOn", new { deviceId = "new" });
+        Event("*", new { deviceId = "new", exception = 1, projectStatus = 1 });
+        Check("same-mode failure releases active extension", !state.Busy);
+        Start("padshare.coop.dropToPad", 0);
+        Event("coop.exceptionToast", new { deviceId = "pad", exception = 1, projectStatus = 0 });
+        Check("observed projectStatus=0 failure releases mirror", !state.Busy);
+
+        Start("padshare.coop.dropToPad", 0);
+        Event("coop.exceptionToast", new { deviceId = "pad", exception = 14 });
+        Event("*", new { deviceId = "pad", exception = 17 });
+        Event("*", new { deviceId = "pad", method = prefix + "share.exceptionToast", exception = 6 });
+        Event("*", new { deviceId = "pad", method = prefix + "dragdrop.failed", exception = 1 });
+        Check("file transfer error does not cancel cast", state.Pending.ContainsKey("pad"));
+        Event("coop.cloneModeOn", new { idhash = "hash" });
+        Event("*", new { deviceId = "new", method = prefix + "share.shareModeOn" });
+        Check("wildcard mouse and mirror coexist", state.SharedMouse.Contains("pad") && state.Screens["pad"] == "屏幕镜像");
+        Event("*", new { deviceId = "pad", exception = 11 });
+        Check("ambiguous raw disconnect preserves both sessions", state.SharedMouse.Contains("pad") && state.Screens.ContainsKey("pad"));
+        Start("padshare.coop.castExit");
+        Event("*", new { deviceId = "pad", exception = 6 });
+        Check("possible mouse drag failure preserves cast exit", state.Pending.ContainsKey("pad") && state.Screens.ContainsKey("pad"));
+        Event("coop.dropModeChanged", new { devId = "old", projectStatus = 1 });
+        Check("late active mode does not acknowledge exit", state.Pending.ContainsKey("pad"));
+        Event("coop.dropModeChanged", new { devId = "old", projectStatus = 2 });
+        Check("cast exit preserves independent mouse session", state.Pending.Count == 0 && state.Screens.Count == 0 && state.SharedMouse.Contains("pad"));
+        Start("padshare.share.exit");
+        Event("*", new { idHash = "hash", exception = 6 });
+        Event("share.exceptionToast", new { idHash = "hash", exception = 6 });
+        Check("mouse error 6 is a file error", state.Pending.ContainsKey("pad") && state.SharedMouse.Contains("pad"));
+        Event("*", new { method = prefix + "share.shareModeExit", idHash = "hash" });
+        Check("wildcard mouse exit releases guard", !state.Busy);
+        Start("padshare.share.start");
+        Event("*", new { deviceId = "pad", projectStatus = 1, exception = 1 });
+        Check("cast failure does not acknowledge mouse start", state.Pending.ContainsKey("pad"));
+        Event("*", new { deviceId = "pad", exception = 8 });
+        Check("raw mouse timeout releases guard", !state.Busy);
+
+        Start("padshare.coop.dropToPad", 1);
+        state.ApplyPadEvent(prefix + "coop.castExit", JsonSerializer.SerializeToElement(new { devId = "old" }), []);
+        Check("exit still matches after catalog disappears", !state.Busy);
+        state.Screens["phone"] = "妙享桌面";
+        state.Pending["phone"] = new("phone", "desktop.close", Task.CompletedTask, null);
+        Event("coop.castExit", new { deviceId = "phone" });
+        Check("unrelated desktop is retained", state.Screens.ContainsKey("phone") && state.Pending.ContainsKey("phone"));
     }
 
     private static DeviceEntry Device(string json)
