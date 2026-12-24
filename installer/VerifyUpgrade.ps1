@@ -34,14 +34,14 @@ try {
     if (!$rules['WIX_UPGRADE_DETECTED'] -or !$rules['WIX_DOWNGRADE_DETECTED']) {
         throw 'MSI 缺少 WiX 升级或降级检测属性'
     }
-    # MigrateFeatures (1) + VersionMaxInclusive (512). A blank Remove means all features.
+    $migrateIncludingSameVersion = 1 -bor 512
     $upgrade = $rules['WIX_UPGRADE_DETECTED']
-    if ($upgrade.StringData(2) -or $upgrade.StringData(3) -cne $Version -or $upgrade.IntegerData(5) -ne 513 -or $upgrade.StringData(6)) {
+    if ($upgrade.StringData(2) -or $upgrade.StringData(3) -cne $Version -or $upgrade.IntegerData(5) -ne $migrateIncludingSameVersion -or $upgrade.StringData(6)) {
         throw 'MSI 必须完整替换低版本及同版本的相关产品'
     }
-    # OnlyDetect (2), with an exclusive lower bound.
+    $detectOnly = 2
     $downgrade = $rules['WIX_DOWNGRADE_DETECTED']
-    if ($downgrade.StringData(2) -cne $Version -or $downgrade.StringData(3) -or $downgrade.IntegerData(5) -ne 2 -or
+    if ($downgrade.StringData(2) -cne $Version -or $downgrade.StringData(3) -or $downgrade.IntegerData(5) -ne $detectOnly -or
         !(Read-MsiRows "SELECT Description FROM LaunchCondition WHERE Condition = 'NOT WIX_DOWNGRADE_DETECTED'")) {
         throw 'MSI 必须阻止覆盖更高版本'
     }
