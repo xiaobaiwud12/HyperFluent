@@ -177,6 +177,20 @@ public sealed partial class MainWindow
         quickBody.Padding = selection == null ? new Thickness(12) : new Thickness(12, 6, 12, 10);
         quickBody.Spacing = selection == null ? 8 : 6;
         quickScroll.ChangeView(null, 0, null, true);
+        if (panel)
+        {
+            var loading = Execute(() => LoadQuickPage(page));
+            // Bound the wait for the first layout if hardware or device discovery is slow.
+            if (!loading.IsCompleted && !current.AppWindow.IsVisible)
+                await Task.WhenAny(loading, Task.Delay(250));
+            if (current == quickWindow && !ExitPending && quickFiles == null && !current.AppWindow.IsVisible)
+            {
+                if (loading.IsCompleted || quickDevices.Children.Count != 0) FitQuickHome(current);
+                ActivateQuickWindow();
+            }
+            await loading;
+            return;
+        }
         if (selection == null)
         {
             ActivateQuickWindow();
@@ -285,6 +299,7 @@ public sealed partial class MainWindow
     private async Task LoadQuickPage(string page, string? device = null, string deviceParent = "devices")
     {
         var window = quickWindow!;
+        bool opening = page == "home" && !window.AppWindow.IsVisible;
         quickPage = page;
         quickTiles.Clear();
         if (page != "earphone") selectedEarphone = null;
@@ -357,11 +372,17 @@ public sealed partial class MainWindow
         if (page is "home" or "devices" or "device")
         {
             if (page != "home") quickBody.Children.Add(quickDevices);
+            else if (!window.AppWindow.IsVisible && lastDevices is { } devices)
+            {
+                DisplayQuickDevices(DeviceEntry.Merge(devices, pinnedDevices), DevicesHint.Text);
+                FitQuickHome(window);
+                ActivateQuickWindow();
+            }
             await LoadDevices();
             if (avatar != null && quickWindow == window)
             {
                 if (profile == null) _ = LoadRunningProfile(avatar);
-                FitQuickHome(window);
+                if (!opening) FitQuickHome(window);
             }
             return;
         }
