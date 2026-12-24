@@ -35,19 +35,19 @@
 }
 ```
 
-`baselines` 目录须含 `HyperFluent-0.6.3-win-x64.msi`，摘要必须与最新正式版一致。候选使用以下五张盘，公开复验仅用两张普通盘。制备、预检和运行须使用同一组 `--accel`、`--cpu` 参数。
+`baselines` 目录须含 `HyperFluent-0.6.3-win-x64.msi`，摘要必须与最新正式版一致。候选使用以下五张盘，公开复验使用两张普通盘及两张 OEM 盘。制备、预检和运行须使用同一组 `--accel`、`--cpu` 参数。
 
 | `bases` 键 | 场景 | 主板与网卡 | 精确 BIOS 标识 |
 |---|---|---|---|
 | `10`、`11` | 其余普通场景 | `QEMU / HF-Board`，无网卡 | `HyperFluentDisposable` |
-| `10-oem`、`11-oem` | 同一系统的 `takeover`、`coexist` 共用 | `Xiaomi / TM2420`，受限 e1000 | `HyperFluentDisposable` |
+| `10-oem`、`11-oem` | 同一系统的 `takeover`、`takeover-upgrade`、`coexist` 共用 | `Xiaomi / TM2420`，受限 e1000 | `HyperFluentDisposable` |
 | `11-device` | `device` | `Xiaomi / TM2420`，受限 e1000 | `HyperFluent/Disposable` |
 
 独立复验记录授权、OS 完整版本、WebView2 版本、前台遮挡、宿主归属与模块回读。
 
 ### 发行负责人操作
 
-`eng/Run-WindowsLab.ps1` 接收 `-Phase candidate|published -Lab <绝对路径> -Packages <资产目录> -Manifest <清单> -Baseline <对象> -Tag <标签> -Output <收据路径>`。它校验本地提交及资产，串行运行场景，按需构建上一版号的离线测试 DLL。候选阶段额外传 `-AcceptXiaomiTerms`，公开阶段传对应的 `-Verification`。普通单例运行留作排障。以下总入口由发行负责人在授权后使用，会写受保护的验收变量并触发 RC。
+`eng/Run-WindowsLab.ps1` 接收 `-Phase candidate|published -Lab <绝对路径> -Packages <资产目录> -Manifest <清单> -Baseline <对象> -Tag <标签> -Output <收据路径>`。它校验本地提交及资产，串行运行场景，按需构建上一版号的离线测试 DLL。两个阶段均传 `-AcceptXiaomiTerms`，公开阶段另传对应的 `-Verification`。普通单例运行留作排障。以下总入口由发行负责人在授权后使用，会写受保护的验收变量并触发 RC。
 
 ```powershell
 # 在干净、已冻结且与远端一致的 main，使用已登录的 gh
@@ -57,8 +57,8 @@ $Lab = (Get-Item -LiteralPath $env:HF_WINDOWS_LAB).FullName
 
 | 阶段 | 必需场景与证据 |
 |---|---|
-| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win10 增加 `10-managed-primary`，Win11 另跑 `device`、`account`、`pickers`、`update`，共 17 例（7 + 10） |
-| `published` | 公开取回同一对资产，校验发布身份、摘要和稳定渠道。Win10、Win11 各跑 `lifecycle`，Win11 加 `update`，共 3 例。`lifecycle` 实装基线 MSI 再升级、重启和卸载。`update` 在来宾中以本地传输夹具驱动 WinUI，验证 ZIP、MSI 与偏好保留 |
+| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win10 增加 `10-managed-primary`，Win11 另跑 `device`、`account`、`pickers`、`update`，两系统各加独立、接管直升，共 21 例（9 + 12） |
+| `published` | 公开取回同一对资产，校验发布身份、摘要和稳定渠道。Win10、Win11 各跑 `lifecycle`，Win11 加 `update`，两系统还须复跑独立、接管直升并重新检查主维护原包，共 7 例。`lifecycle` 实装基线 MSI 再升级、重启和卸载。`update` 在来宾中以本地传输夹具驱动 WinUI，验证 ZIP、MSI 与偏好保留 |
 
 Win10 的两个独立部署用例从同一张 `10` 普通盘分别新建覆盖层，均使用 `--scenario managed`。`10-managed` 使用 `--tier compatible`（6.0.0.39）和 `--redist`，先验证缺少 VC++ 时无半部署。`10-managed-primary` 使用 `--tier primary`（6.0.2.47），直接验证原包自带的运行库。其他原包场景也采用主维护版。每份收据须匹配用例名、原包版本和同一冻结构建的两份资产。
 
@@ -81,7 +81,7 @@ $baseline = Get-UpgradeBaseline $repo '0.6.4'
     -Manifest $manifest -Baseline $baseline -Tag $tag -AcceptXiaomiTerms
 ```
 
-`11` 只预检 Win11 普通盘，核对本组原包并运行 7 例，含原版 0.6.3 直升。预跑仅保存原目录下的单例收据，不写汇总或发行环境变量，不触发发布。所有盘就绪后由发行负责人执行总入口，重新预检五个角色、核验双原包和每份收据，补跑缺项。候选仍须集齐 17 例，公开复验另需 3 例。
+`11` 只预检 Win11 普通盘，核对本组原包并运行 8 例，含原版 0.6.3 直升。预跑仅保存原目录下的单例收据，不写汇总或发行环境变量，不触发发布。所有盘就绪后由发行负责人执行总入口，重新预检五个角色、核验双原包和每份收据，补跑缺项。候选仍须集齐 21 例，公开复验另需 7 例。
 
 ### 失效与恢复
 
@@ -93,7 +93,7 @@ $baseline = Get-UpgradeBaseline $repo '0.6.4'
 - **RC 已公开**时只走复验。若公开后远端验证未完成，选择 `Publish and verify` 工作流的 `verify-candidate` 通道，指定相同版本及 RC 序号；该通道仅有读取权限，核准已存在标签及原候选证据。若远端验证已成功，直接用对应的工作流运行 ID 恢复本地公开复验。下例只填写已核准的验证运行 ID，不是构建运行 ID。
 
 ```powershell
-./eng/Invoke-Release.ps1 -Version 0.6.4 -RcNumber 1 -Lab $Lab -VerifyRunId $verifiedRunId
+./eng/Invoke-Release.ps1 -Version 0.6.4 -RcNumber 1 -Lab $Lab -AcceptXiaomiTerms -VerifyRunId $verifiedRunId
 ```
 
 若公开内容与候选不一致，停止晋升并保留现场。新候选另用序号，保持原标签、历史资产和正式渠道。签名接入及回退见[工程验收](engineering.md)。
@@ -161,7 +161,7 @@ try {
 
 | 路径 | 事实 | 判断 |
 |---|---|---|
-| `base10/ready` | 内容为 `19044`，磁盘约 8.7 GB | 普通盘制备标识匹配。实测 19044.1288 来宾宽限期为零，功能验收阻断 |
+| `base10/ready` | 内容为 `19044`，磁盘约 8.7 GB | 普通盘制备标识匹配。实测 19044.1288 来宾宽限期为零，需另核评估时段 |
 | `base11iot/ready` | 旧标识 `26100`，磁盘约 10.2 GB | 获许可的普通差分盘可在原配置启动。改变硬件后的 OEM 场景仍缺有效条件 |
 | `base11/` | 没有 `ready`；`disk.qcow2` 仅 393216 字节；存在 `stop` 文件 | 不是完整基础盘，不能直接作为 `--base`。 |
 | `candidate-*/` | 本次核对为 0.6.4；MSI 约 94 MB，ZIP 约 115 MB；部分目录含 `layout/` 或解包目录 | 构建产物，不是原厂安装源；按实际版本重新生成。 |
@@ -182,7 +182,7 @@ try {
 1. 用 `check` 同样的规则预检。`ready` 的构建号、角色键、硬件参数必须匹配，`serial.log` 必须恰有一条符合本次角色的制备标识，`disk.qcow2` 和 `vars.fd` 必须存在且非空。缺项或冲突会在制盘和启动前阻断。
 2. 生成 `test.iso`（卷标 `HFTEST`），放入 `Guest.ps1`、`Ui.ps1`、`Runtime.ps1`、`Pickers.ps1`、`Version.txt`、`Scenario.txt` 和候选 MSI/ZIP，按场景追加 `Previous.msi`、`Offline.dll`、`Update.ps1`、`Xiaomi.exe`、`Runtime.txt`、`VcRedist.exe`、`WebView.zip`。
 3. 用 `qemu-img create -f qcow2 -F qcow2 -b <base>/disk.qcow2 ...` 创建覆盖盘，并复制基础盘的 `vars.fd`。
-4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志。验收场景要求末行 `HF PASS <scenario> <version> <build>`，单独诊断 `managed-upgrade` 使用 `HF DIAGNOSTIC PASS` 前缀。两者均要求 QEMU 事件中有 `guest-shutdown`。
+4. 以只读 CD-ROM 挂载 `test.iso`，启动来宾并收集 COM1 串口日志。验收场景要求末行 `HF PASS <scenario> <version> <build>`，单独诊断 `diag-*` 使用 `HF DIAGNOSTIC PASS` 前缀。两者均要求 QEMU 事件中有 `guest-shutdown`。
 5. 仅验收场景生成 `acceptance-receipt.json`。成功且指定 `--discard` 时删除 `test.iso` 和覆盖盘 `disk.qcow2`，保留日志、截图、`vars.fd` 和已有收据。
 
 ### 复用已有基础盘
@@ -235,9 +235,9 @@ target.mkdir()
 | `coexist` | 另需 `--webview`，ZIP 根目录含 Microsoft 签名的 `msedgewebview2.exe`。原版客户端在来宾中确认隐私政策并启动互联宿主 |
 | 可选 | `--redist`（VC++ 运行库安装包）、`--tier primary|compatible`、`--timeout`、`--accel`、`--cpu` |
 
-`--scenario` 可选 `lifecycle`（默认）、`clean`、`interrupt`、`pickers`、`managed`、`account`、`device`、`takeover`、`coexist`、`update`。`device` 验证独立自启、OSD 单实例、初始无账号及后补账号。`account` 专测外部登记冲突、错误阶段、脱敏和恢复。
+`--scenario` 可选 `lifecycle`（默认）、`clean`、`interrupt`、`pickers`、`managed`、`account`、`device`、`takeover`、`coexist`、`update`、`managed-upgrade`、`takeover-upgrade`。`device` 验证独立自启、OSD 单实例、初始无账号及后补账号。`account` 专测外部登记冲突、错误阶段、脱敏和恢复。
 
-0.6.3 基线 MSI 的 `PrepareInstall` 依赖 `VCRUNTIME140.dll`。候选与公开复验都给 `10-lifecycle`、`11-lifecycle`、`11-update` 传入 `--redist`，来宾先安装微软 VC++ v14 x64 运行库，再安装旧版。单独复验这些用例时也要传入该参数。若旧版报 1723 / 1157，先核对 `Previous.msi`、运行库及 `PrepareInstall` 日志。
+0.6.3 基线 MSI 的 `PrepareInstall` 依赖 `VCRUNTIME140.dll`。候选与公开复验都给两种部署直升及 `10-lifecycle`、`11-lifecycle`、`11-update` 传入 `--redist`，来宾先安装微软 VC++ v14 x64 运行库，再安装旧版。单独复验这些用例时也要传入该参数。若旧版报 1723 / 1157，先核对 `Previous.msi`、运行库及 `PrepareInstall` 日志。
 
 两阶段的 `lifecycle` 均从已核验的原版 MSI 安装并运行旧程序，升级到 0.6.4 时要求读到 0.6.3。原程序完成中断恢复和仅本地配置，在运行中升级并重启。先核对模式、主题、无向导草稿及原有 SendTo，再无参数启动已安装的主程序。
 
@@ -248,16 +248,29 @@ target.mkdir()
 
 `clean` 和 6.0.2.47 的 `managed` 使用原始系统环境。仅 `10-managed` 的 6.0.0.39 在独立部署时传入 `--redist`，来宾先验证缺依赖会中止且无半部署，再安装运行库并继续。
 
+### 部署验收八格
+
+| 构建 | 全新独立 | 全新接管 | 独立升级 | 接管升级 |
+|---|---|---|---|---|
+| 19044 | 10-managed-primary | 10-takeover | 10-managed-upgrade | 10-takeover-upgrade |
+| 26100 | 11-managed | 11-takeover | 11-managed-upgrade | 11-takeover-upgrade |
+
+八格使用 6.0.2.47。全新独立由本次 MSI 核心从签名原包部署六服务和三组驱动，桌面向导复用实际运行时并提交配置。全新接管先装原厂再首次安装 HyperFluent。另保留 Win10 兼容包、缺包拒绝及补包清理。
+
+升级两阶段都用原始 0.6.3 MSI 和 VC++，加主维护原包与原厂条款确认。独立升级含账号服务和三组驱动。26100 用旧核心部署，19044 的旧核心依赖系统 tar，单独从本次 ZIP 取核心到实验目录预置真实运行时，记作“辅助制备后旧版复用”。旧安装目录保持原件。接管使用原厂实际安装，校验服务、驱动及登记。旧桌面亲自完成向导、同意互联、回读模块、进入主窗，之后退出并重开，运行中直接覆盖。只有主题和关闭策略预先设置，不写入完成配置或账号登录状态。
+
+升级后与重启后首次开窗前分别核对唯一 MSI 登记和偏好。核实新程序目录与 ZIP 全部文件、服务及驱动归属，再开主窗，核对唯一宿主路径、当前桌面 PID、管道、退出和卸载重启结果。26100 还要求监听提示与设置页交互，19044 需窗口可见且响应、真实配置提交和宿主归属。缺证保留失败目录。
+
 ### 可选诊断：Win11 已部署运行时直升
 
-`managed-upgrade` 仅用于 Win11 26100 普通盘，独立于 17+3 放行矩阵。发行负责人在冻结主工作树复核 CI 来源，沿用上文的 `$Lab`、`$packages`、`$baseline`、`$runId`、`$attempt`。`$DiagRoot` 指向单独审阅过的干净诊断检出绝对路径。
+`managed-upgrade` 的独立诊断入口使用 Win11 26100 普通盘，与正式用例共用真实向导，诊断结果单列。发行负责人在冻结主工作树复核 CI 来源，沿用上文的 `$Lab`、`$packages`、`$baseline`、`$runId`、`$attempt`。`$DiagRoot` 指向单独审阅过的干净诊断检出绝对路径。
 
 ```powershell
 & "$DiagRoot/tests/windows/Run-ManagedUpgrade.ps1" -Lab $Lab -Packages $packages -Baseline $baseline `
     -ProductCommit (git rev-parse HEAD) -RunId $runId -Attempt $attempt -AcceptXiaomiTerms
 ```
 
-入口核对原版 0.6.3 MSI 摘要和 0.6.4 CI 双资产。来宾先装 VC 和原版 MSI，用旧核心核验 6.0.2.47 签名并执行 `setup --account` 和三组驱动部署，将六项互联服务设为自动。已完成独立部署的模式、运行时版本、主题和关闭偏好由夹具写入，旧程序内确认互联授权。首跑向导和真实账号登录均不在覆盖范围内。
+入口核对原版 0.6.3 MSI 摘要和 0.6.4 CI 双资产。来宾先装 VC 和原版 MSI，用旧核心核验 6.0.2.47 签名并执行 `setup --account` 和三组驱动部署，将六项互联服务设为自动。主题和退出策略作为输入，由旧版真实向导完成配置，不登录账号。
 
 旧版重启后核对托管目录、两项客户端登记、六项互联服务、账号服务和三组驱动。旧桌面及其互联宿主运行中直接安装 CI MSI。再次重启，在启动桌面前复核部署与偏好，普通启动后验证宿主归属和设置页当前模式。正常退出、卸载、重启后检查清理及用户文件保护。`diag-managed-upgrade-<run>-<attempt>/serial.log` 分别记录脚本 SHA、产品 SHA 和 CI 来源。只写新诊断目录，保留失败现场，无候选或发布收据。
 
@@ -313,7 +326,7 @@ target.mkdir()
 补充前提：
 
 - 媒体必须能安装出对应 build，并且镜像索引 1 是你要测试的 edition；`prepare` 只会在安装后检查 build，不会在安装前检查 edition 或许可。
-- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 在该配置下缺少安装记录。复用前在一次性覆盖层核对实际 edition、build 及许可。已验证 26100.1742 普通盘的离线许可有效。19044.1288 和 26100.1742 的 OEM 配置仍需有效许可。
+- Windows 11 的启动命令没有 TPM，也没有启用 Secure Boot。消费版 Windows 11 在该配置下缺少安装记录。复用前在一次性覆盖层核对实际 edition、build 及许可。每个角色各自核实临时评估的使用范围和时段。
 - 原厂运行时由 `compatibility/runtimes.json` 和 `--tier` 选择。原包只存放在私有实验室中。
 - 没有快照命令；复用机制是“基础盘 + qcow2 覆盖盘”。每次运行都是新的覆盖盘，不要直接在基础盘上做会改变状态的实验。
 - 超时是整次启动的 2400 秒默认值，不是每个阶段的超时；UI 等待另有多个内部上限（默认 45 秒、窗口 90 秒、诊断 120 秒等）。

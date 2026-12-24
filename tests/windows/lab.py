@@ -15,7 +15,7 @@ DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
 
 def configure_guest(settings):
     settings.build = "19044" if settings.os == "10" else "26100"
-    settings.role = {"takeover": "oem", "coexist": "oem", "device": "device"}.get(settings.scenario, "standard")
+    settings.role = {"takeover": "oem", "takeover-upgrade": "oem", "coexist": "oem", "device": "device"}.get(settings.scenario, "standard")
     oem = settings.role != "standard"
     settings.base_key = f"{settings.os}-{settings.role}" if oem else settings.os
     # The device service needs the separator. Each boot task accepts exactly one ID.
@@ -246,13 +246,15 @@ def check_base(settings):
 
 def run_checks(settings, target):
     base = check_base(settings)
-    diagnostic = settings.scenario == "managed-upgrade"
+    diagnostic = target.name.startswith("diag-")
     build = settings.build
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
     files = {
         "Guest.ps1": guest_script("Guest.ps1", settings),
         "Ui.ps1": b"\xef\xbb\xbf" + (HERE / "Ui.ps1").read_bytes(),
+        "Deployment.ps1": guest_script("Deployment.ps1", settings),
+        "Payload.ps1": guest_script("Payload.ps1", settings),
         "Runtime.ps1": b"\xef\xbb\xbf" + (HERE / "Runtime.ps1").read_bytes(),
         "Pickers.ps1": b"\xef\xbb\xbf" + (HERE / "Pickers.ps1").read_bytes(),
         "Version.txt": settings.version.encode("ascii"),
@@ -262,10 +264,9 @@ def run_checks(settings, target):
     }
     if settings.evaluation:
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
-    if settings.scenario in ("lifecycle", "update", "managed-upgrade"):
+    if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade"):
         files["Previous.msi"] = Path(settings.previous)
     if diagnostic:
-        files["ManagedUpgrade.ps1"] = b"\xef\xbb\xbf" + (HERE / "ManagedUpgrade.ps1").read_bytes()
         manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
         script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
         source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
@@ -321,14 +322,12 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=[
         "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
-        "coexist", "update", "managed-upgrade",
+        "coexist", "update", "managed-upgrade", "takeover-upgrade",
     ], default="lifecycle")
     settings = parser.parse_args()
-    if settings.scenario == "managed-upgrade":
-        if (settings.action != "run" or settings.os != "11" or settings.tier != "primary"
-                or settings.version != "0.6.4" or not settings.redist or settings.fixture
-                or not settings.name or not Path(settings.name).name.startswith("diag-")):
-            parser.error("managed-upgrade requires a diag- name, run 11, primary, 0.6.4, --redist and no fixture")
+    if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
+        if settings.tier != "primary" or settings.fixture or (settings.version == "0.6.4" and not settings.redist):
+            parser.error("Deployment upgrade requires primary, no fixture and the baseline prerequisites")
     configure_guest(settings)
     if settings.action == "check":
         if not settings.base:
@@ -339,11 +338,12 @@ def main():
         parser.error("prepare and run require --name")
     if settings.action == "run":
         required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
-        if settings.scenario in ("lifecycle", "update", "managed-upgrade"):
+        if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade"):
             required["--previous"] = settings.previous
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
-        if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade"):
+        if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade",
+                                 "takeover-upgrade"):
             required["--installer"] = settings.installer
             required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
         if settings.scenario == "coexist":

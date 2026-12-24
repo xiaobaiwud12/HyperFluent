@@ -1,0 +1,180 @@
+function Assert-DeploymentPreferences([string]$Mode) {
+    $current = Get-ItemProperty -LiteralPath $prefs
+    Require ($current.SetupMode -ceq $Mode -and $current.RuntimeVersion -ceq $runtime -and
+        $current.ShareConsent -ceq $runtime) 'deployment mode, runtime and consent retained'
+    Require ($current.Theme -eq 2 -and $current.KeepRunning -eq 0 -and
+        $current.PSObject.Properties.Name -notcontains 'SetupDraft') 'theme and exit preference retained without setup draft'
+}
+
+function Assert-ManagedDeployment {
+    Require ((Core @('verify',$managed)).runtime -ceq $runtime) "verified managed runtime $runtime"
+    Require ((Core @('clients','status')).state -ceq 'registered') 'managed account and manager records'
+    foreach ($group in $groups) {
+        $state = (Core @($group,'status')).state
+        Require ($state -ceq 'installed') "$group state=$state"
+    }
+    # Observe automatic startup before the desktop can start or repair anything.
+    $expected = $serviceNames + 'MiService'
+    Wait-For 'six interconnect services and MiService running' {
+        @(Get-Service -Name $expected | Where-Object Status -eq Running).Count -eq $expected.Count
+    } 180 | Out-Null
+    $services = Core @('services','status')
+    foreach ($name in $expected) {
+        $item = @($services | Where-Object name -eq $name)
+        Require ($item.Count -eq 1 -and $item[0].startType -eq 2 -and $item[0].state -ceq 'running') `
+            "owned automatic $name state=$($item.state) startType=$($item.startType)"
+    }
+}
+
+function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected) {
+    Assert-DeploymentPreferences $Mode
+    Require (!(Get-Process XiaomiPCManager,MiSmartShareHost,HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'no competing process'
+    $desktop = Start-Process $exe -PassThru
+    $window = App-Window $desktop
+    Require ($desktop.Path -eq $exe -and $desktop.MainModule.FileVersionInfo.ProductVersion.Split('+')[0] -ceq $Expected) "normal launch $Expected"
+    Wait-For 'interconnect host pipe' {
+        if ($build -eq 26100) { Decline-Prompt 'Let Windows and apps access your location?' }
+        [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1'
+    } 120 | Out-Null
+    if ($build -eq 26100) {
+        Require ((Find-Control $window Nav) -and !(Find-Control $window SetupNext)) 'normal launch without setup'
+        Wait-For 'desktop listening' { Find-Control $window '独立互联已启动，正在监听设备和传输请求。' -ByName } | Out-Null
+        $settings = Wait-For 'settings' { Find-Control $window Settings -ByName }
+        $selection = $settings.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selection.Select()
+        Wait-For 'interactive deployment settings' {
+            $button = Find-Control $window ConfigureButton
+            $selection.Current.IsSelected -and $button -and $button.Current.IsEnabled -and
+                !$button.Current.IsOffscreen -and $button.Current.HelpText -ceq "当前：$Mode"
+        } | Out-Null
+        Write-Stage "ok $Expected deployment settings opened"
+    } else {
+        Wait-For 'responsive deployment window' {
+            $desktop.Refresh()
+            $desktop.MainWindowHandle.ToInt64() -eq $window.Current.NativeWindowHandle -and
+                $window.Current.IsEnabled -and !$window.Current.IsOffscreen -and $desktop.Responding
+        } | Out-Null
+    }
+    Assert-DeploymentPreferences $Mode
+    $active = @(Get-CimInstance Win32_Process -Filter "Name='MiSmartShareHost.exe'")
+    Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$Root\MiSmartShare\MiSmartShareHost.exe" -and
+        $active[0].CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)" -and
+        !$desktop.HasExited -and !(Get-Process XiaomiPCManager -ErrorAction SilentlyContinue)) "live host owned by desktop pid=$($desktop.Id)"
+    return $desktop
+}
+
+function Close-DeploymentDesktop($Desktop) {
+    Require ($Desktop.CloseMainWindow() -and $Desktop.WaitForExit(20000) -and $Desktop.ExitCode -eq 0) 'normal desktop exit'
+    Wait-For 'owned host released' { !(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue) } | Out-Null
+}
+
+function Install-ManagedBaseline {
+    Require (!(Test-Path $cache)) 'no existing cached installer'
+    [IO.Directory]::CreateDirectory((Split-Path $cache)) | Out-Null
+    Copy-Item -LiteralPath $original -Destination $cache
+    $setup = @('setup',$cache,'--account') + $groups
+    if ($build -eq 19044 -and $baseline -eq '0.6.3') {
+        # The old core relies on system tar. Only use the signed-off ZIP core for provisioning.
+        Write-Stage 'assisted provisioning with candidate ZIP core; original 0.6.3 will verify and reuse'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead("$PSScriptRoot\Candidate.zip")
+        try {
+            $entry = $zip.GetEntry("HyperFluent-$version-win-x64/hyperfluent-core.exe")
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,"$lab\provision.exe")
+        } finally { $zip.Dispose() }
+        & {
+            $core = "$lab\provision.exe"
+            Core $setup -AllowSetupRestart
+        }
+    } else {
+        Write-Stage "native $baseline setup"
+        Core $setup -AllowSetupRestart
+    }
+    Core (@('services','automatic') + $serviceNames)
+}
+
+function Test-DeploymentUpgrade {
+    $takeover = $scenario -eq 'takeover-upgrade'
+    $mode = if ($takeover) { '接管互联' } else { '独立部署' }
+    $root = if ($takeover) { $official } else { $managed }
+    $groups = 'pad-drivers','cast-drivers','camera-drivers'
+    $state = "$lab\original.txt"
+    $step = if (Test-Path $phase) { Get-Content $phase -Raw } else { 'install' }
+    Write-Stage "deployment step $step"
+    if ($step -eq 'install') {
+        Assert-Clean
+        Require (!(Test-Path $managed) -and !(Test-Path $official) -and
+            !(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'no existing runtime or services'
+        [IO.File]::WriteAllText($sentinel,'preserve')
+        if (Test-Path "$PSScriptRoot\VcRedist.exe") { Install-VcRuntime }
+        if ($takeover) { Install-Official }
+        Install-Msi Previous
+        $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
+        Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
+        Assert-Product Previous $baseline
+        $source = Core @('inspect',$original)
+        Require ($source.core -ceq $baseline -and $source.runtime -ceq $runtime) "original core and signed source $runtime"
+        New-AccountFile
+        if ($takeover) {
+            Assert-OfficialRuntime
+            [IO.File]::WriteAllText($state,(Official-State))
+            $step = 'upgrade'
+        } else {
+            Install-ManagedBaseline
+        }
+    }
+    switch -Exact ($step) {
+        'install' { $next = 'upgrade' }
+        'upgrade' {
+            $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
+            Assert-Product Previous $baseline
+            if (!$takeover) { Assert-ManagedDeployment }
+            Configure-Deployment $mode $root
+            $previous = Start-DeploymentDesktop $mode $root $baseline
+            Install-Msi Candidate
+            Require ($previous.HasExited) 'upgrade closed the running old desktop'
+            Assert-Installed
+            Assert-Product Candidate $version
+            Assert-DeploymentPreferences $mode
+            Require ((Get-Content $accountFile -Raw) -ceq 'preserve') 'account data retained'
+            $next = 'verify'
+        }
+        'verify' {
+            Assert-Installed
+            Assert-Product Candidate $version
+            Assert-Payload
+            Assert-DeploymentPreferences $mode
+            if ($takeover) {
+                Assert-OfficialRuntime
+                $before = [IO.File]::ReadAllText($state)
+                Require ((Official-State) -ceq $before -and !(Test-Path $managed)) 'original deployment retained'
+            } else {
+                $source = Core @('inspect',$cache)
+                Require ($source.core -ceq $version -and $source.runtime -ceq $runtime) 'upgraded core and retained installer'
+                Assert-ManagedDeployment
+            }
+            $desktop = Start-DeploymentDesktop $mode $root $version
+            Close-DeploymentDesktop $desktop
+            Assert-DeploymentPreferences $mode
+            if ($takeover) { Remove-OfficialDesktop $before }
+            else { Install-Msi Candidate /x @(0,3010) }
+            $next = 'removed'
+        }
+        'removed' {
+            if ($takeover) {
+                Assert-Clean
+                Require ((Official-State) -ceq [IO.File]::ReadAllText($state) -and
+                    (Test-Path "$official\XiaomiPCManager.exe") -and !(Test-Path $managed)) 'original installation retained after reboot'
+            } else { Assert-Removed }
+            Require ((Get-Content $sentinel -Raw) -ceq 'preserve' -and
+                (Get-Content $accountFile -Raw) -ceq 'preserve') 'user and account files preserved'
+            Write-Stage "PASS $scenario $version $build"
+            shutdown.exe /s /t 0
+            return
+        }
+        default { throw "Unknown deployment checkpoint: $step" }
+    }
+    [IO.File]::WriteAllText($phase,$next)
+    Write-Stage "reboot before $next"
+    shutdown.exe /r /t 0
+}

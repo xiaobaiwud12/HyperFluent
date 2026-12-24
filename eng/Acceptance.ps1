@@ -7,22 +7,23 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
             'clean','interrupt','lifecycle','managed','takeover','coexist'
             if ($os -eq '10') { 'managed-primary' } else { 'device','account','pickers','update' }
         }
+        $cases = @($cases) + @('managed-upgrade','takeover-upgrade')
         foreach ($case in $cases) {
             $key = "$os-$case"
             $scenario = if ($case -eq 'managed-primary') { 'managed' } else { $case }
             $tier = if ($key -eq '10-managed') { 'compatible' }
-                elseif ($scenario -in 'managed','account','device','takeover','coexist') { 'primary' }
+                elseif ($scenario -in 'managed','account','device','takeover','coexist','managed-upgrade','takeover-upgrade') { 'primary' }
             [pscustomobject]@{
                 key = $key
                 baseKey = if ($scenario -eq 'device') { "$os-device" }
-                    elseif ($scenario -in 'takeover','coexist') { "$os-oem" } else { $os }
+                    elseif ($scenario -in 'takeover','takeover-upgrade','coexist') { "$os-oem" } else { $os }
                 phase = $Phase
                 os = $os
                 build = if ($os -eq '10') { '19044' } else { '26100' }
                 scenario = $scenario
                 tier = $tier
                 runtime = if ($tier) { ($catalog | Where-Object tier -eq $tier).version }
-                upgrade = $scenario -in 'lifecycle','update'
+                upgrade = $scenario -in 'lifecycle','update','managed-upgrade','takeover-upgrade'
             }
         }
     }
@@ -166,8 +167,8 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
     }
     Assert-AssetIdentity $Manifest.assets $Record.assets
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
-    if ($Phase -eq 'candidate' -and ($Record.upstream.Count -ne $catalog.Count -or
-        (Compare-Object $catalog.version $Record.upstream -CaseSensitive))) {
+    $required = @($catalog | Where-Object { $Phase -eq 'candidate' -or $_.tier -eq 'primary' } | ForEach-Object version)
+    if ($Record.upstream.Count -ne $required.Count -or (Compare-Object $required $Record.upstream -CaseSensitive)) {
         throw 'Upstream installer checks incomplete'
     }
     $matrix = @(Get-LabCases $Phase)

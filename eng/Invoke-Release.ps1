@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if (!$AcceptXiaomiTerms) { throw 'Xiaomi installer and client consent required for deployment verification' }
 . "$PSScriptRoot/Acceptance.ps1"
 $repository = 'xiaobaiwud12/HyperFluent'
 $rc = "v$Version-rc.$RcNumber"
@@ -46,7 +47,6 @@ try {
         Assert-NewReleaseTarget $repository $commit $tag
         $baseline = Get-UpgradeBaseline $repository $Version
         if (!$Promote) {
-            if (!$AcceptXiaomiTerms) { throw 'Xiaomi installer and client consent required for candidate verification' }
             $result = gh api "repos/$repository/actions/workflows/verify.yml/runs" -X GET -f branch=main -f event=push -f "head_sha=$commit" -F per_page=1 | ConvertFrom-Json
             $source = $result.workflow_runs[0]
             $runId = [string]$source.id
@@ -102,7 +102,7 @@ try {
         Move-Item -LiteralPath $partial -Destination $downloads
     }
     $evidence = Join-Path $work 'published.json'
-    & ./eng/Run-WindowsLab.ps1 -Phase published -Lab $labRoot -Packages $downloads -Manifest $manifestPath -Baseline $verification.baseline -Tag $tag -Output $evidence -Verification $verification
+    & ./eng/Run-WindowsLab.ps1 -Phase published -Lab $labRoot -Packages $downloads -Manifest $manifestPath -Baseline $verification.baseline -Tag $tag -Output $evidence -Verification $verification -AcceptXiaomiTerms
     $record = Get-Content -LiteralPath $evidence -Raw | ConvertFrom-Json
     if (!$Promote) { Save-Acceptance HF_LAB_STABLE $record }
     Write-Host "Verified $($release.html_url). Local receipt: $evidence"

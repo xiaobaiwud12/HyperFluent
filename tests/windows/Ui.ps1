@@ -14,7 +14,7 @@ public static class LabInput {
 }
 
 function Click-Setup($Window, [int]$Left, [int]$Top) {
-    if ($scenario -in 'takeover','coexist') { Decline-Prompt 'Networks' }
+    if ($scenario -in 'takeover','takeover-upgrade','coexist') { Decline-Prompt 'Networks' }
     $rect = $Window.Current.BoundingRectangle
     if ($rect.Width -lt 900 -or $rect.Height -lt 580) { throw "Unexpected setup layout: $rect" }
     $handle = $Window.Current.NativeWindowHandle
@@ -99,7 +99,7 @@ function Invoke-Control($Parent, [string]$Key, [switch]$ByName) {
 
 function Wait-Step($Parent, [int]$Step) {
     Wait-For "setup step $Step" {
-        if ($build -eq 26100 -and $Step -eq 6 -and $scenario -in 'takeover','coexist') {
+        if ($build -eq 26100 -and $Step -eq 6 -and $scenario -in 'takeover','takeover-upgrade','coexist','managed','managed-upgrade') {
             Decline-Prompt 'Let Windows and apps access your location?'
         }
         $draft = (Get-ItemProperty -LiteralPath $prefs -Name SetupDraft -ErrorAction SilentlyContinue).SetupDraft
