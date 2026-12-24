@@ -117,7 +117,10 @@ function Official-State {
     $services = @(Get-CimInstance Win32_Service | Where-Object Name -in ($serviceNames + @('MiService','MiDeviceService','MiPlayCastService')) |
         Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.StartMode)|$($_.PathName)" })
     $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DriverProviderName -match 'Xiaomi|Timi' } |
-        Sort-Object DeviceID | ForEach-Object { "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)" })
+        Sort-Object DeviceID | ForEach-Object {
+            Write-Stage "official driver $($_.DeviceClass) $($_.InfName) $($_.DriverVersion)"
+            "$($_.DeviceID)|$($_.InfName)|$($_.DriverVersion)"
+        })
     Write-Stage "official services=$($services.Count) drivers=$($drivers.Count)"
     Require ($services.Count -ge $serviceNames.Count -and $drivers.Count -gt 0) 'original services and drivers registered'
     $records = foreach ($client in 'MiService','XiaomiPCManager') {
@@ -296,6 +299,9 @@ function Configure-Deployment([string]$Mode, [string]$Root, [string]$PreviousVer
 function Remove-OfficialDesktop([string]$Before) {
     $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     Set-ItemProperty $startup HyperFluent ('"' + $exe + '" --background')
+    if ($scenario -eq 'takeover') {
+        Require ((Official-State) -ceq $Before) 'original services and drivers intact before uninstall'
+    }
     Install-Msi Candidate /x
     Assert-Clean
     Require (!(Get-ItemProperty $startup -Name HyperFluent -ErrorAction SilentlyContinue)) 'own startup removed'
