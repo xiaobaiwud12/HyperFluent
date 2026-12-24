@@ -60,7 +60,8 @@ public sealed partial class MainWindow
     private void RefreshQuickTiles()
     {
         if (quickTiles.Count == 0) return;
-        var devices = lastCached ? [] : CurrentDevices().ToArray();
+        // A cached catalog says nothing about whether a live session has ended.
+        var devices = CurrentDevices(liveOnly: true).ToArray();
         foreach (var (key, (button, indicator)) in quickTiles)
         {
             bool active = key switch
@@ -75,7 +76,8 @@ public sealed partial class MainWindow
                 "share" => creatingSend != null,
                 _ => devices.Any(device => ToolPending(device, key))
             };
-            button.Style = (Style)Root.Resources[active ? "QuickTileActive" : "QuickTile"];
+            var style = (Style)Root.Resources[active ? "QuickTileActive" : "QuickTile"];
+            if (button.Style != style) button.Style = style;
             indicator.Visibility = active || pending ? Visibility.Visible : Visibility.Collapsed;
             indicator.Opacity = pending ? 0.5 : 1;
             string state = pending ? "处理中" : active ? "已开启" : "";
