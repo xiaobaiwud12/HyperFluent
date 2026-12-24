@@ -95,6 +95,39 @@ class LabRoles(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check("takeover")
 
+    @patch.object(lab.time, "time", return_value=1000)
+    def test_temporary_evaluation_bound_to_approved_base_and_interval(self, _clock):
+        (self.base / "evaluations").mkdir()
+        self.base = self.base / "win10"
+        self.base.mkdir()
+        for name in ("disk.qcow2", "vars.fd"):
+            (self.base / name).write_bytes(b"fixture")
+        self.write_base("19044", "HF BASE READY 19044")
+        events = [{"event": "RTC_CHANGE", "timestamp": {"seconds": 900}},
+                  {"event": "SHUTDOWN", "timestamp": {"seconds": 950}, "data": {"reason": "guest-shutdown"}}]
+        (self.base / "events.log").write_text("\n".join(map(json.dumps, events)))
+        approval = {"base": self.base.name, "baseKey": "10", "build": "19044",
+                    "approved": True, "source": self.base.name, "installDate": 925, "until": 1100}
+        path = self.base.parent / "evaluations/win10.json"
+        path.write_text(json.dumps(approval))
+        self.check("clean", "10")
+        for bad in ({"approved": False}, {"base": "other"}, {"baseKey": "10-oem"}, {"build": "26100"},
+                    {"source": ".."}, {"installDate": 875}, {"until": 1000}, {"until": 925 + 91 * 86400}):
+            path.write_text(json.dumps({**approval, **bad}))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check("clean", "10")
+
+    @patch.object(lab.time, "time", return_value=1000)
+    def test_aborted_run_cannot_pass(self, _clock):
+        reset = {"event": "RESET", "data": {"reason": "guest-reset"}}
+        stop = {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}}
+        boot = "HF BOOT 19044\nHF evaluation until 1100\n"
+        lab.check_shutdown([reset, stop], boot + "HF reboot requested\n" + boot, "run")
+        for events, log in (([], boot), ([reset, stop], boot), ([stop], boot + boot),
+                            ([stop], boot.replace("1100", "1000"))):
+            with self.assertRaises(RuntimeError):
+                lab.check_shutdown(events, log, "run")
+
     def test_managed_upgrade_is_diagnostic_only(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

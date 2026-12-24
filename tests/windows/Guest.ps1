@@ -6,6 +6,26 @@ if ($env:COMPUTERNAME -ne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber
 }
 
 function Write-Stage([string]$Label) { $Serial.WriteLine("HF $Label") }
+function Get-EvaluationDeadline($License, $Window, [long]$Installed, [DateTimeOffset]$Now) {
+    if ($Installed -le 0 -or $Installed -gt $Now.ToUnixTimeSeconds() -or
+        ($Window -and ($Installed -ne $Window.installDate -or $Installed -lt $Window.start -or $Installed -gt $Window.ready))) {
+        throw 'Windows install time does not match provisioning'
+    }
+    $limits = @(
+        if ($Window) { $Window.until }
+        # WMI can report an unset FILETIME as 1601-01-01.
+        if ($License.EvaluationEndDate.Year -gt 1601) {
+            ([DateTimeOffset]$License.EvaluationEndDate).ToUnixTimeSeconds()
+        }
+        if ($License.GracePeriodRemaining -gt 0) {
+            $Now.AddMinutes($License.GracePeriodRemaining).ToUnixTimeSeconds()
+        }
+    )
+    if (!$limits.Count) { throw 'Missing evidence of the permitted evaluation period' }
+    $end = [Math]::Min([long]($limits | Sort-Object | Select-Object -First 1), ($Installed + 90 * 86400))
+    if ($end -le $Now.ToUnixTimeSeconds()) { throw 'Evaluation period ended' }
+    $end
+}
 function Require([bool]$Result, [string]$Label) {
     if (!$Result) { throw "Failed: $Label" }
     Write-Stage "ok $Label"
@@ -94,10 +114,26 @@ $prefs = 'HKCU:\Software\HyperFluent'
 $sentinel = "$env:USERPROFILE\Downloads\manual.txt"
 $phase = "$lab\restart.txt"
 Write-Stage "start $scenario $version $build"
+Require ($build -eq '__LAB_BUILD__') 'expected Windows build'
 $board = Get-CimInstance Win32_BaseBoard
 Require ($board.Manufacturer -ceq '__LAB_VENDOR__' -and $board.Product -ceq '__LAB_BOARD__') 'expected __LAB_ROLE__ motherboard'
-$licenses = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL")
-Require ([bool]($licenses | Where-Object { $_.LicenseStatus -eq 1 -or $_.GracePeriodRemaining -gt 0 })) 'Windows license or evaluation period active'
+$licenses = @(Get-CimInstance SoftwareLicensingProduct -Property Description,LicenseStatus,GracePeriodRemaining,EvaluationEndDate `
+    -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL")
+$os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$edition = $os.EditionID
+$approval = "$PSScriptRoot\Evaluation.json"
+if ($edition -like '*Eval' -or $licenses.Description -match 'TIMEBASED_EVAL' -or (Test-Path $approval)) {
+    $expectedEdition = if ($build -eq 19044) { 'EnterpriseSEval' } else { 'IoTEnterpriseSEval' }
+    Require ($edition -ceq $expectedEdition -and $licenses.Count -eq 1 -and
+        $licenses[0].Description -match 'TIMEBASED_EVAL') 'expected temporary Windows evaluation'
+    $license = $licenses[0]
+    Write-Stage "evaluation $edition status=$($license.LicenseStatus) remaining=$($license.GracePeriodRemaining)"
+    $evaluation = if (Test-Path $approval) { Get-Content $approval -Raw | ConvertFrom-Json }
+    $deadline = Get-EvaluationDeadline $license $evaluation $os.InstallDate ([DateTimeOffset]::UtcNow)
+    Write-Stage "evaluation until $deadline"
+} else {
+    Require ([bool]($licenses | Where-Object { $_.LicenseStatus -eq 1 -or $_.GracePeriodRemaining -gt 0 })) 'Windows license or grace period active'
+}
 function Install-VcRuntime {
     $prereq = Start-Process "$PSScriptRoot\VcRedist.exe" -ArgumentList '/install /quiet /norestart' -PassThru -Wait -WindowStyle Hidden
     Require ($prereq.ExitCode -eq 0) "VC runtime prerequisite: $($prereq.ExitCode)"

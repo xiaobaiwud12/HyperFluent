@@ -187,7 +187,7 @@ try {
 
 ### 复用已有基础盘
 
-- 旧版纯构建号 `ready` 仅兼容默认参数且串口为 `HF BASE READY <build>` 的普通盘。旧 `device` 盘制备时使用普通主板，切换到 OEM 硬件已触发 `0xC004F00F`。接管、共存和设备服务须从制备起使用对应硬件。保留旧盘与日志，用有效许可另行制备，禁止手改标记。进入来宾后先核对主板、Windows 许可或剩余宽限期，再执行安装。
+- 旧版纯构建号 `ready` 仅兼容默认参数且串口为 `HF BASE READY <build>` 的普通盘。旧 `device` 盘制备时使用普通主板，切换到 OEM 硬件已触发 `0xC004F00F`。接管、共存和设备服务需在对应主板、网卡和 BIOS 身份下实际初始化并正常关机，禁止手改标记。
 - 不要用 `base11`；它没有 `ready`，且带有 `stop` 标记，只能视为未完成或中断的目录。
 - 基础盘通过 qcow2 backing 方式被复用；`run` 写的是新的覆盖盘。脚本没有文件锁，也没有只读挂载保护，基础盘的保护依赖操作者不直接启动它、不把其他 VM 指向它。
 - 基础盘包含无人值守创建的 `LabUser` 和自动登录配置，可能保留本地账号密码材料，应按含凭据的敏感文件管理；不要复制到共享目录或上传。
@@ -195,7 +195,9 @@ try {
 
 ### 复用本地正版/评估媒体
 
-- `lab.py` 没有下载步骤，也没有签名、edition 或授权校验；它只按文件名找 `win10.iso` / `win11.iso`。只使用你已有权使用的正版或评估媒体。
+- 操作者先核对允许的用途、实例和期限。仅在允许的临时测试环境使用 [19044 EnterpriseSEval](https://techcommunity.microsoft.com/blog/windows-itpro-blog/what%E2%80%99s-new-for-it-pros-in-windows-10-version-21h2/2971409) 或 [26100 IoTEnterpriseSEval](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-iot-enterprise-ltsc)。两种评估的上限均按 90 天处理。差分层继承原安装时间，串行运行，禁止延长评估、改变时钟或使用个人授权。
+- 每次启动在安装前核对系统构建号、角色和评估 SKU，只记录激活状态和分钟数。优先遵守更早的实际到期时间；`EvaluationEndDate` 的空值或 1601 年占位值无效。0 分钟不能判定评估耗尽。若 Windows 无可用期限，必须提供既有实例的时段依据。其他系统仍检查许可或宽限。
+- 在实验室的 `evaluations/<基础盘目录名>.json` 记录已确认的评估使用范围。字段 `base` 是目录名，`baseKey` 是角色键，`build` 是构建号字符串，`source` 是原始系统制备目录名，`installDate` 是原来宾安装时间，`until` 是核准使用的最晚时间，两者为 Unix 秒数。`approved` 为布尔值，仅在用途获准时填 true。脚本用原始 QMP 起止时间与来宾 InstallDate 互证，限制最晚时间在初次安装后 90 天内。记录不匹配、明确拒绝、缺时段依据、实际到期、超时、未按检查点重启或缺唯一正常关机事件都会阻断。记录只用于本地准入，不代表取得许可。
 - `--accept-evaluation-terms` 只是操作者的确认门槛；`Unattend.xml` 中的 `AcceptEula` 是无人值守安装配置，不等于脚本替你取得许可。不要用它规避授权。
 - `win11-enterprise.iso` 虽然存在，但脚本不会读取。若要使用，需由操作者自行准备为实验根目录下的 `win11.iso` 副本，并先在一次性来宾中确认 edition、build 和许可；仓库没有记录该文件的实际来源或可用性。
 - `prepare` 成功仅确认角色制备和构建号，许可和应用功能在运行时另验。
