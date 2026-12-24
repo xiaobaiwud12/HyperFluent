@@ -153,9 +153,9 @@ function Start-OfficialClient {
     $signature = Get-AuthenticodeSignature -LiteralPath $browser.FullName
     Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -like 'CN=Microsoft Corporation,*') "WebView2 $($browser.VersionInfo.FileVersion)"
     $client = Start-Process "$official\XiaomiPCManager.exe" -WorkingDirectory $official -PassThru
+    $byProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $client.Id)
     $window = Wait-For 'official privacy policy' {
         if ($client.HasExited) { throw "Original client exited $($client.ExitCode)" }
-        $byProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $client.Id)
         foreach ($root in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$byProcess)) {
             if (Find-Control $root '小米电脑管家隐私政策' -ByName) { return $root }
         }
@@ -169,6 +169,16 @@ function Start-OfficialClient {
     Write-Stage 'ok official client started interconnect'
     $hostProcess = @(Get-Process MiSmartShareHost)
     Require ($hostProcess.Count -eq 1 -and $hostProcess[0].Path -eq "$official\MiSmartShare\MiSmartShareHost.exe") 'single official interconnect host before setup'
+    if ($build -eq 19044) {
+        # This first-run notification covers the next button on the 1280x800 guest.
+        $intro = Wait-For 'original clipboard introduction' {
+            foreach ($root in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$byProcess)) {
+                if ($root.Current.Name -eq 'Notification' -and (Find-Control $root 'Cross-device Clipboard' -ByName)) { return $root }
+            }
+        }
+        Invoke-Control $intro 'Got it' -ByName
+        Write-Stage 'dismissed original clipboard introduction'
+    }
     return $hostProcess[0]
 }
 
@@ -251,6 +261,7 @@ function Configure-Deployment([string]$Mode, [string]$Root, [string]$PreviousVer
     $window = App-Window $desktop
     $view = Deployment-View $window
     Wait-Step $view 0
+    if ($coexist -and $build -eq 19044) { (Find-Control $view SetupNext).SetFocus() }
     Invoke-Control $window SetupNext
     Wait-Step $view 1
     if ($scenario -eq 'coexist') {
