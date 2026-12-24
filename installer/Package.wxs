@@ -1,7 +1,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="HyperFluent" Manufacturer="HyperFluent" Version="$(var.AppVersion)"
            Language="2052" Codepage="936" Scope="perMachine" UpgradeCode="085C9B66-EB56-48F8-9FE9-097F3A6868E4">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="已安装更高版本的 HyperFluent。" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="已安装更高版本的 HyperFluent。" />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="HyperFluent.ico" SourceFile="$(var.PublishDir)\Assets\HyperFluent.ico" />
     <Property Id="ARPPRODUCTICON" Value="HyperFluent.ico" />
