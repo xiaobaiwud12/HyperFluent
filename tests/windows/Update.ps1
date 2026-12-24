@@ -1,3 +1,4 @@
+param([switch]$HelpersOnly)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Open-Update([string]$App, [string]$Extension) {
@@ -33,6 +34,7 @@ function Installer-Control([string]$Pattern, [int]$Seconds = 90) {
     } $Seconds
 }
 
+if ($HelpersOnly) { return }
 Assert-Clean
 [IO.File]::WriteAllText($sentinel,'preserve')
 $prefix = "HyperFluent-$version-win-x64"

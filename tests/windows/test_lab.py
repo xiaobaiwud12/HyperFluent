@@ -128,6 +128,41 @@ class LabRoles(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.check_shutdown(events, log, "run")
 
+    def test_recovery_only_uses_diagnostic_guest_and_unmodified_assets(self):
+        settings = guest("11", "recovery-064")
+        self.write_base("26100", "HF BASE READY 26100")
+        settings.base = settings.packages = self.base
+        settings.version, settings.previous, settings.redist = "0.6.4", "stable.msi", "vc.exe"
+        settings.old_builds = ["review", "mixed"]
+        settings.fixture = settings.installer = None
+        settings.img, settings.discard = "qemu-img", False
+        manifest = {"sourceCommit": "product", "sourceRunId": "123", "sourceAttempt": "1"}
+        (self.base / "release-manifest.json").write_text(json.dumps(manifest))
+        target = self.base / "diag-recovery"
+        target.mkdir()
+        with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+              patch.object(lab, "write_receipt") as receipt, patch.object(lab.subprocess, "run"),
+              patch.object(lab.subprocess, "check_output", return_value="scripts")):
+            for name, version, fixture in (("candidate", "0.6.4", None), ("diag-recovery", "0.6.5", None),
+                                           ("diag-recovery", "0.6.4", "offline.dll")):
+                settings.version, settings.fixture = version, fixture
+                with self.assertRaisesRegex(ValueError, "diagnostic-only"):
+                    lab.run_checks(settings, self.base / name)
+            disc.assert_not_called()
+            settings.fixture = None
+            launch.return_value = "HF DIAGNOSTIC PASS recovery-064 0.6.4 26100\n"
+            lab.run_checks(settings, target)
+            files = disc.call_args.args[2]
+            self.assertIn("Recovery064.ps1", files)
+            self.assertIn("Source.txt", files)
+            self.assertNotIn("Offline.dll", files)
+            self.assertEqual(files["Previous.msi"], Path("stable.msi"))
+            self.assertEqual(files["VcRedist.exe"], Path("vc.exe"))
+            for title, directory in (("Review", Path("review")), ("Mixed", Path("mixed")), ("Candidate", self.base)):
+                for ext in (".msi", ".zip"):
+                    self.assertEqual(files[title + ext], directory / ("HyperFluent-0.6.4-win-x64" + ext))
+            receipt.assert_not_called()
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

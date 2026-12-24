@@ -282,6 +282,18 @@ target.mkdir()
 
 旧版重启后核对托管目录、两项客户端登记、六项互联服务、账号服务和三组驱动。旧桌面及其互联宿主运行中直接安装 CI MSI。再次重启，在启动桌面前复核部署与偏好，普通启动后验证宿主归属和设置页当前模式。正常退出、卸载、重启后检查清理及用户文件保护。`diag-managed-upgrade-<run>-<attempt>/serial.log` 分别记录脚本 SHA、产品 SHA 和 CI 来源。只写新诊断目录，保留失败现场，无候选或发布收据。
 
+### 可选诊断：0.6.4 同版修复、启动与回退
+
+使用 26100 普通盘。指定原始 0.6.3 稳定基线、最终冻结构建和两套旧测试包的目录。每个旧目录都要包含当时配对的 MSI 和 ZIP。脚本固定核验两套旧样本，用本次 CI 清单核验修复包并读取它的实际产品码。
+
+```powershell
+& "$DiagRoot/tests/windows/Run-Recovery064.ps1" -Lab $Lab -Packages $packages -Baseline $baseline `
+    -ProductCommit (git rev-parse HEAD) -RunId $runId -Attempt $attempt `
+    -ReviewPackages $review064 -MixedPackages $mixed064
+```
+
+顺序复现双登记和旧文件残留，以完整 MSI 界面安装修复包，在完成页实际勾选启动，再打开开始菜单快捷方式。核验唯一登记、完整 ZIP 载荷、偏好、交互和正常退出。直接降级需有指向当前产品的 MSI 版本阻断记录。再次打开验证可用，完整卸载后保留用户文件，重装原版 0.6.3 走仅本地向导并重开。查看 `diag-recovery-064-<run>-<attempt>/serial.log` 和 `events.log`。此诊断独立于 21/7 场景，仅支持 0.6.4，失败保留现场，成功释放本次覆盖盘和临时 ISO。
+
 ## 来宾保护
 
 来宾脚本不是安全沙箱，而是“只允许在标记过的实验来宾里执行”的守卫：
