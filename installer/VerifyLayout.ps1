@@ -14,19 +14,7 @@ if ($Installed) {
 }
 else {
     $msi = Get-Item -LiteralPath ([IO.Path]::ChangeExtension($archive.FullName, '.msi'))
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $database = $installer.OpenDatabase($msi.FullName, 0)
-    try {
-        $view = $database.OpenView("SELECT Value FROM Property WHERE Property = 'ProductVersion'")
-        $view.Execute()
-        $product = $view.Fetch().StringData(1)
-        $view.Close()
-    }
-    finally {
-        if ($view) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) }
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
-    }
-    if ($product -cne $version) { throw "MSI ProductVersion $product 与文件名 $version 不一致" }
+    & "$PSScriptRoot/VerifyUpgrade.ps1" -Msi $msi.FullName -Version $version
     $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
     if (Test-Path -LiteralPath $target) { throw "请指定未使用的管理提取目录：$target" }
     [IO.Directory]::CreateDirectory($target) | Out-Null
