@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, int> hotspots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> batteries = new(StringComparer.OrdinalIgnoreCase);
     private JsonElement? lastDevices;
+    private JsonElement? lastLiveDevices;
     private JsonElement? pinnedDevices;
     private bool lastCached;
     private bool? signedIn;
@@ -302,6 +303,7 @@ public sealed partial class MainWindow
         if (!cached && manager.Listening && !devices.Equals(lastDevices))
             foreach (var item in devices.EnumerateArray()) ReadEarphoneSnapshot(item);
         lastDevices = devices;
+        if (!cached) lastLiveDevices = devices;
         lastCached = cached;
         var merged = DeviceEntry.Merge(devices, pinnedDevices);
         UpdateDeviceSearch(merged.Count == 0);
@@ -446,10 +448,11 @@ public sealed partial class MainWindow
 
     private const string ExtendHint = "若平板只显示镜像，请在断开前按 Win + P，选择「扩展」。";
 
-    private IEnumerable<DeviceEntry> CurrentDevices()
+    private IEnumerable<DeviceEntry> CurrentDevices(bool liveOnly = false)
     {
+        var snapshot = liveOnly ? lastLiveDevices : lastDevices;
         var devices = liveDevices ?? (liveConnections is { } list && lastDevices is { } catalog
-            ? DeviceEntry.MatchConnections(list, catalog) : lastDevices);
+            ? DeviceEntry.MatchConnections(list, catalog) : snapshot);
         return devices is { } available ? available.EnumerateArray().Select(item => new DeviceEntry(item)) : [];
     }
 

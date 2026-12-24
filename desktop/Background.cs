@@ -499,7 +499,7 @@ public sealed partial class MainWindow
             changes.Stop();
             liveDevices = null;
             liveConnections = null;
-            lastDevices = null;
+            lastDevices = lastLiveDevices = null;
             livePins = pinnedDevices = null;
             signedIn = null;
             SetLoginHealth(null);

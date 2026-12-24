@@ -13,12 +13,15 @@
                 <ResourceDictionary.ThemeDictionaries>
                     <ResourceDictionary x:Key="Light">
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.16"/>
+                        <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.22"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="Default">
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource CardBackgroundFillColorDefault}"/>
+                        <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource ControlFillColorSecondary}"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemColorWindowColor}"/>
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
                 <Style x:Key="Panel" TargetType="Grid">
@@ -44,6 +47,44 @@
                     <Setter Property="Background" Value="{ThemeResource QuickTileActiveFill}"/>
                     <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}"/>
                     <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <ContentPresenter x:Name="Tile" Content="{TemplateBinding Content}"
+                                    Background="{TemplateBinding Background}" BackgroundSizing="{TemplateBinding BackgroundSizing}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                    Foreground="{TemplateBinding Foreground}" CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw">
+                                    <ContentPresenter.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.083"/>
+                                    </ContentPresenter.BackgroundTransition>
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal"/>
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Tile.Background" Value="{ThemeResource QuickTileActiveHoverFill}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Tile.Opacity" Value="0.8"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Tile.Background" Value="{ThemeResource ButtonBackgroundDisabled}"/>
+                                                    <Setter Target="Tile.BorderBrush" Value="{ThemeResource ButtonBorderBrushDisabled}"/>
+                                                    <Setter Target="Tile.Foreground" Value="{ThemeResource ButtonForegroundDisabled}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                </ContentPresenter>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                 </Style>
                 <Style x:Key="QuickIndicator" TargetType="Border">
                     <Setter Property="HorizontalAlignment" Value="Right"/>
