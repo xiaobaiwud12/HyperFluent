@@ -26,6 +26,28 @@ function Assert-ManagedDeployment {
     }
 }
 
+function Open-DeploymentSettings($Window, [string]$Mode, [string]$Expected, [int]$Enabled = -1) {
+    Wait-For 'desktop listening' { Find-Control $Window '独立互联已启动，正在监听设备和传输请求。' -ByName } | Out-Null
+    Require ((Find-Control $Window Nav) -and !(Find-Control $Window SetupNext)) 'normal launch without setup'
+    if ($Enabled -ge 0) {
+        # v0.6.3 updates HomeFeatures at the end of the pending home page load.
+        Wait-For 'previous home module count' {
+            $modules = Find-Control $Window HomeFeatures
+            $modules -and $modules.Current.Name -match "^已启用 $Enabled / [1-9]\d* 项$"
+        } | Out-Null
+        Write-Stage "ok previous home loaded with $Enabled enabled modules"
+    }
+    $settings = Wait-For 'settings' { Find-Control $Window Settings -ByName }
+    $selection = $settings.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selection.Select()
+    Wait-For 'interactive deployment settings' {
+        $button = Find-Control $Window ConfigureButton
+        $selection.Current.IsSelected -and $button -and $button.Current.IsEnabled -and
+            !$button.Current.IsOffscreen -and $button.Current.HelpText -ceq "当前：$Mode"
+    } | Out-Null
+    Write-Stage "ok $Expected deployment settings opened"
+}
+
 function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected) {
     Assert-DeploymentPreferences $Mode
     Require (!(Get-Process XiaomiPCManager,MiSmartShareHost,HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'no competing process'
@@ -36,25 +58,14 @@ function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected
         if ($build -eq 26100) { Decline-Prompt 'Let Windows and apps access your location?' }
         [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1'
     } 120 | Out-Null
-    if ($build -eq 26100) {
-        Require ((Find-Control $window Nav) -and !(Find-Control $window SetupNext)) 'normal launch without setup'
-        Wait-For 'desktop listening' { Find-Control $window '独立互联已启动，正在监听设备和传输请求。' -ByName } | Out-Null
-        $settings = Wait-For 'settings' { Find-Control $window Settings -ByName }
-        $selection = $settings.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-        $selection.Select()
-        Wait-For 'interactive deployment settings' {
-            $button = Find-Control $window ConfigureButton
-            $selection.Current.IsSelected -and $button -and $button.Current.IsEnabled -and
-                !$button.Current.IsOffscreen -and $button.Current.HelpText -ceq "当前：$Mode"
-        } | Out-Null
-        Write-Stage "ok $Expected deployment settings opened"
-    } else {
+    if ($build -eq 19044) {
         Wait-For 'responsive deployment window' {
             $desktop.Refresh()
             $desktop.MainWindowHandle.ToInt64() -eq $window.Current.NativeWindowHandle -and
                 $window.Current.IsEnabled -and !$window.Current.IsOffscreen -and $desktop.Responding
         } | Out-Null
     }
+    Open-DeploymentSettings (Deployment-View $window) $Mode $Expected
     Assert-DeploymentPreferences $Mode
     $active = @(Get-CimInstance Win32_Process -Filter "Name='MiSmartShareHost.exe'")
     Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$Root\MiSmartShare\MiSmartShareHost.exe" -and
@@ -144,7 +155,7 @@ function Test-DeploymentUpgrade {
             $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
             Assert-Product Previous $baseline
             if (!$takeover) { Assert-ManagedDeployment }
-            Configure-Deployment $mode $root
+            Configure-Deployment $mode $root -PreviousVersion $baseline
             $previous = Start-DeploymentDesktop $mode $root $baseline
             Install-Msi Candidate
             Require ($previous.HasExited) 'upgrade closed the running old desktop'

@@ -186,7 +186,38 @@ function New-AccountFile {
     [IO.File]::WriteAllText($accountFile,'preserve')
 }
 
-function Configure-Deployment([string]$Mode, [string]$Root) {
+function Watch-TakeoverHost($Startup) {
+    if (!$Startup.process) {
+        $process = Get-Process MiSmartShareHost -ErrorAction SilentlyContinue
+        if (!$process) { return }
+        # Retain a handle so exit time and status survive an early host exit.
+        $null = $process.Handle
+        $Startup.process = $process
+        Write-Stage "takeover host pid=$($process.Id) started=$($process.StartTime.ToString('HH:mm:ss.fff'))"
+    }
+    $process = $Startup.process
+    if ($process.HasExited) {
+        $duration = [int]($process.ExitTime - $process.StartTime).TotalMilliseconds
+        throw "Takeover host exited code=$($process.ExitCode) after $duration ms, pipe observed=$([bool]$Startup.pipe)"
+    }
+    if (!$Startup.pipe -and [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1') {
+        $Startup.pipe = $true
+        Write-Stage "takeover pipe ready after $([int]((Get-Date) - $process.StartTime).TotalMilliseconds) ms"
+    }
+}
+
+function Dismiss-HostFirewallPrompt([string]$Root) {
+    $alert = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Windows Security Alert'))
+    if (!$alert) { return }
+    $nodes = $alert.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    if ($nodes | Where-Object { $_.Current.Name -eq "$Root\MiSmartShare\MiSmartShareHost.exe" }) {
+        Invoke-Control $alert Cancel -ByName
+        Write-Stage 'declined firewall access for the interconnect host'
+    }
+}
+
+function Configure-Deployment([string]$Mode, [string]$Root, [string]$PreviousVersion) {
     $coexist = $scenario -eq 'coexist'
     Require (!(Test-Path $prefs)) 'no prior setup or consent'
     if ($build -eq 19044) { Decline-Prompt 'Networks' }
@@ -201,30 +232,31 @@ function Configure-Deployment([string]$Mode, [string]$Root) {
     Write-Stage "official processes: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
     $desktop = Start-Process $exe -PassThru
     $window = App-Window $desktop
-    Wait-Step $window 0
+    $view = Deployment-View $window
+    Wait-Step $view 0
     Invoke-Control $window SetupNext
-    Wait-Step $window 1
+    Wait-Step $view 1
     if ($scenario -eq 'coexist') {
-        $advanced = Wait-For 'coexist expander' { Find-Control $window '继续由原版管家运行互联' -ByName }
+        $advanced = Wait-For 'coexist expander' { Find-Control $view '继续由原版管家运行互联' -ByName }
         $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-        $button = Wait-For 'coexist option' { Find-Control $window '保留原版入口（高级）' -ByName }
+        $button = Wait-For 'coexist option' { Find-Control $view '保留原版入口（高级）' -ByName }
         $button.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     }
     Wait-For 'deployment mode selected' { ((Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json).Mode -eq $mode } | Out-Null
     foreach ($step in 2,3,4,5) {
         Invoke-Control $window SetupNext
-        Wait-Step $window $step
+        Wait-Step $view $step
     }
     Write-Stage "before verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
     if (!$coexist) {
         Require (!(Get-Process XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) 'deployment ready without competing client or host'
     }
     Invoke-Control $window SetupNext
-    if (!$coexist) { Invoke-Control $window '确认开启' -ByName }
-    try { Wait-Step $window 6 }
+    if (!$coexist) { Invoke-Control $view '确认开启' -ByName }
+    try { Wait-Step $view 6 }
     catch {
         Write-Stage "after verification: $((Get-Process XiaomiPCManager,XiaomiHost,MiSmartShareHost -ErrorAction SilentlyContinue).Name -join ',')"
-        Get-Service -Name ($serviceNames + 'MiService') | ForEach-Object { Write-Stage "$($_.Name) $($_.Status)" }
+        Get-Service -Name ($serviceNames + 'MiService') -ErrorAction SilentlyContinue | ForEach-Object { Write-Stage "$($_.Name) $($_.Status)" }
         Get-ChildItem "$env:ProgramData\MI\PCManager\logs\mi_smart_share_host\log*" -File -ErrorAction SilentlyContinue |
             Select-String 'owner.pid|service_checker|startup|\[error\]' | Select-Object -Last 12 | ForEach-Object { Write-Stage $_.Line }
         Get-Content "$env:ProgramData\MI\AIot\Log\smart_share_log.txt" -Tail 60 -Encoding utf8 -ErrorAction SilentlyContinue |
@@ -233,6 +265,7 @@ function Configure-Deployment([string]$Mode, [string]$Root) {
             ForEach-Object { Write-Stage "event $($_.ProviderName) $($_.Id) $($_.Properties[0].Value)" }
         throw
     }
+    if ($build -eq 19044) { Dismiss-HostFirewallPrompt $Root }
     $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
     Require ($null -ne $draft.Selection) "module selection read back, enabled=$($draft.Selection.Count)"
     Invoke-Control $window SetupNext
@@ -251,6 +284,11 @@ function Configure-Deployment([string]$Mode, [string]$Root) {
     Require ([bool](Get-Process XiaomiPCManager -ErrorAction SilentlyContinue) -eq ($scenario -eq 'coexist')) 'expected original client ownership'
     if (!$coexist) {
         Assert-DeploymentPreferences $Mode
+        if ($PreviousVersion) {
+            # The old wizard commits its preferences before navigation and page loading.
+            Open-DeploymentSettings $view $Mode $PreviousVersion $draft.Selection.Count
+            Write-Stage "ok previous desktop ready after setup pid=$($desktop.Id)"
+        }
         Close-DeploymentDesktop $desktop
     }
 }
