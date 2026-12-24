@@ -64,7 +64,22 @@ function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected
 }
 
 function Close-DeploymentDesktop($Desktop) {
-    Require ($Desktop.CloseMainWindow() -and $Desktop.WaitForExit(20000) -and $Desktop.ExitCode -eq 0) 'normal desktop exit'
+    $closed = $Desktop.CloseMainWindow()
+    $exited = $closed -and $Desktop.WaitForExit(20000)
+    if (!$exited -or $Desktop.ExitCode -ne 0) {
+        Write-Stage "close pid=$($Desktop.Id) requested=$closed exited=$exited"
+        if ($Desktop.HasExited) {
+            Write-Stage "desktop exit code=$($Desktop.ExitCode)"
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$Desktop.StartTime; Id=1000,1026} -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'HyperFluent\.Desktop' } |
+                ForEach-Object {
+                    if ($_.Id -eq 1000) { Write-Stage "fault $($_.Properties[3].Value) code=$($_.Properties[6].Value) pid=$($_.Properties[8].Value)" }
+                    else { $_.Message -split "\r?\n" | Select-String 'Exception|at HyperFluent' | Select-Object -First 6 | ForEach-Object { Write-Stage $_.Line } }
+                }
+        }
+        throw 'Failed: normal desktop exit'
+    }
+    Write-Stage "ok normal desktop exit pid=$($Desktop.Id) code=0"
     Wait-For 'owned host released' { !(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue) } | Out-Null
 }
 
