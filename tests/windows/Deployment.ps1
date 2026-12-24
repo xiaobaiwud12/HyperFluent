@@ -94,6 +94,20 @@ function Close-DeploymentDesktop($Desktop) {
     Wait-For 'owned host released' { !(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue) } | Out-Null
 }
 
+function Stop-OriginalAutoRun {
+    # The official installer starts a background client at the next logon.
+    $client = Get-Process XiaomiPCManager -ErrorAction SilentlyContinue
+    if (!$client) { return }
+    $info = Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'"
+    Require (@($info).Count -eq 1 -and $info.ProcessId -eq $client.Id -and
+        $info.SessionId -eq (Get-Process -Id $PID).SessionId -and
+        $info.ExecutablePath -eq "$official\XiaomiPCManager.exe" -and
+        $info.CommandLine -eq ('"' + $info.ExecutablePath + '" --AutoRun=1') -and $client.MainWindowHandle -eq [IntPtr]::Zero -and
+        !(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'only the official background client at logon'
+    $client | Stop-Process
+    Require ($client.WaitForExit(20000)) 'official background client exited before takeover'
+}
+
 function Install-ManagedBaseline {
     Require (!(Test-Path $cache)) 'no existing cached installer'
     [IO.Directory]::CreateDirectory((Split-Path $cache)) | Out-Null
@@ -156,6 +170,16 @@ function Test-DeploymentUpgrade {
             Assert-Product Previous $baseline
             if (!$takeover) { Assert-ManagedDeployment }
             Configure-Deployment $mode $root -PreviousVersion $baseline
+            if (!$takeover -and $build -eq 19044) {
+                # The previous client reads service status once at launch. Check all seven
+                # again after the wizard exits, including any SCM recovery of dist_service.
+                $distName = (Get-Service dist_service).DisplayName
+                Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031;
+                    StartTime=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime} -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Properties[0].Value -eq $distName } |
+                    ForEach-Object { Write-Stage "previous dist_service event 7031 at $($_.TimeCreated.ToString('HH:mm:ss.fff'))" }
+                Assert-ManagedDeployment
+            }
             $previous = Start-DeploymentDesktop $mode $root $baseline
             Install-Msi Candidate
             Require ($previous.HasExited) 'upgrade closed the running old desktop'
@@ -174,6 +198,7 @@ function Test-DeploymentUpgrade {
                 Assert-OfficialRuntime
                 $before = [IO.File]::ReadAllText($state)
                 Require ((Official-State) -ceq $before -and !(Test-Path $managed)) 'original deployment retained'
+                Stop-OriginalAutoRun
             } else {
                 $source = Core @('inspect',$cache)
                 Require ($source.core -ceq $version -and $source.runtime -ceq $runtime) 'upgraded core and retained installer'
