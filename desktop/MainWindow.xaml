@@ -12,14 +12,18 @@
             <ResourceDictionary>
                 <ResourceDictionary.ThemeDictionaries>
                     <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource CardBackgroundFillColorDefault}"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.16"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.22"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="Default">
-                        <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource CardBackgroundFillColorDefault}"/>
-                        <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource ControlFillColorSecondary}"/>
+                        <!-- Keep translucent white out of the antialiased corners on dark Mica. -->
+                        <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
+                        <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
+                        <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SolidBackgroundFillColorQuinary}"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemColorWindowColor}"/>
                     </ResourceDictionary>
@@ -39,7 +43,7 @@
                 </Style>
                 <Style x:Key="QuickTile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="CornerRadius" Value="10"/>
-                    <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                    <Setter Property="Background" Value="{ThemeResource QuickTileFill}"/>
                     <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
                     <Setter Property="MinHeight" Value="68"/>
                 </Style>

@@ -166,6 +166,7 @@ public sealed partial class MainWindow
             window.AppWindow.TitleBar.PreferredTheme = theme;
         }
         UpdateWindow(quickWindow);
+        if (quickWindow != null) ApplyQuickFrame(quickWindow);
         UpdateWindow(clipboard);
         UpdateWindow(exitPrompt);
         UpdateWindow(osdWindow);

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using System.Runtime.InteropServices;
 using Windows.Graphics;
 
 namespace HyperFluent.Desktop;
@@ -28,6 +29,21 @@ public sealed partial class MainWindow
     private readonly ContentControl quickHeader = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly InfoBar quickNotice = new();
     private readonly StackPanel quickBody = new() { Spacing = 8, Padding = new Thickness(20) };
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, uint attribute, in uint value, uint size);
+
+    private void ApplyQuickFrame(Window window)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        // The titleless panel keeps the DWM shadow and rounded clip. Avoid a second
+        // light outline around the clip before the first non-client repaint.
+        const uint borderColor = 34, noBorder = 0xfffffffe, systemDefault = 0xffffffff;
+        bool darkPanel = Root.ActualTheme == ElementTheme.Dark && !System.Windows.Forms.SystemInformation.HighContrast
+            && window.AppWindow.Presenter is OverlappedPresenter { IsResizable: false, HasTitleBar: false };
+        uint color = darkPanel ? noBorder : systemDefault;
+        DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(window), borderColor, in color, sizeof(uint));
+    }
 
     private bool CanDismissQuick => quickWindow != null && quickFiles == null &&
         !(quickWindow == cameraPromptWindow && quickPage == "cameraCooperation") &&
@@ -103,17 +119,18 @@ public sealed partial class MainWindow
         quickTargets.Children.Clear();
         if (quickWindow == null)
         {
-            var window = new Window { SystemBackdrop = new MicaBackdrop() };
+            var window = new Window();
             App.SetWindowIcon(window);
             quickWindow = window;
             quickScroll.Content = quickBody;
-            var host = new Grid();
+            var host = new Grid { RequestedTheme = Root.RequestedTheme };
             host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             host.RowDefinitions.Add(new RowDefinition());
             host.Children.Add(quickHeader);
             Grid.SetRow(quickScroll, 1);
             host.Children.Add(quickScroll);
             window.Content = host;
+            window.SystemBackdrop = new MicaBackdrop();
             host.KeyDown += QuickKeyDown;
             window.Activated += (_, args) =>
             {
@@ -174,6 +191,7 @@ public sealed partial class MainWindow
         current.Title = selection == null ? "HyperFluent · 控制中心" : "小米互传 · 选择接收设备";
         current.AppWindow.TitleBar.PreferredTheme = AppWindow.TitleBar.PreferredTheme;
         ((Grid)current.Content).RequestedTheme = Root.RequestedTheme;
+        ApplyQuickFrame(current);
         quickBody.Padding = selection == null ? new Thickness(12) : new Thickness(12, 6, 12, 10);
         quickBody.Spacing = selection == null ? 8 : 6;
         quickScroll.ChangeView(null, 0, null, true);
