@@ -29,9 +29,9 @@
 
 **不是小米笔记本也能试。** 在非小米 Windows 11 电脑上已实测双向复制文字和文件互传。连接和传输仍由小米原厂组件负责。性能档位、键盘背光等本机控制则按机型适配，可以从 GitHub 下载插件或导入自己构建的 DLL。
 
-> **[0.6.4 已发布](https://github.com/xiaobaiwud12/HyperFluent/releases/tag/v0.6.4)** · [更新日志](docs/releases/0.6.4.md) · [反馈处理与实测清单](docs/releases/0.6.4-checklist.md)
+> **[下载最新正式版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)** · [0.6.5 更新说明](docs/releases/0.6.5.md) · [0.6.4 实测清单](docs/releases/0.6.4-checklist.md)
 >
-> 这版可以直接从托盘发起妙享桌面、连接手机热点。剪贴板和互传小窗也换成了更紧凑的布局。使用 0.6.3 的用户可以直接升级，不必先卸载。
+> 0.6.5 增加了管家 DLL 恢复和独立部署驱动核对，调整了深色控制中心的圆角。详细硬件参数默认关闭，硬盘详情只在单独勾选后读取一次。
 
 ## 留在当前窗口，接着做事
 

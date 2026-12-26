@@ -14,7 +14,7 @@
     <ApplicationIcon>Assets\HyperFluent.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.6.4</Version>
+    <Version>0.6.5</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <CargoProfile>debug</CargoProfile>
     <CargoProfile Condition="'$(Configuration)' == 'Release'">release</CargoProfile>

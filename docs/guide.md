@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [下载最新版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)
 
-HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机已验证的小米电脑管家运行时。当前桌面版本为 **0.6.4**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
+HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机已验证的小米电脑管家运行时。当前桌面版本为 **0.6.5**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
 
 ## 安装与更新
 
@@ -13,7 +13,7 @@ HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连�
 - **MSI 安装版**：点「下载并安装」，待互联任务结束后打开安装向导。确认升级时安装程序会请求旧版退出。
 - **ZIP 便携版**：点「下载 ZIP」→「打开文件位置」，退出应用后解压到新目录。不会自动覆盖原目录；自行放入程序目录的插件请手动迁移。
 
-**升级到 0.6.4**：0.6.3 可检查正式版更新或直接覆盖安装。0.6.4 RC 1 和正式版文件相同，无需重装。若安装不同的旧测试包后出现两条 HyperFluent 记录或启动时只闪一下，请结束正在进行的互联任务，用正式版 MSI 直接覆盖，不要逐条卸载或手动替换 DLL。同为 0.6.4 的安装包无法按版本号区分新旧，请勿再运行此前的测试包。详见[更新说明](releases/0.6.4.md)。
+**升级到 0.6.5** 前请先结束传输和设备协作。0.6.4 可直接用新 MSI 覆盖安装。若旧测试包留下多条安装记录，请勿逐条卸载或手动替换 DLL。便携版请解压到新目录。详见[更新说明](releases/0.6.5.md)。
 
 Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜单启动；也可解压完整 ZIP 后运行 `HyperFluent.Desktop.exe`。两者包含前端所需的 .NET 和 Windows App SDK 运行时。打开原厂管家还需要 x64 版 .NET 8 桌面运行时。「组件 → 选择安装包」可直接从小米官网下载，或选择本地 EXE、ZIP。
 
@@ -22,6 +22,12 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 官方下载约 771 MiB，签名与版本检查通过后按版本在 `%LOCALAPPDATA%\HyperFluent\Packages` 保留原始 EXE，下次补装账号组件、驱动或卸载时可以复用。已有同名缓存不会被覆盖，如需重新下载请先移走该文件。本地 ZIP 只临时提取安装程序，不写入下载缓存。桌面端下载和解包的单文件上限为 2 GiB。命令行核心仍接收 EXE。0.5.53 起，仅应用内官方下载时登记文件身份；卸载时不会清理仍对应托管运行时的原包、无记录的旧缓存或用户选取的本地包。
 
 - 新用户先完成初始配置。可复用本机安装、独立部署或仅使用本地硬件控制。关闭后下次继续，已完成配置的用户直接进入日常界面。「设置 → 功能管理」可查看当前模式并重新配置。若独立互联正在运行，确认后检查传输和设备协作，仅在空闲时停止并进入向导。只需更改模块时，展开「管理互联模块」即可。
+
+### 恢复管家运行时
+
+在 MIPCPlus 中修改功能后，如果管家文件未通过校验，请打开首页或「组件」里的「检查与修复」。独立部署时，先退出管家并停止互联，再选择同版本原始安装包。确认路径和版本后，程序请求管理员权限，还原 `XiaomiPCManager.dll` 并重新校验完整运行时。此操作会替换现有 DLL，保留旁边的备份。若其他必需文件也已损坏，单文件修复会中止。
+
+原版管家请从「打开已安装的应用」进入 Windows 设置，选择原厂的修改或修复选项。若无此选项，请使用同版本原厂安装器。完成后回到 HyperFluent 重新检查。主动记录的文件指纹仅用于提示文件再次变化，不能代替签名校验。
 
 ## 首页与工具
 
@@ -148,10 +154,10 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 | 目录 | 内容 |
 | --- | --- |
-| `desktop/` | WinUI 3 桌面应用（0.6.4，非打包，x64） |
+| `desktop/` | WinUI 3 桌面应用（0.6.5，非打包，x64） |
 | `hardware/`、`plugins/` | 硬件插件契约与 ThinkBook 适配 |
 | `midrop/` | 独立 MiDropExt 的构建脚本和 HyperFluent 转发程序 |
-| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.4），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
+| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.5），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
 | `cli/` | 诊断 CLI（0.1.0）：仅提供 `inspect`、`stage`、`component` |
 | `docs/` | 首次配置、硬件插件和 MIPCPlus 集成说明 |
 
@@ -167,11 +173,11 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 dotnet build .\desktop\HyperFluent.Desktop.csproj -c Release
 ```
 
-在 PowerShell 7 中执行 `.\publish.ps1` 生成 `release/HyperFluent-0.6.4-win-x64.zip` 和同名 MSI。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。已有同名输出时，请用 `-Destination` 指向新目录。发布包附带独立扩展的对应源码。仅重新打包 MSI 时，运行 `.\installer\Build.ps1 -AppFolder <未运行过的发布目录>`。
+在 PowerShell 7 中执行 `.\publish.ps1` 生成 `release/HyperFluent-0.6.5-win-x64.zip` 和同名 MSI。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。已有同名输出时，请用 `-Destination` 指向新目录。发布包附带独立扩展的对应源码。仅重新打包 MSI 时，运行 `.\installer\Build.ps1 -AppFolder <未运行过的发布目录>`。
 
-对本机生成的可信发布包，在 PowerShell 7.3 或以上运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.4-win-x64.zip -Destination .\.local\layout064`。脚本用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容，不安装到系统。请指定未使用的目录；映像和日志保留供复查。此检查不替代安装、升级、修复和卸载验收。
+对本机生成的可信发布包，在 PowerShell 7.3 或以上运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-win-x64.zip -Destination .\.local\layout065`。脚本用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容，不安装到系统。请指定未使用的目录；映像和日志保留供复查。此检查不替代安装、升级、修复和卸载验收。
 
-本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.4-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
+本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
 
 应用、剪贴板与互传的 ICO 和 PNG 已随源码提供。修改 SVG 后，使用 Node.js 和 `@resvg/resvg-js@2.6.2` 执行 `node desktop/Assets/render-icons.cjs` 重新生成，不是发布依赖。
 
