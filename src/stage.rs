@@ -533,7 +533,7 @@ pub fn uninstall(
             }
             pending |= full && state == "pending";
             ensure!(
-                matches!(state.as_str(), "missing" | "external" | "pending"),
+                crate::drivers::unmanaged(&state),
                 "请先检查并移除托管互联驱动：{group}"
             );
         }

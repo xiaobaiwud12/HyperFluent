@@ -27,7 +27,8 @@ $configStart = Get-StatementIndex '^\$action = \$env:HF_PAD_ACTION'
 $configEnd = Get-StatementIndex '^\$pnp = Join-Path'
 $configText = (@($statements[$configStart..$configEnd]) | ForEach-Object { $_.Extent.Text }) -join "`n"
 
-$requiredFunctions = @('Get-PadPackages', 'Get-PadDevices', 'Get-PadState', 'Invoke-PadTool')
+$requiredFunctions = @('Get-PadPackages', 'Get-PadDevices', 'Get-PadState', 'Get-PadBinding', 'Get-PadIdentity',
+    'Get-PadSelection', 'Test-PadSource', 'Invoke-PadTool')
 $functionTexts = foreach ($functionName in $requiredFunctions) {
     $matches = @($statements |
         Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $functionName })
@@ -255,6 +256,12 @@ function Invoke-Isolated {
     $env:HF_PAD_SOURCE = 'C:\offline-source'
     $env:HF_RUNTIME_VERSION = $Runtime
 
+    # SystemDirectory is empty off Windows. No real pnputil or driver store is used.
+    function Join-Path {
+        param([string]$Path, [string]$ChildPath)
+        if (!$Path -and $ChildPath -eq 'pnputil.exe') { return 'MockPnp' }
+        Microsoft.PowerShell.Management\Join-Path $Path $ChildPath
+    }
     . $configBlock
     . $restartBlock
     . $functionBlock
@@ -525,6 +532,232 @@ Invoke-Test 'pad state changed on driver inf mismatch' {
     }
 }
 
+# Run the production install block without invoking a driver tool or touching HKLM.
+function Set-InstallMocks {
+    $script:ownerRecord = New-OwnerRecord @{}
+    $script:bound = 'oem20.inf'
+    $script:bus = [pscustomobject]@{
+        DeviceID = 'ROOT-BUS'; HardwareID = @('Root\XiaomiBusEnumerator')
+        Service = 'XiaomiBusEnumerator'; ConfigManagerErrorCode = 0
+    }
+    $script:busPackage = New-Package 'XiaomiBusEnumerator' 'oem20.inf' 'xiaomibusenumerator.inf_original'
+    $script:hidPackage = New-Package 'VirtualHID' 'oem21.inf' 'virtualhid.inf_original'
+    $script:cameraPackage = New-Package 'VirtualCamera' 'oem22.inf' 'virtualcamera.inf_original'
+    $script:oldHid = New-Package 'VirtualHID' 'oem4.inf' 'virtualhid.inf_amd64_1b69f7e3afddef6c'
+    function Test-Path {
+        param([string]$LiteralPath)
+        if ($LiteralPath -eq $owner) { return $script:ownerExists }
+        return $LiteralPath -eq 'HKLM:\SOFTWARE\HyperFluent'
+    }
+    function Get-Item {
+        param([string]$LiteralPath)
+        if ($LiteralPath -ne $owner) { throw "Unexpected Get-Item: $LiteralPath" }
+        $script:ownerRecord
+    }
+    function New-Item {
+        param([string]$Path)
+        if ($Path -ne $owner -or $script:ownerExists) { throw "Unexpected New-Item: $Path" }
+        $script:ownerExists = $true
+    }
+    function Set-ItemProperty {
+        param([string]$LiteralPath, [string]$Name, [string]$Value)
+        if ($LiteralPath -ne $owner -or !$script:ownerExists) { throw "Unexpected write: $LiteralPath" }
+        $script:ownerRecord.Values[$Name] = $Value
+    }
+    function Get-PnpDevice { $script:allDevices }
+    function Get-PnpDeviceProperty {
+        param([string]$InstanceId, [string]$KeyName)
+        if ($InstanceId -ne 'ROOT-BUS' -or $KeyName -ne 'DEVPKEY_Device_DriverInfPath') { throw 'Unexpected binding' }
+        [pscustomobject]@{ Data = $script:bound }
+    }
+    function Get-AuthenticodeSignature {
+        param([string]$LiteralPath)
+        [pscustomobject]@{ Status='Valid'; SignerCertificate=@{Subject='CN=Microsoft Windows Hardware Compatibility Publisher, C=US'} }
+    }
+    function Test-PadSource($package) { $package.Package.EndsWith('_original') }
+    function Invoke-PadTool([string]$program, [string[]]$parameters) {
+        $script:pnpCalls.Add([pscustomobject]@{ Arguments = $parameters })
+        if ($program -eq "$source\devcon.exe") {
+            if ($script:devices.Count) { throw 'Duplicate bus' }
+            $script:devices = @($script:bus)
+            if ($script:packages.Name -notcontains $script:busPackage.Name) { $script:packages += $script:busPackage }
+        } elseif ($program -eq 'MockPnp' -and $parameters[0] -eq '/add-driver') {
+            if ($parameters[1] -like '*VirtualHID.inf') {
+                if (!$script:hidPackage) { throw 'HID failed' }
+                $script:packages += $script:hidPackage
+            }
+            elseif ($parameters[1] -like '*VirtualCamera.inf') { $script:packages += $script:cameraPackage }
+            else { throw 'Unexpected package' }
+        } else { throw "Unexpected call: $program" }
+    }
+}
+
+Invoke-Test 'old HID alone permits bus repair and survives removal' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:oldHid)
+        $state = Get-PadState
+        Assert-Equal $state 'external-no-bus'
+        Assert-Equal (& $script:installBlock) 'installed'
+        Assert-Equal @(Get-Calls 'install').Count 1
+        Assert-Equal @(Get-Calls '/add-driver').Count 1
+        Assert-Equal $script:ownerRecord.Values.VirtualHID (Get-PadIdentity $script:hidPackage)
+        Assert-Equal $script:ownerRecord.Values.PriorPackages (Get-PadIdentity $script:oldHid)
+        $state = Get-PadState
+        Assert-Equal $state 'installed'
+        $action = 'remove'
+        Remove-Item -LiteralPath Function:Invoke-PadTool
+        . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values -PadDevices $script:devices `
+            -Properties @{ 'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf'; 'ROOT-BUS|DEVPKEY_Device_Children' = @() }
+        Assert-Equal (& $script:removeBlock) 'external-no-bus'
+        Assert-Equal ($script:deletedPackages -join ',') 'oem20.inf,oem21.inf'
+        Assert-Equal $script:removedDevices.Count 1
+        Assert-Equal $script:ownerExists $false
+    }
+}
+
+Invoke-Test 'matching staged packages are reused, only the new bus instance is removed' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:busPackage, $script:hidPackage)
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'installed'
+        Assert-Equal @(Get-Calls '/add-driver').Count 0
+        Assert-Equal $script:ownerRecord.Values.Instance 'ROOT-BUS'
+        Assert-Equal $script:ownerRecord.Values.VirtualHID $null
+        $action = 'remove'
+        Remove-Item -LiteralPath Function:Invoke-PadTool
+        . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values -PadDevices $script:devices `
+            -Properties @{ 'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf'; 'ROOT-BUS|DEVPKEY_Device_Children' = @() }
+        Assert-Equal (& $script:removeBlock) 'external-no-bus'
+        Assert-Equal $script:deletedPackages.Count 0
+        Assert-Equal $script:removedDevices.Count 1
+    }
+}
+
+Invoke-Test 'live external bus without HID is never recreated or removed' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:devices = @($script:bus)
+        $script:packages = @($script:busPackage)
+        $state = Get-PadState
+        Assert-Equal $state 'external-no-hid'
+        Assert-Equal (& $script:installBlock) 'installed'
+        Assert-Equal @(Get-Calls 'install').Count 0
+        Assert-Equal $script:ownerRecord.Values.Instance $null
+        Assert-Equal $script:ownerRecord.Values.ReuseInstance 'ROOT-BUS'
+        $action = 'remove'
+        Remove-Item -LiteralPath Function:Invoke-PadTool
+        . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values -PadDevices $script:devices `
+            -Properties @{ 'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf' }
+        Assert-Equal (& $script:removeBlock) 'external-no-hid'
+        Assert-Equal ($script:deletedPackages -join ',') 'oem21.inf'
+        Assert-Equal $script:removedDevices.Count 0
+    }
+}
+
+Invoke-Test 'external bus reuse requires a healthy unique device and matching published INF' {
+    Invoke-Isolated 'pad-drivers' 'status' {
+        . Set-InstallMocks
+        $script:devices = @($script:bus)
+        $script:packages = @($script:busPackage, $script:hidPackage)
+        Assert-Equal (Get-PadState) 'external-ready'
+        $script:bound = 'oem90.inf'
+        Assert-Equal (Get-PadState) 'external'
+        $script:bound = 'oem20.inf'
+        $script:bus.ConfigManagerErrorCode = 10
+        Assert-Equal (Get-PadState) 'external'
+        $script:bus.ConfigManagerErrorCode = 0
+        $script:devices += $script:bus
+        Assert-Equal (Get-PadState) 'external'
+    }
+}
+
+Invoke-Test 'pending deletion overrides a stale HID package' {
+    Invoke-Isolated 'pad-drivers' 'status' {
+        . Set-InstallMocks
+        $script:packages = @($script:oldHid)
+        function Test-Path { param([string]$LiteralPath) $LiteralPath.EndsWith('Services\VirtualHID') }
+        function Get-Item { New-OwnerRecord @{DeleteFlag=1} }
+        Assert-Equal (Get-PadState) 'pending'
+    }
+}
+
+Invoke-Test 'matching external camera needs no second package or ownership key' {
+    Invoke-Isolated 'camera-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:cameraPackage)
+        $state = Get-PadState
+        Assert-Equal $state 'external-camera'
+        Assert-Equal (& $script:installBlock) 'external-camera'
+        Assert-Equal $script:pnpCalls.Count 0
+        Assert-Equal $script:ownerExists $false
+    }
+}
+
+Invoke-Test 'older camera survives a managed addition and removal' {
+    Invoke-Isolated 'camera-drivers' 'install' {
+        . Set-InstallMocks
+        $old = New-Package 'VirtualCamera' 'oem75.inf' 'virtualcamera.inf_amd64_68e8c8323936db73'
+        $script:packages = @($old)
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'installed'
+        $action = 'remove'
+        Remove-Item -LiteralPath Function:Invoke-PadTool
+        . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values
+        Assert-Equal (& $script:removeBlock) 'external-camera'
+        Assert-Equal ($script:deletedPackages -join ',') 'oem22.inf'
+    }
+}
+
+Invoke-Test 'recycled published INF is not mistaken for saved package' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:oldHid)
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'installed'
+        $script:oldHid.Package = 'virtualhid.inf_amd64_replaced'
+        Assert-Equal (Get-PadState) 'changed'
+    }
+}
+
+Invoke-Test 'HID failure leaves only the newly added bus available for cleanup' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:oldHid)
+        $script:hidPackage = $null
+        $state = Get-PadState
+        Assert-Throws { & $script:installBlock } 'HID failed'
+        Assert-Equal (Get-PadState) 'partial'
+        Assert-Equal $script:ownerRecord.Values.Instance 'ROOT-BUS'
+        Assert-Equal $script:ownerRecord.Values.XiaomiBusEnumerator (Get-PadIdentity $script:busPackage)
+        Assert-Equal $script:ownerRecord.Values.VirtualHID $null
+    }
+}
+
+Invoke-Test 'live orphan HID prevents installing another bus' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:oldHid)
+        $script:allDevices = @([pscustomobject]@{HardwareID=@('Xiaomi\VirtualHID'); Service='VirtualHID'})
+        $state = Get-PadState
+        Assert-Equal $state 'external'
+        Assert-Throws { & $script:installBlock } 'Existing driver state: external'
+        Assert-Equal $script:pnpCalls.Count 0
+    }
+}
+
+Invoke-Test 'new package differing from signed source is never claimed' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:hidPackage.Package = 'virtualhid.inf_unexpected'
+        $state = Get-PadState
+        Assert-Throws { & $script:installBlock } 'Unexpected driver package: VirtualHID'
+        Assert-Equal $script:ownerRecord.Values.VirtualHID $null
+        Assert-Equal (Get-PadState) 'changed'
+    }
+}
+
 Invoke-Test 'install refuses existing state' {
     Invoke-Isolated 'cast-drivers' 'install' {
         $state = 'installed'
@@ -763,6 +996,7 @@ Invoke-Test 'pad bus with another child aborts removal' {
         . Set-RemovalMocks -Packages @($busPackage, $hidPackage) -OwnerValues $ownerValues `
             -PadDevices @($busDevice) -AllDevices @($busDevice) `
             -Properties @{
+                'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf'
                 'ROOT-BUS|DEVPKEY_Device_Children' = @('CHILD-HID', 'CHILD-OTHER')
                 'CHILD-HID|DEVPKEY_Device_HardwareIds' = @('Xiaomi\VirtualHID')
                 'CHILD-OTHER|DEVPKEY_Device_HardwareIds' = @('USB\VID_FFFF')
@@ -797,6 +1031,7 @@ Invoke-Test 'pad removal removes managed HID child and bus' {
         . Set-RemovalMocks -Packages @($busPackage, $hidPackage) -OwnerValues $ownerValues `
             -PadDevices @($busDevice) -AllDevices @($busDevice, $childDevice) `
             -Properties @{
+                'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf'
                 'ROOT-BUS|DEVPKEY_Device_Children' = @('CHILD-HID')
                 'CHILD-HID|DEVPKEY_Device_HardwareIds' = @('Xiaomi\VirtualHID')
                 'CHILD-HID|DEVPKEY_Device_Parent' = 'ROOT-BUS'

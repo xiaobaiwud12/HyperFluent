@@ -2,6 +2,28 @@ use crate::{adapter::Profile, installer, runtime, stage, trust};
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 
+pub fn unmanaged(state: &str) -> bool {
+    matches!(
+        state,
+        "missing"
+            | "external"
+            | "external-ready"
+            | "external-no-bus"
+            | "external-no-hid"
+            | "external-camera"
+            | "pending"
+    )
+}
+
+fn can_install(group: &str, state: &str) -> bool {
+    match state {
+        "missing" => true,
+        "external-no-bus" | "external-no-hid" => group == "pad-drivers",
+        "external-camera" => group == "camera-drivers",
+        _ => false,
+    }
+}
+
 pub fn check_plan(profile: Profile, groups: &[String]) -> Result<()> {
     for (index, group) in groups.iter().enumerate() {
         ensure!(
@@ -18,13 +40,19 @@ pub fn check_plan(profile: Profile, groups: &[String]) -> Result<()> {
         && first != "pad-drivers"
     {
         ensure!(
-            run(profile, "pad-drivers", "status", None)? == "installed",
+            matches!(
+                run(profile, "pad-drivers", "status", None)?.as_str(),
+                "installed" | "external-ready"
+            ),
             "请先核对小米虚拟总线"
         );
     }
     for group in groups {
         let state = run(profile, group, "status", None)?;
-        ensure!(state == "missing", "{group} 状态为 {state}，未开始安装");
+        ensure!(
+            can_install(group, &state),
+            "{group} 状态为 {state}，未开始安装"
+        );
     }
     Ok(())
 }
