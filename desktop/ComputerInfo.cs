@@ -10,12 +10,13 @@ public sealed partial class MainWindow
 {
     private JsonElement computerProcessor;
     private JsonElement computerGraphics;
-    private bool computerDetailsConfirmed;
+    private readonly ComputerDetailsAccess computerDetailsAccess = new();
 
     private void ViewComputer(object sender, RoutedEventArgs args) => OpenSection(ComputerNav, PageSection.Top);
 
-    private bool CanReadComputerDetails => computerDetailsConfirmed && !ExitPending &&
+    private bool DetailsVisible => !ExitPending && AppWindow.IsVisible && ComputerDetailsToggle.IsOn &&
         ComputerPage.Visibility == Visibility.Visible && ComputerDetails.IsExpanded;
+    private bool CanReadComputerDetails => computerDetailsAccess.Enabled && DetailsVisible;
 
     private void CollapseComputerDetails(Expander sender, ExpanderCollapsedEventArgs args) =>
         ComputerDetailsToggle.IsOn = false;
@@ -24,22 +25,27 @@ public sealed partial class MainWindow
     {
         if (!ComputerDetailsToggle.IsOn)
         {
-            computerDetailsConfirmed = false;
+            computerDetailsAccess.Reset();
             ComputerFields.Children.Clear();
             return;
         }
 
         await Execute(async () =>
         {
-            if (!await Confirm("读取详细硬件参数？",
-                "部分设备在通过小米电脑管家查询硬件参数时出现过蓝屏，可能丢失未保存的数据。如果这台电脑曾因此蓝屏，请保持关闭。\n\n" +
-                "确认后将立即查询。展开期间刷新会重新查询，收起或离开此页后自动关闭。",
-                "开启并读取", Root.XamlRoot)) return;
-            if (ExitPending || !ComputerDetailsToggle.IsOn || !ComputerDetails.IsExpanded) return;
-            computerDetailsConfirmed = true;
+            var disks = new CheckBox { Content = "仅本次同时读取硬盘型号和接口", IsChecked = false };
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = "部分设备在通过小米电脑管家查询硬件参数时出现过蓝屏，可能丢失未保存的数据。如果这台电脑曾因此蓝屏，请保持关闭。\n\n" +
+                    "确认后立即查询。刷新时会重新读取详细参数，但会跳过硬盘详情。收起、离开此页或隐藏到托盘后自动关闭。"
+            });
+            body.Children.Add(disks);
+            if (!await Confirm("读取详细硬件参数？", body, "开启并读取", Root.XamlRoot) || !DetailsVisible) return;
+            computerDetailsAccess.Confirm(disks.IsChecked == true);
             await LoadComputerDetails();
         });
-        if (!ExitPending && !computerDetailsConfirmed) ComputerDetailsToggle.IsOn = false;
+        if (!ExitPending && !computerDetailsAccess.Enabled) ComputerDetailsToggle.IsOn = false;
     }
 
     private async void ExpandComputerShortcuts(Expander sender, ExpanderExpandingEventArgs args) =>
@@ -150,6 +156,7 @@ public sealed partial class MainWindow
     private async Task LoadComputerDetails()
     {
         if (!CanReadComputerDetails) return;
+        bool includeDisks = computerDetailsAccess.TakeDiskRequest();
         ComputerFields.Children.Clear();
         void Field(string title, string value)
         {
@@ -174,10 +181,13 @@ public sealed partial class MainWindow
         if (!CanReadComputerDetails) return;
         foreach (var group in memory.EnumerateArray().GroupBy(item => $"{item.GetProperty("memory_type")} · {Capacity(item.GetProperty("memory_capacity").GetInt64())} · {item.GetProperty("memory_speed")} MT/s"))
             Field("内存", $"{group.Key} × {group.Count()}");
-        var disks = await manager.BusinessAsync("get_disk_info_sc", new { });
-        if (!CanReadComputerDetails) return;
-        foreach (var disk in disks.EnumerateArray())
-            Field("硬盘", $"{disk.GetProperty("model")} · {disk.GetProperty("media_type")} · {disk.GetProperty("interface_type")} · {Capacity(disk.GetProperty("capacity").GetInt64())}");
+        if (includeDisks)
+        {
+            var disks = await manager.BusinessAsync("get_disk_info_sc", new { });
+            if (!CanReadComputerDetails) return;
+            foreach (var disk in disks.EnumerateArray())
+                Field("硬盘", $"{disk.GetProperty("model")} · {disk.GetProperty("media_type")} · {disk.GetProperty("interface_type")} · {Capacity(disk.GetProperty("capacity").GetInt64())}");
+        }
         foreach (var (method, title) in new[] { ("get_network_adapter", "网卡"), ("get_sound_device_info", "音频设备") })
         {
             var devices = await manager.BusinessAsync(method, new { });

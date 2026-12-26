@@ -19,6 +19,7 @@ internal static class Program
             return 37;
         }
         await HostStartupChecks();
+        ComputerDetailsChecks();
         PlacementChecks();
         PadConnectionChecks();
         DeviceSessionChecks();
@@ -27,6 +28,22 @@ internal static class Program
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void ComputerDetailsChecks()
+    {
+        var access = new ComputerDetailsAccess();
+        Check("no details or disks before confirmation", !access.Enabled && !access.TakeDiskRequest());
+        access.Confirm(false);
+        Check("details alone never request disks", access.Enabled && !access.TakeDiskRequest());
+        access.Confirm(true);
+        Check("explicit disk request", access.TakeDiskRequest());
+        Check("refresh skips disks", access.Enabled && !access.TakeDiskRequest());
+        access.Confirm(true);
+        access.Reset();
+        Check("leaving clears pending disk request and details", !access.Enabled && !access.TakeDiskRequest());
+        access.Confirm(false);
+        Check("reopening does not reuse previous consent", !access.TakeDiskRequest());
     }
 
     private sealed class StartupClock : TimeProvider

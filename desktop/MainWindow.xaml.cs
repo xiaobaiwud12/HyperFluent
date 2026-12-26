@@ -191,7 +191,11 @@ public sealed partial class MainWindow : Window
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConfigureButton, ActiveMode.Text);
         }
         if (selected != Settings) FeatureManagement.IsExpanded = StartupSettings.IsExpanded = OsdSettings.IsExpanded = false;
-        if (selected != ComputerPage) ComputerDetails.IsExpanded = ComputerShortcuts.IsExpanded = false;
+        if (selected != ComputerPage)
+        {
+            ComputerDetailsToggle.IsOn = false;
+            ComputerDetails.IsExpanded = ComputerShortcuts.IsExpanded = false;
+        }
         foreach (var child in Body.Children)
             child.Visibility = child == selected ? Visibility.Visible : Visibility.Collapsed;
         Scroll.ChangeView(null, 0, null, true);

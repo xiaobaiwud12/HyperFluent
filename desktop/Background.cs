@@ -225,6 +225,8 @@ public sealed partial class MainWindow
                 args.Cancel = true;
                 DeviceOffer.IsOpen = false;
                 deviceReviewRequested = false;
+                ComputerDetailsToggle.IsOn = false;
+                ComputerDetails.IsExpanded = false;
                 AppWindow.Hide();
             }
             else if (updateDownload != null || optionalTools.Any(tool => tool.Downloading))
