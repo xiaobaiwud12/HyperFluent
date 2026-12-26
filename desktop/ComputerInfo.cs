@@ -10,11 +10,37 @@ public sealed partial class MainWindow
 {
     private JsonElement computerProcessor;
     private JsonElement computerGraphics;
+    private bool computerDetailsConfirmed;
 
     private void ViewComputer(object sender, RoutedEventArgs args) => OpenSection(ComputerNav, PageSection.Top);
 
-    private async void ExpandComputerDetails(Expander sender, ExpanderExpandingEventArgs args) =>
-        await Execute(LoadComputerDetails);
+    private bool CanReadComputerDetails => computerDetailsConfirmed && !ExitPending &&
+        ComputerPage.Visibility == Visibility.Visible && ComputerDetails.IsExpanded;
+
+    private void CollapseComputerDetails(Expander sender, ExpanderCollapsedEventArgs args) =>
+        ComputerDetailsToggle.IsOn = false;
+
+    private async void ToggleComputerDetails(object sender, RoutedEventArgs args)
+    {
+        if (!ComputerDetailsToggle.IsOn)
+        {
+            computerDetailsConfirmed = false;
+            ComputerFields.Children.Clear();
+            return;
+        }
+
+        await Execute(async () =>
+        {
+            if (!await Confirm("读取详细硬件参数？",
+                "部分设备在通过小米电脑管家查询硬件参数时出现过蓝屏，可能丢失未保存的数据。如果这台电脑曾因此蓝屏，请保持关闭。\n\n" +
+                "确认后将立即查询。展开期间刷新会重新查询，收起或离开此页后自动关闭。",
+                "开启并读取", Root.XamlRoot)) return;
+            if (ExitPending || !ComputerDetailsToggle.IsOn || !ComputerDetails.IsExpanded) return;
+            computerDetailsConfirmed = true;
+            await LoadComputerDetails();
+        });
+        if (!ExitPending && !computerDetailsConfirmed) ComputerDetailsToggle.IsOn = false;
+    }
 
     private async void ExpandComputerShortcuts(Expander sender, ExpanderExpandingEventArgs args) =>
         await Execute(LoadShortcutGuide);
@@ -101,7 +127,7 @@ public sealed partial class MainWindow
         computerGraphics = graphics;
         ComputerDetails.IsEnabled = true;
         _ = LoadPanelInfo(display, displayText);
-        if (ComputerDetails.IsExpanded) await LoadComputerDetails();
+        if (CanReadComputerDetails) await LoadComputerDetails();
         if (ComputerShortcuts.IsExpanded) await LoadShortcutGuide();
     }
 
@@ -123,6 +149,7 @@ public sealed partial class MainWindow
 
     private async Task LoadComputerDetails()
     {
+        if (!CanReadComputerDetails) return;
         ComputerFields.Children.Clear();
         void Field(string title, string value)
         {
@@ -131,7 +158,7 @@ public sealed partial class MainWindow
             ComputerFields.Children.Add(row);
         }
         var system = await manager.BusinessAsync("get_operating_system_info", new { });
-        if (!ComputerDetails.IsExpanded) return;
+        if (!CanReadComputerDetails) return;
         Field("操作系统", $"{system.GetProperty("os")} · {system.GetProperty("os_architecture")} · {system.GetProperty("os_version")} · {system.GetProperty("os_internal_version")} · {(system.GetProperty("activated_state").GetBoolean() ? "已激活" : "未激活")}");
         Field("处理器", $"基准频率 {computerProcessor.GetProperty("base_clock_speed").GetDouble() / 1000:0.##} GHz · 三级缓存 {computerProcessor.GetProperty("l3_cache_size").GetDouble() / 1024:0.##} MB");
         foreach (var gpu in computerGraphics.EnumerateArray().OrderByDescending(item => item.GetProperty("gpu_type").GetInt32()))
@@ -141,16 +168,20 @@ public sealed partial class MainWindow
             Field(kind, $"{gpu.GetProperty("gpu_name")} · {gpu.GetProperty("manufacturer")}" + (memoryMb > 0 ? $" · {memoryMb} MB" : ""));
         }
         var board = await manager.BusinessAsync("get_baseboard_info", new { });
+        if (!CanReadComputerDetails) return;
         Field("主板", $"{board.GetProperty("baseboard_product")} · BIOS {board.GetProperty("sm_bios_bios_version")} · {board.GetProperty("release_date")}");
         var memory = await manager.BusinessAsync("get_physical_memory_info", new { });
+        if (!CanReadComputerDetails) return;
         foreach (var group in memory.EnumerateArray().GroupBy(item => $"{item.GetProperty("memory_type")} · {Capacity(item.GetProperty("memory_capacity").GetInt64())} · {item.GetProperty("memory_speed")} MT/s"))
             Field("内存", $"{group.Key} × {group.Count()}");
         var disks = await manager.BusinessAsync("get_disk_info_sc", new { });
+        if (!CanReadComputerDetails) return;
         foreach (var disk in disks.EnumerateArray())
             Field("硬盘", $"{disk.GetProperty("model")} · {disk.GetProperty("media_type")} · {disk.GetProperty("interface_type")} · {Capacity(disk.GetProperty("capacity").GetInt64())}");
         foreach (var (method, title) in new[] { ("get_network_adapter", "网卡"), ("get_sound_device_info", "音频设备") })
         {
             var devices = await manager.BusinessAsync(method, new { });
+            if (!CanReadComputerDetails) return;
             foreach (var device in devices.EnumerateArray())
                 Field(title, $"{device.GetProperty("model")} · {device.GetProperty("manufacturer")}");
         }

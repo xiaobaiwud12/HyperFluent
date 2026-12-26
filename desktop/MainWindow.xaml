@@ -300,8 +300,18 @@
                         <StackPanel x:Name="ComputerPage" Spacing="8" Visibility="Collapsed">
                             <TextBlock Text="关于本机" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                             <StackPanel x:Name="ComputerSummary" Spacing="8"/>
-                            <Expander x:Name="ComputerDetails" Header="全部参数与信息" Expanding="ExpandComputerDetails" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                <StackPanel x:Name="ComputerFields" Spacing="6"/>
+                            <Expander x:Name="ComputerDetails" Header="全部参数与信息" IsEnabled="False" Collapsed="CollapseComputerDetails" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="读取详细硬件参数" TextWrapping="Wrap"/>
+                                            <TextBlock Text="部分设备在查询时可能蓝屏。收起后自动关闭。" Style="{StaticResource Detail}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" x:Name="ComputerDetailsToggle" MinWidth="0" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="读取详细硬件参数" OnContent="开" OffContent="关" Toggled="ToggleComputerDetails"/>
+                                    </Grid>
+                                    <StackPanel x:Name="ComputerFields" Spacing="6"/>
+                                </StackPanel>
                             </Expander>
                             <Expander x:Name="ComputerShortcuts" Header="互联快捷键指南" Expanding="ExpandComputerShortcuts" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel x:Name="ShortcutGuide" Spacing="6"/>
