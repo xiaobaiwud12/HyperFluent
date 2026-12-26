@@ -41,6 +41,7 @@ fn sample(product: &str, version: &str) -> Vec<u8> {
 #[serde(rename_all = "camelCase")]
 struct RuntimeContract {
     version: String,
+    manager_sha256: String,
     main_files: usize,
     models: usize,
     model_codes: Vec<String>,
@@ -206,6 +207,7 @@ fn runtime_contracts_cover_adapter_components() {
 #[test]
 fn upstream_rejects_same_count_replacements() {
     let contract = RuntimeContract {
+        manager_sha256: String::new(),
         version: "6.0.2.47".to_owned(),
         main_files: 2,
         models: 2,
@@ -343,6 +345,13 @@ fn upstream() -> Result<()> {
         ]
         .map(str::to_owned);
         stage::extract(&mut input, &package, &components, &ids, &runtime)?;
+        stage::test_manager_recovery(
+            profile,
+            &mut input,
+            &package,
+            &runtime,
+            &contract.manager_sha256,
+        )?;
         stage::deploy_services(profile, &mut input, &package, &runtime, true, true)?;
         ensure!(
             stage::deploy_services(profile, &mut input, &package, &runtime, false, true).is_err(),

@@ -29,6 +29,7 @@ try {
         $line = "| $($runtime.version) | $tier | $($runtime.service) | $($runtime.mainFiles) | $($runtime.models) |"
         if (!$matrix.Where({$_.StartsWith($line)}) -or $runtime.version -notmatch '^\d+(\.\d+){3}$' -or
             $runtime.service -notmatch '^\d+(\.\d+){3}$' -or $runtime.modernTm2431 -isnot [bool] -or
+            $runtime.managerSha256 -cnotmatch '^[0-9A-F]{64}$' -or
             $runtime.id -cne "pcmanager-$($runtime.version)/v2" -or $runtime.download -cnotmatch '^https://cdn\.cnbj1\.fds\.api\.mi-img\.com/[^?#]+\.(exe|zip)$') {
             throw "原厂资料或公开矩阵不匹配：$line"
         }

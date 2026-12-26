@@ -57,6 +57,12 @@ public sealed partial class MainWindow
         var choose = new Button { Content = "选择来源" };
         MipcPlusRows.Children.Add(Row("外部工具", summary, choose, out _, "modules"));
         choose.Click += async (_, _) => await Execute(ChooseMipcPlusDirectory);
+        if (NeedsRecovery)
+        {
+            var repair = new Button { Content = "检查与修复" };
+            repair.Click += RecoverRuntime;
+            MipcPlusRows.Children.Add(Row("运行时文件", "校验通过后才能使用互联。修复无需 MIPCPlus。", repair));
+        }
         if (CanPatchRuntime)
         {
             var notice = RuntimeBackupNotice(MipcRuntimeRoot, manager.OfficialRuntime);
@@ -174,11 +180,28 @@ public sealed partial class MainWindow
         {
             if (manager.ProcessStatus(@"MiSmartShare\MiSmartShareHost") != "未运行")
                 throw new InvalidOperationException("互联宿主仍在运行，请先退出占用程序。");
-            await InvokeMipcCli(cli, arguments);
+            var target = ManagerRuntime.Target;
+            if (root != target.Root) throw new InvalidOperationException("安装位置已变化，请重新检查。");
+            Exception? toolError = null;
+            try { await manager.ModifyRuntimeAsync(() => InvokeMipcCli(cli, arguments)); }
+            catch (Exception error) when (IsOperationError(error)) { toolError = error; }
+            try
+            {
+                if (target != ManagerRuntime.Target) throw new InvalidOperationException("安装位置已变化。");
+                await manager.ConnectAsync();
+            }
+            catch (Exception error) when (IsOperationError(error))
+            {
+                if (restart) resumeAfterRepair = target;
+                string result = toolError == null ? "MIPCPlus 已执行。" : $"MIPCPlus 未完成 · {toolError.Message}";
+                throw new InvalidOperationException($"{result}\n运行时校验未通过 · {error.Message}\n请使用「检查与修复」。", error);
+            }
+            if (restart) await RestoreIndependentShare();
+            if (toolError != null)
+                throw new InvalidOperationException($"MIPCPlus 未完成 · {toolError.Message}\n完整运行时校验通过。", toolError);
         }
         finally
         {
-            if (restart) await RestoreIndependentShare();
             LoadMipcPlusSettings();
         }
     }
@@ -265,7 +288,7 @@ public sealed partial class MainWindow
         if (selected.Length == 0) throw new InvalidOperationException("请至少选择一项功能。");
         var arguments = new[] { "control-center", action, "--dll", MipcManagerDll, "--feature", string.Join(',', selected) };
         await RunRuntimePatch(cli, MipcRuntimeRoot, arguments);
-        Show($"MIPCPlus 已执行功能解锁{(action == "apply" ? "应用" : "还原")}。", InfoBarSeverity.Success);
+        Show($"MIPCPlus 已执行功能解锁{(action == "apply" ? "应用" : "还原")}。完整运行时校验通过。", InfoBarSeverity.Success);
     }
 
     private async Task ChooseMipcPlusDirectory()
@@ -340,7 +363,7 @@ public sealed partial class MainWindow
             arguments.AddRange(["--region", region.Text.ToUpperInvariant()]);
         }
         await RunRuntimePatch(cli, root, arguments.ToArray());
-        Show($"MIPCPlus 已执行{title}操作。", InfoBarSeverity.Success);
+        Show($"MIPCPlus 已执行{title}操作。完整运行时校验通过。", InfoBarSeverity.Success);
     }
 
     private async Task ChooseMipcInstaller()

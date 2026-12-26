@@ -1,6 +1,7 @@
 [
   {
     "version": "6.0.2.47",
+    "managerSha256": "9D2ABE6CD577FA4AD17823EA9A77881FC405CC3A8D14B4FF7183E818A9CD18B5",
     "tier": "primary",
     "id": "pcmanager-6.0.2.47/v2",
     "service": "4.1.1.870",
@@ -88,6 +89,7 @@
   },
   {
     "version": "6.0.0.39",
+    "managerSha256": "9B0DF4A5E6BDCBFBF11FA0352B08B930F6017A7DD75026953359E79396856B72",
     "tier": "compatible",
     "id": "pcmanager-6.0.0.39/v2",
     "service": "4.1.1.726",

@@ -267,7 +267,10 @@ public sealed partial class MainWindow
                 break;
             case SetupStep.Source:
                 if (RuntimePresent)
+                {
                     Card("runtime", $"复用 · {runtime} · {ManagerRuntime.Version}", "继续时检查小米签名和版本。不同版本共用服务名，不同时部署。更换版本前请先卸载当前运行时。");
+                    Action("检查与修复", CheckRuntime);
+                }
                 else
                 {
                     var versions = new ComboBox { Header = "小米电脑管家版本", ItemsSource = ManagerRuntime.Versions,

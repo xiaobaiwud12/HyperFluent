@@ -73,4 +73,33 @@ var coexist = new DiagnosticReport(new Version(1, 2, 3), true, new Version(10, 0
     RuntimeProfile.Primary.Version, false, true, false, null).Markdown();
 if (!coexist.Contains("与原版共存 · 互联事件监听：由原版管家负责") || !coexist.Contains(" · 原版") || coexist.Contains("托管目录"))
     throw new InvalidDataException("Coexistence must not imply a managed installation or listener");
-Console.WriteLine($"PASS diagnostics: {sensitive.Length} private inputs, ownership, restart and error details");
+var directory = Directory.CreateTempSubdirectory("hf-fingerprint-");
+try
+{
+    var file = new RuntimeFile(RuntimeProfile.Primary, directory.FullName, false);
+    if (file.ReadDigest() != RuntimeFile.Missing || file.Changed(RuntimeFile.Missing) ||
+        file.Changed(file.Profile.ManagerSha256) || RuntimeFile.Parse("malformed") != null)
+        throw new InvalidOperationException("An unavailable or original DLL must not be classified as modified");
+    if (file.Preference == (file with { Official = true }).Preference ||
+        file.Preference == (file with { Root = Path.Combine(directory.FullName, "other") }).Preference ||
+        file.Preference == (file with { Profile = file.Profile with { Version = "0.0.0.1" } }).Preference)
+        throw new InvalidOperationException("Fingerprint scope collision");
+    File.WriteAllText(file.FilePath, "abc");
+    string digest = file.ReadDigest();
+    if (!file.Changed(digest)) throw new InvalidOperationException("Changed DLL not detected");
+    string? saved = null;
+    file.ConfirmFingerprint(digest, value => saved = value);
+    if (RuntimeFile.Parse(saved)?.Digest != digest) throw new InvalidOperationException("Fingerprint round trip");
+    File.WriteAllText(file.FilePath, "different");
+    try
+    {
+        file.ConfirmFingerprint(digest, _ => throw new InvalidOperationException("Replaced stale fingerprint"));
+        throw new InvalidOperationException("Changed DLL accepted");
+    }
+    catch (IOException) { }
+    var failed = new RuntimeOperationException(["repair-manager", directory.FullName, digest], 1, digest);
+    if (DiagnosticReport.Describe(failed) != "还原小米电脑管家 DLL · 退出码 1")
+        throw new InvalidOperationException("Repair diagnostics must not expose the path or fingerprint");
+}
+finally { directory.Delete(true); }
+Console.WriteLine($"PASS diagnostics: {sensitive.Length} private inputs, ownership, restart, file fingerprints and error details");

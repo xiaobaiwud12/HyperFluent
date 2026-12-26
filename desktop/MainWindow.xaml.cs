@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(bool uninstalling = false)
     {
         manager = new ManagerRuntime { AllowShare = AllowShare, ThrowIfExiting = ThrowIfExiting };
+        manager.Verified += ForgetFingerprint;
         pluginCatalog = new HardwarePluginCatalog();
         xiaomiModes = new XiaomiModes(manager);
         hardware = [xiaomiModes, new PanelBrightness(), .. pluginCatalog.Load()];
@@ -383,7 +384,10 @@ public sealed partial class MainWindow : Window
         tray.Visible = !Configuring;
         clipboardTray.Visible = !Configuring && ShowClipboardTray;
         PromoteTrayIcons();
-        InstallInfo.Text = manager.Ready
+        bool recovery = NeedsRecovery;
+        RepairRuntime.Visibility = recovery ? Visibility.Visible : Visibility.Collapsed;
+        ImportRuntime.Visibility = recovery ? Visibility.Collapsed : Visibility.Visible;
+        InstallInfo.Text = recovery ? $"运行时尚未通过校验 · {ManagerRuntime.Version}\n{ManagerRuntime.Target.Root}" : manager.Ready
             ? $"{(manager.ManagedRuntime ? "独立部署" : "复用原版")}  ·  {ManagerRuntime.Version}  ·  已验证小米签名\n{manager.DirectoryPath}"
             : $"支持小米电脑管家 {ManagerRuntime.Version}，可从小米官网下载或选择本地 EXE、ZIP。";
         RemoveRuntime.Visibility = manager.ManagedRuntime ? Visibility.Visible : Visibility.Collapsed;
@@ -399,7 +403,7 @@ public sealed partial class MainWindow : Window
         bool needsServices = manager.ManagedRuntime && ManagerRuntime.Interconnect.Any(name => manager.Services[name] != "running");
         bool setup = !manager.Ready || needsServices;
         SetupAction.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
-        SetupAction.Content = manager.Ready ? "启用互联服务" : "导入小米电脑管家";
+        SetupAction.Content = recovery ? "检查与修复" : manager.Ready ? "启用互联服务" : "导入小米电脑管家";
         HomeActions.Visibility = setup ? Visibility.Collapsed : Visibility.Visible;
         HomeDrop.AllowDrop = !setup;
         DropHint.Visibility = HomeActions.Visibility;
@@ -412,7 +416,8 @@ public sealed partial class MainWindow : Window
         StopServices.Visibility = ManagedInterconnect("running").Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RemoveServices.Visibility = ManagedInterconnect("running", "stopped").Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RemoveServices.IsEnabled = manager.LanServices.Count == 0;
-        Summary.Text = !manager.Ready ? "先导入小米电脑管家运行时，再与附近设备互传文件。" :
+        Summary.Text = recovery ? "已检测到小米电脑管家运行时。请检查文件和签名，校验通过后即可连接。" :
+            !manager.Ready ? "先导入小米电脑管家运行时，再与附近设备互传文件。" :
             loginWait.IsEnabled ? "正在等待 Windows 启动互联服务，最长 3 分钟。" :
             needsServices ? $"互联服务已运行 {ManagedInterconnect("running").Length} / {ManagerRuntime.Interconnect.Length} 项。启用其余服务需要管理员权限。" :
             manager.Listening ? "独立互联已启动，正在监听设备和传输请求。" :
@@ -691,7 +696,8 @@ public sealed partial class MainWindow : Window
 
     private void SetupShare(object sender, RoutedEventArgs args)
     {
-        if (manager.Ready) StartServices(sender, args);
+        if (NeedsRecovery) RecoverRuntime(sender, args);
+        else if (manager.Ready) StartServices(sender, args);
         else Install(sender, args);
     }
 

@@ -31,13 +31,20 @@ pub fn managed(profile: Profile) -> Result<PathBuf> {
         .join(profile.version))
 }
 
+pub(crate) const MANAGER_DLL: &str = "XiaomiPCManager.dll";
+
 pub fn verify(profile: Profile, root: &Path) -> Result<()> {
+    verify_with_manager(profile, root, &root.join(MANAGER_DLL))
+}
+
+// Preflight a replacement against the installed client and every other required file.
+pub(crate) fn verify_with_manager(profile: Profile, root: &Path, dll: &Path) -> Result<()> {
     let client = root.join("XiaomiPCManager.exe");
     let _verified = trust::open_verified(&client)?;
     let version = file_version(&client)?;
     ensure!(version == profile.version, "不支持此客户端版本 {version}");
+    trust::open_verified(dll).with_context(|| format!("运行时文件检查失败 {MANAGER_DLL}"))?;
     for name in [
-        "XiaomiPCManager.dll",
         "XiaomiHost.exe",
         "xpmcli.exe",
         r"MiSmartShare\MiSmartShareHost.exe",

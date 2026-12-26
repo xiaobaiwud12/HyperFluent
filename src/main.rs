@@ -101,6 +101,7 @@ fn run() -> Result<()> {
     let mut device_model = None;
     let mut groups = &[][..];
     let (path, request) = match args {
+        [command, path, _] if command == "repair-manager" => (path, None),
         [command, path, options @ ..] if command == "setup" => {
             with_account = options.first().is_some_and(|option| option == "--account");
             let rest = &options[usize::from(with_account)..];
@@ -134,7 +135,7 @@ fn run() -> Result<()> {
         }
         [command, path, output, ids @ ..] if command == "stage" => (path, Some((output, ids))),
         _ => bail!(
-            "hyperfluent-core [--runtime <版本>] inspect <exe> | stage <exe> <新目录> <组件...> | deploy <exe> | setup <exe> [--account] [--device-service=TMxxxx] [驱动组...] | setup-drivers <exe> <驱动组...> | deploy-account <exe> | deploy-device <exe> <TMxxxx> | verify <版本目录> | uninstall-preview <exe> | uninstall <exe> | services <操作> [名称...] | lan status/apply/restore | lan recover <pid> | direct status/enable/remove | (pad-drivers|cast-drivers|camera-drivers) status/install <exe>/remove | clients status/register/remove"
+            "hyperfluent-core [--runtime <版本>] inspect <exe> | stage <exe> <新目录> <组件...> | deploy <exe> | setup <exe> [--account] [--device-service=TMxxxx] [驱动组...] | setup-drivers <exe> <驱动组...> | deploy-account <exe> | deploy-device <exe> <TMxxxx> | verify <版本目录> | repair-manager <exe> <原文件 SHA256 或 missing> | uninstall-preview <exe> | uninstall <exe> | services <操作> [名称...] | lan status/apply/restore | lan recover <pid> | direct status/enable/remove | (pad-drivers|cast-drivers|camera-drivers) status/install <exe>/remove | clients status/register/remove"
         ),
     };
     if !groups.is_empty() {
@@ -150,7 +151,7 @@ fn run() -> Result<()> {
                 + groups.len()
         }
         "setup-drivers" => 3 + groups.len(),
-        "deploy" => 5,
+        "deploy" | "repair-manager" => 5,
         "uninstall-full" => 15 + services::SERVICES.len(),
         "deploy-account" => 4,
         "deploy-device" => 5,
@@ -168,6 +169,9 @@ fn run() -> Result<()> {
             "安装包与所选版本 {} 不一致",
             profile.version
         );
+    }
+    if args[0] == "repair-manager" {
+        return stage::repair_manager(profile, &mut file, &installer, &args[2]);
     }
     if let Some(model) = device_model {
         ensure!(

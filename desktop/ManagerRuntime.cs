@@ -56,16 +56,42 @@ internal sealed class ManagerRuntime
     internal bool ManagedRuntime => Ready && DirectoryPath == Managed;
     internal bool OfficialRuntime => Ready && DirectoryPath == Official && HasOfficialClient;
 
+    internal static RuntimeFile Target => HasOfficialClient
+        ? new(RuntimeProfile.For(Version), Official, true)
+        : new(RuntimeProfile.For(Version), Managed, false);
+    internal event Action<RuntimeFile>? Verified;
+    private bool modifyingRuntime;
+    private int revision;
+
+    internal async Task ModifyRuntimeAsync(Func<Task> operation)
+    {
+        if (modifyingRuntime) throw new InvalidOperationException("正在处理运行时文件。");
+        Adapter = "";
+        revision++;
+        modifyingRuntime = true;
+        try { await operation(); }
+        finally { modifyingRuntime = false; }
+    }
+
     internal async Task ConnectAsync()
     {
+        if (modifyingRuntime) throw new InvalidOperationException("正在处理运行时文件。");
+        int current = revision;
         Adapter = "";
         await RefreshServicesAsync();
-        DirectoryPath = HasOfficialClient ? Official : Managed;
+        var target = Target;
+        DirectoryPath = target.Root;
         if (!Directory.Exists(DirectoryPath))
             throw new InvalidOperationException($"请在「组件」中导入小米电脑管家 {Version} 安装包。");
         var verified = await RunAsync(Core, "verify", DirectoryPath);
+        if (current != revision || target != Target)
+            throw new InvalidOperationException("运行时已变化，请重新检查。");
         Adapter = verified.GetProperty("adapter").GetString()!;
+        Verified?.Invoke(target);
     }
+
+    internal Task RepairManagerAsync(string package, string expected) =>
+        ModifyRuntimeAsync(() => ElevateAsync(ReportStep, "repair-manager", package, expected));
 
     internal static Task<JsonElement> InspectAsync(string path, CancellationToken token) => RunAsync(Core, ["inspect", path], token);
 

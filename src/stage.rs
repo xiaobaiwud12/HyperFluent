@@ -320,6 +320,164 @@ pub fn deploy(
     }
 }
 
+// The digest only guards against a different file being installed while the
+// confirmation dialog was open. Trust always comes from the signed package.
+fn check_repair_target(target: &Path, expected: &str) -> Result<bool> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+
+    let metadata = match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && expected == "missing" => {
+            return Ok(false);
+        }
+        other => other.context("无法核对待修复文件，请重新检查")?,
+    };
+    ensure!(
+        metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "待修复文件已重定向或不是普通文件"
+    );
+    let file = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(target)?;
+    let mut bytes = Vec::new();
+    const LIMIT: u64 = 128 * 1024 * 1024;
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "待修复文件过大，未覆盖");
+    let mut digest = [0u8; 32];
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            std::ptr::null(),
+            0,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            digest.as_mut_ptr(),
+            digest.len() as u32,
+        )
+    };
+    ensure!(status == 0, "无法核对待修复文件指纹");
+    let actual: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
+    ensure!(expected == actual, "文件在确认后发生了变化，请重新检查");
+    Ok(true)
+}
+
+pub fn repair_manager(
+    profile: Profile,
+    input: &mut File,
+    installer: &Installer,
+    expected: &str,
+) -> Result<()> {
+    use crate::runtime;
+
+    let root = runtime::managed(profile)?;
+    let program_files = runtime::program_files()?;
+    ensure!(
+        !program_files
+            .join(r"MI\XiaomiPCManager")
+            .join(profile.version)
+            .join("XiaomiPCManager.exe")
+            .try_exists()?,
+        "检测到同版本原版管家，请使用原厂修复入口"
+    );
+    ensure!(
+        fs::canonicalize(&root)?
+            == fs::canonicalize(&program_files)?
+                .join(r"HyperFluent\Runtime")
+                .join(profile.version),
+        "运行时目录已重定向"
+    );
+    restore_manager(profile, input, installer, &root, expected)
+}
+
+fn restore_manager(
+    profile: Profile,
+    input: &mut File,
+    installer: &Installer,
+    root: &Path,
+    expected: &str,
+) -> Result<()> {
+    use crate::runtime::{self, MANAGER_DLL};
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    ensure!(
+        installer.manifest.product_version == profile.version,
+        "安装包版本与运行时不一致"
+    );
+    let staging = root.join(format!(".repair-{}", std::process::id()));
+    fs::create_dir(&staging)?;
+    let result = (|| {
+        crate::progress::next("提取并验证同版本原厂文件和其余运行时组件");
+        unpack(
+            input,
+            installer,
+            "main",
+            &staging,
+            &[MANAGER_DLL.to_owned()],
+        )?;
+        let original = staging.join(MANAGER_DLL);
+        runtime::verify_with_manager(profile, root, &original)?;
+        let target = root.join(MANAGER_DLL);
+        let mut flags = MOVEFILE_WRITE_THROUGH;
+        if check_repair_target(&target, expected)? {
+            flags |= MOVEFILE_REPLACE_EXISTING;
+        }
+        move_file(&original, Some(&target), flags)
+            .context("无法替换 XiaomiPCManager.dll，请退出占用程序后重试")?;
+        crate::progress::next("重新验证完整运行时");
+        runtime::verify(profile, root).context("文件已还原，但完整运行时校验未通过")
+    })();
+    finish_staging(&staging, result)
+}
+
+#[cfg(test)]
+const ABC_SHA256: &str = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+
+#[test]
+fn repair_requires_the_confirmed_file_or_confirmed_absence() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("hf-repair-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let target = root.join(crate::runtime::MANAGER_DLL);
+    assert!(!check_repair_target(&target, "missing")?);
+    assert!(check_repair_target(&target, ABC_SHA256).is_err());
+    fs::write(&target, b"abc")?;
+    assert!(check_repair_target(&target, ABC_SHA256)?);
+    assert!(check_repair_target(&target, "missing").is_err());
+    fs::write(&target, b"changed")?;
+    assert!(check_repair_target(&target, ABC_SHA256).is_err());
+    assert!(check_repair_target(&root, "missing").is_err());
+    finish_staging(&root, Ok(()))
+}
+
+#[cfg(test)]
+pub(crate) fn test_manager_recovery(
+    profile: Profile,
+    input: &mut File,
+    package: &Installer,
+    root: &Path,
+    original: &str,
+) -> Result<()> {
+    let target = root.join(crate::runtime::MANAGER_DLL);
+    let backup = root.join("XiaomiPCManager.dll.orig.bak");
+    assert!(check_repair_target(&target, original)?);
+    fs::write(&backup, b"untrusted")?;
+    fs::write(&target, b"abc")?;
+    assert!(crate::runtime::verify(profile, root).is_err());
+    let host = root.join("XiaomiHost.exe");
+    let saved = root.join("saved.exe");
+    fs::rename(&host, &saved)?;
+    assert!(restore_manager(profile, input, package, root, ABC_SHA256).is_err());
+    assert_eq!(fs::read(&target)?, b"abc");
+    fs::rename(saved, host)?;
+    restore_manager(profile, input, package, root, ABC_SHA256)?;
+    assert!(check_repair_target(&target, original)?);
+    fs::remove_file(&target)?;
+    restore_manager(profile, input, package, root, "missing")?;
+    assert!(check_repair_target(&target, original)?);
+    assert_eq!(fs::read(backup)?, b"untrusted");
+    crate::runtime::verify(profile, root)
+}
+
 fn compare_directory(
     root: &Path,
     reference: &Path,

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace HyperFluent.Desktop;
 
 internal sealed record RuntimeProfile(string Version, string Tier, string Id, string Service, string Download, bool ModernTm2431,
-    string[] ModelCodes)
+    string[] ModelCodes, string ManagerSha256)
 {
     internal static readonly RuntimeProfile[] All = ReadCatalog();
     internal static RuntimeProfile Primary => All.Single(profile => profile.Tier == "primary");
