@@ -458,6 +458,7 @@ Invoke-Test 'user owner subkey reports changed' {
 
 Invoke-Test 'pad state installed' {
     Invoke-Isolated 'pad-drivers' 'status' {
+        function Get-PnpDevice { @() }
         $busPackage = New-Package 'XiaomiBusEnumerator' 'oem20.inf' 'xiaomibusenumerator.inf_amd64_offline'
         $hidPackage = New-Package 'VirtualHID' 'oem21.inf' 'virtualhid.inf_amd64_offline'
         $script:packages = @($busPackage, $hidPackage)
@@ -567,6 +568,9 @@ function Set-InstallMocks {
     function Get-PnpDevice { $script:allDevices }
     function Get-PnpDeviceProperty {
         param([string]$InstanceId, [string]$KeyName)
+        if ($InstanceId -eq 'HID-1' -and $KeyName -eq 'DEVPKEY_Device_DriverInfPath') {
+            return [pscustomobject]@{ Data = $script:hidBound }
+        }
         if ($InstanceId -ne 'ROOT-BUS' -or $KeyName -ne 'DEVPKEY_Device_DriverInfPath') { throw 'Unexpected binding' }
         [pscustomobject]@{ Data = $script:bound }
     }
@@ -661,7 +665,15 @@ Invoke-Test 'external bus reuse requires a healthy unique device and matching pu
         . Set-InstallMocks
         $script:devices = @($script:bus)
         $script:packages = @($script:busPackage, $script:hidPackage)
+        Assert-Equal (Get-PadState) 'external-hid'
+        $script:allDevices = @([pscustomobject]@{
+            HardwareID=@('Xiaomi\VirtualHID'); Service='VirtualHID'; DeviceID='HID-1'; ConfigManagerErrorCode=0
+        })
+        $script:hidBound = 'oem21.inf'
         Assert-Equal (Get-PadState) 'external-ready'
+        $script:hidBound = 'oem4.inf'
+        Assert-Equal (Get-PadState) 'external'
+        $script:hidBound = 'oem21.inf'
         $script:bound = 'oem90.inf'
         Assert-Equal (Get-PadState) 'external'
         $script:bound = 'oem20.inf'
@@ -670,6 +682,73 @@ Invoke-Test 'external bus reuse requires a healthy unique device and matching pu
         $script:bus.ConfigManagerErrorCode = 0
         $script:devices += $script:bus
         Assert-Equal (Get-PadState) 'external'
+    }
+}
+
+Invoke-Test 'healthy external bus and identical staged HID need no driver changes' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:devices = @($script:bus)
+        $script:packages = @($script:busPackage, $script:hidPackage)
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'external-hid'
+        Assert-Equal $script:pnpCalls.Count 0
+        Assert-Equal $script:ownerExists $false
+    }
+}
+
+Invoke-Test 'a stale HID can coexist with a new package without replacing the live external bus' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:devices = @($script:bus)
+        $script:packages = @($script:busPackage, $script:oldHid)
+        $state = Get-PadState
+        Assert-Equal $state 'external-hid'
+        Assert-Equal (& $script:installBlock) 'installed'
+        Assert-Equal @(Get-Calls 'install').Count 0
+        Assert-Equal @(Get-Calls '/add-driver').Count 1
+        Assert-Equal $script:ownerRecord.Values.ReuseInstance 'ROOT-BUS'
+        $script:allDevices = @([pscustomobject]@{
+            HardwareID=@('Xiaomi\VirtualHID'); Service='VirtualHID'; DeviceID='HID-1'; ConfigManagerErrorCode=0
+        })
+        $script:hidBound = 'oem4.inf'
+        Assert-Equal (Get-PadState) 'binding-error'
+        $script:hidBound = 'oem21.inf'
+        Assert-Equal (Get-PadState) 'installed'
+        $script:allDevices[0].ConfigManagerErrorCode = 10
+        Assert-Equal (Get-PadState) 'binding-error'
+        $action = 'remove'
+        Remove-Item -LiteralPath Function:Invoke-PadTool
+        . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values -PadDevices $script:devices `
+            -Properties @{ 'ROOT-BUS|DEVPKEY_Device_DriverInfPath' = 'oem20.inf' }
+        Assert-Equal (& $script:removeBlock) 'external-hid'
+        Assert-Equal ($script:deletedPackages -join ',') 'oem21.inf'
+        Assert-Equal $script:removedDevices.Count 0
+    }
+}
+
+Invoke-Test 'orphan HID without packages must not be treated as a clean installation' {
+    Invoke-Isolated 'pad-drivers' 'install' {
+        . Set-InstallMocks
+        $script:allDevices = @([pscustomobject]@{ HardwareID=@('Xiaomi\VirtualHID') })
+        Assert-Equal (Get-PadState) 'external'
+    }
+}
+
+Invoke-Test 'an active managed camera must use the recorded package and report no error' {
+    Invoke-Isolated 'camera-drivers' 'install' {
+        . Set-InstallMocks
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'installed'
+        $script:devices = @([pscustomobject]@{
+            Service='VirtualCamera'; DeviceID='CAM-1'; ConfigManagerErrorCode=0
+        })
+        function Get-PadBinding { $script:bound }
+        Assert-Equal (Get-PadState) 'binding-error'
+        $script:bound = 'oem22.inf'
+        Assert-Equal (Get-PadState) 'in-use'
+        $script:devices[0].ConfigManagerErrorCode = 10
+        Assert-Equal (Get-PadState) 'binding-error'
     }
 }
 

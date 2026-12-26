@@ -57,9 +57,10 @@ internal sealed class DiagnosticReport
             "camera-drivers" => "摄像头",
             _ => throw new ArgumentOutOfRangeException(nameof(group))
         };
-        string status = DriverState.ExternalDescription(group, state) ?? state switch
+        string status = DriverState.Description(group, state) ?? state switch
         {
-            "installed" => "托管 · 已安装",
+            "installed" when group == "pad-drivers" => "托管 · 总线已绑定，HID 已入库",
+            "installed" => "托管 · 驱动包已入库",
             "partial" => "托管 · 部分安装",
             "missing" => "未安装",
             "in-use" => "托管 · 设备使用中",

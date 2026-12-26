@@ -81,7 +81,7 @@ public sealed partial class MainWindow
             {
                 var driver = drivers[index];
                 string state = states[index];
-                string status = DriverState.ExternalDescription(driver.Group, state) ?? state switch
+                string status = DriverState.Description(driver.Group, state) ?? state switch
                 {
                     "installed" => driver == BusDriver ? "总线正常，HID 已入库" : "已入库",
                     "missing" => "未安装",
@@ -109,7 +109,8 @@ public sealed partial class MainWindow
                         }
                         else status += "，请先核对虚拟总线";
                     }
-                    option.IsChecked = option.IsEnabled && defaults.Contains(driver);
+                    option.IsChecked = option.IsEnabled && defaults.Contains(driver) &&
+                        (state != "external-hid" || setup.Planned("padShare") == true);
                     driverOptions.Add((driver, option));
                     action = option;
                 }

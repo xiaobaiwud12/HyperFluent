@@ -52,6 +52,7 @@ foreach (var (group, state, hint, install, ready) in new[]
 {
     ("pad-drivers", "external-no-bus", "缺少虚拟总线设备", true, false),
     ("pad-drivers", "external-no-hid", "缺少 HID", true, false),
+    ("pad-drivers", "external-hid", "未检测到活动 HID", true, true),
     ("pad-drivers", "external-ready", "外部虚拟总线绑定正常", false, true),
     ("camera-drivers", "external-camera", "已有外部摄像头包", true, false),
     ("camera-drivers", "external-ready", "外部虚拟摄像头已绑定", false, false),
@@ -66,6 +67,10 @@ foreach (var (group, state, hint, install, ready) in new[]
         throw new InvalidOperationException($"Driver decision: {group}, {state}");
 }
 if (!DriverState.InstallationVerified("camera-drivers", "external-camera") ||
+    !DriverState.InstallationVerified("pad-drivers", "external-hid") ||
+    DriverState.InstallationVerified("camera-drivers", "external-hid") ||
+    DriverState.CanInstall("binding-error") || DriverState.BusReady("binding-error") ||
+    DriverState.Unmanaged("binding-error") || DriverState.InstallationVerified("pad-drivers", "binding-error") ||
     DriverState.InstallationVerified("pad-drivers", "external-no-bus") ||
     DriverState.Unmanaged("installed") || DriverState.Unmanaged("partial") || DriverState.Unmanaged("changed"))
     throw new InvalidOperationException("Driver verification or removal guard");

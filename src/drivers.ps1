@@ -85,11 +85,14 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
             if (Test-Path -LiteralPath $key) { Get-Item -LiteralPath $key }
         }
         if ($services | Where-Object { $_.GetValue('DeleteFlag') -eq 1 }) { return 'pending' }
+        if (!$packageOnly) {
+            $hid = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains $hidId })
+            if (!$devices.Count -and $hid.Count) { return 'external' }
+        }
         if (!$packages.Count -and !$devices.Count -and !$services) { return 'missing' }
         if (!$packageOnly) {
             # HID is created on demand. A live endpoint must not be rebound by a repair.
-            $hid = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains $hidId })
-            if (!$devices.Count -and $packages.Count -and !$hid.Count) { return 'external-no-bus' }
+            if (!$devices.Count -and $packages.Count) { return 'external-no-bus' }
             if ($devices.Count -eq 1 -and $devices[0].Service -eq 'XiaomiBusEnumerator' -and
                 $devices[0].ConfigManagerErrorCode -eq 0) {
                 $bound = Get-PadBinding $devices[0]
@@ -99,7 +102,8 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
                         if ($endpoint.Service -ne 'VirtualHID' -or $endpoint.ConfigManagerErrorCode -ne 0 -or
                             (Get-PadBinding $endpoint) -notin $hidInfs) { return 'external' }
                     }
-                    if ($hidInfs) { return 'external-ready' }
+                    if ($hid.Count) { return 'external-ready' }
+                    if ($hidInfs) { return 'external-hid' }
                     return 'external-no-hid'
                 }
             }
@@ -121,6 +125,11 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
     try { $selected = @(Get-PadSelection $record $packages) }
     catch { return 'changed' }
     if ($packageOnly) {
+        if ($env:HF_PAD_GROUP -eq 'camera-drivers' -and $devices.Count -and
+            ($devices.Count -ne 1 -or $devices[0].Service -ne 'VirtualCamera' -or
+             $devices[0].ConfigManagerErrorCode -ne 0 -or (Get-PadBinding $devices[0]) -notin $selected.Name)) {
+            return 'binding-error'
+        }
         if ($devices.Count) { return 'in-use' }
         if ($selected.Count -eq $folders.Count) { return 'installed' }
         return 'partial'
@@ -135,7 +144,14 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
     if ($devices.Count) {
         $bound = Get-PadBinding $devices[0]
         if (!$bound -or $bound -ne ($selected | Where-Object Service -eq 'XiaomiBusEnumerator').Name) { return 'changed' }
-        if ($devices[0].ConfigManagerErrorCode -eq 0 -and $selected.Service -contains 'VirtualHID') { return 'installed' }
+        if ($devices[0].ConfigManagerErrorCode -eq 0 -and $selected.Service -contains 'VirtualHID') {
+            $hidInf = ($selected | Where-Object Service -eq 'VirtualHID').Name
+            foreach ($endpoint in Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains $hidId }) {
+                if ($endpoint.Service -ne 'VirtualHID' -or $endpoint.ConfigManagerErrorCode -ne 0 -or
+                    (Get-PadBinding $endpoint) -ne $hidInf) { return 'binding-error' }
+            }
+            return 'installed'
+        }
     }
     return 'partial'
 }
@@ -174,7 +190,7 @@ if (Test-Path -Path "$env:ProgramFiles\MI\XiaomiPCManager\*\XiaomiPCManager.exe"
     throw 'An official installation is present.'
 }
 if ($action -eq 'install') {
-    if ($state -notin 'missing','external-no-bus','external-no-hid','external-camera') { throw "Existing driver state: $state" }
+    if ($state -notin 'missing','external-no-bus','external-no-hid','external-hid','external-camera') { throw "Existing driver state: $state" }
     foreach ($service in $folders.Keys) {
         $catalog = "$($folders[$service])\$service.cat"
         $signature = Get-AuthenticodeSignature -LiteralPath "$source\Drivers\$catalog"
@@ -189,14 +205,15 @@ if ($action -eq 'install') {
     $reuse = @{}
     foreach ($package in $before) {
         $service = $package.Service
-        if ($state -eq 'external-no-hid') {
-            if ($service -ne 'XiaomiBusEnumerator' -or $package.Name -ne (Get-PadBinding $devices[0])) { continue }
+        if ($state -in 'external-no-hid','external-hid' -and $service -eq 'XiaomiBusEnumerator') {
+            if ($package.Name -ne (Get-PadBinding $devices[0])) { continue }
         } elseif (!(Test-PadSource $package)) { continue }
         if ($reuse.ContainsKey($service)) { throw "Ambiguous driver package: $service" }
         $reuse[$service] = Get-PadIdentity $package
     }
     if ($state -eq 'external-camera' -and $reuse.VirtualCamera) { $state; return }
-    if ($state -eq 'external-no-hid' -and !$reuse.XiaomiBusEnumerator) { throw 'Bus binding changed.' }
+    if ($state -in 'external-no-hid','external-hid' -and !$reuse.XiaomiBusEnumerator) { throw 'Bus binding changed.' }
+    if ($state -eq 'external-hid' -and $reuse.VirtualHID) { $state; return }
     if (!$packageOnly -and !$devices.Count) {
         $oldBusIds = @((Get-PnpDevice | Where-Object { $_.HardwareID -contains $busId }).InstanceId)
     }

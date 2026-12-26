@@ -10,6 +10,7 @@ pub fn unmanaged(state: &str) -> bool {
             | "external-ready"
             | "external-no-bus"
             | "external-no-hid"
+            | "external-hid"
             | "external-camera"
             | "pending"
     )
@@ -18,7 +19,7 @@ pub fn unmanaged(state: &str) -> bool {
 fn can_install(group: &str, state: &str) -> bool {
     match state {
         "missing" => true,
-        "external-no-bus" | "external-no-hid" => group == "pad-drivers",
+        "external-no-bus" | "external-no-hid" | "external-hid" => group == "pad-drivers",
         "external-camera" => group == "camera-drivers",
         _ => false,
     }
@@ -42,7 +43,7 @@ pub fn check_plan(profile: Profile, groups: &[String]) -> Result<()> {
         ensure!(
             matches!(
                 run(profile, "pad-drivers", "status", None)?.as_str(),
-                "installed" | "external-ready"
+                "installed" | "external-ready" | "external-hid"
             ),
             "请先核对小米虚拟总线"
         );

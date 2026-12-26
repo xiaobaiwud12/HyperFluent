@@ -665,7 +665,7 @@ public sealed partial class MainWindow : Window
             }
         }
         string state = await ManagerRuntime.PadDriverStatusAsync(group);
-        hint.Text = DriverState.ExternalDescription(group, state) ?? state switch
+        hint.Text = DriverState.Description(group, state) ?? state switch
         {
             "missing" when camera => "未安装。可从原始管家安装包提取小米虚拟摄像头驱动包。",
             "installed" when camera => "虚拟摄像头驱动包已入库。请在键鼠共享驱动中核对虚拟总线，再验证视频应用。",
@@ -689,6 +689,8 @@ public sealed partial class MainWindow : Window
         };
         if (install == true && state == "external-camera")
             hint.Text = "已核对，外部摄像头包与所选原包一致。保留原有归属。";
+        if (install == true && state == "external-hid")
+            hint.Text = "已核对，外部 HID 包与所选原包一致。保留原有归属，请连接设备验证键鼠共享。";
         if (install == true && !DriverState.InstallationVerified(group, state) ||
             install == false && !DriverState.Unmanaged(state))
             throw new InvalidOperationException("驱动状态与请求不符，请检查当前安装。");
