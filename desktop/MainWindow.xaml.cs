@@ -640,7 +640,7 @@ public sealed partial class MainWindow : Window
                     : cast
                     ? "将从原始管家安装包提取小米虚拟显示和音频驱动，以管理员权限加入 Windows 驱动仓库。不切换当前显示器或音频设备。投屏还需虚拟总线，入库不代表连接成功。"
                     : "请选择原始管家安装包。将以管理员权限安装小米虚拟总线和虚拟 HID 驱动，不改动无线网卡或蓝牙驱动。安装完成后仍需验证平板连接。";
-                if (!await Confirm("安装" + title, detail, "选择原包")) return;
+                if (!await Confirm("安装" + title, detail + "\n\n已有驱动包将保留。只登记本次新增的驱动包和虚拟总线设备。", "选择原包")) return;
             }
             else if (!await Confirm("移除" + title, camera
                 ? "仅移除本程序登记且未使用的小米虚拟摄像头驱动包，保留虚拟总线和其他摄像头驱动。"
@@ -660,7 +660,7 @@ public sealed partial class MainWindow : Window
             }
         }
         string state = await ManagerRuntime.PadDriverStatusAsync(group);
-        hint.Text = state switch
+        hint.Text = DriverState.ExternalDescription(group, state) ?? state switch
         {
             "missing" when camera => "未安装。可从原始管家安装包提取小米虚拟摄像头驱动包。",
             "installed" when camera => "虚拟摄像头驱动包已入库。请在键鼠共享驱动中核对虚拟总线，再验证视频应用。",
@@ -671,14 +671,21 @@ public sealed partial class MainWindow : Window
             "missing" => "未安装。可从原始管家安装包提取小米虚拟总线和虚拟 HID 驱动。",
             "installed" => "小米虚拟总线正常，虚拟 HID 驱动包已入库。连接结果请在键鼠共享页确认。",
             "partial" => "托管驱动不完整。请先移除已登记的部分，再重新安装。",
-            "external" => "检测到非托管设备、服务或驱动包，未更改。请在设备管理器核对驱动状态。",
             "changed" => "设备或驱动包与安装记录不符。已停止自动管理，请在设备管理器中检查。",
-            "pending" => "驱动包已移除，Windows 仍在清理服务。请稍后再检查，必要时重启电脑。",
+            "pending" => "Windows 仍在清理驱动服务。请稍后再检查，必要时重启电脑。",
             _ => throw new InvalidDataException("无法识别互联驱动状态。")
         };
-        action.Tag = state switch { "missing" => true, "installed" or "partial" => false, _ => (bool?)null };
-        action.Content = action.Tag switch { true => "安装驱动", false => "移除驱动", _ => "重新检查" };
-        if (install == true && state != "installed" || install == false && state is not ("missing" or "pending"))
+        action.Tag = DriverState.CanInstall(state) ? true : state is "installed" or "partial" ? false : (bool?)null;
+        action.Content = action.Tag switch
+        {
+            true => state == "missing" ? "安装驱动" : "核对并补装",
+            false => "移除驱动",
+            _ => "重新检查"
+        };
+        if (install == true && state == "external-camera")
+            hint.Text = "已核对，外部摄像头包与所选原包一致。保留原有归属。";
+        if (install == true && !DriverState.InstallationVerified(group, state) ||
+            install == false && !DriverState.Unmanaged(state))
             throw new InvalidOperationException("驱动状态与请求不符，请检查当前安装。");
     }
 

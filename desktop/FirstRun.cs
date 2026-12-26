@@ -487,7 +487,7 @@ public sealed partial class MainWindow
                     foreach (var driver in drivers)
                     {
                         ShowSetupStep(++checkedDrivers, drivers.Length, $"验证驱动 · {driver.Name}");
-                        if (await ManagerRuntime.PadDriverStatusAsync(driver.Group) != "installed")
+                        if (!DriverState.InstallationVerified(driver.Group, await ManagerRuntime.PadDriverStatusAsync(driver.Group)))
                             throw new InvalidOperationException($"{driver.Name}未安装完整。请重新检查，或稍后在组件页处理。");
                     }
                 }

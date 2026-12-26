@@ -177,7 +177,7 @@ internal sealed class ManagerRuntime
         if (await DirectStatusAsync() != "missing")
             throw new InvalidOperationException("请先移除 Wi-Fi Direct 入站规则。");
         foreach (var group in new[] { "camera-drivers", "cast-drivers", "pad-drivers" })
-            if (await PadDriverStatusAsync(group) is not ("missing" or "external" or "pending"))
+            if (!DriverState.Unmanaged(await PadDriverStatusAsync(group)))
                 throw new InvalidOperationException("请先在「组件」中检查并移除托管的摄像头、投屏和键鼠驱动。");
         if (Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiHost") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出管家、独立互联和业务宿主。");

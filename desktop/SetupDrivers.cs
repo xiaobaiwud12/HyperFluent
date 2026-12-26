@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         var check = new Button { Content = canInstall ? "重新检查" : "检查状态" };
         var rows = new StackPanel { Spacing = 6 };
         SetupCards.Children.Add(Row(canInstall ? "可选驱动" : "驱动依赖", summary + (canInstall
-            ? "已预选所选功能缺少的驱动，可取消勾选。安装需要管理员权限，可能需要重启。"
+            ? "按所选功能预选安装或补装，可取消勾选。保留外部驱动包，安装需要管理员权限，可能需要重启。"
             : "如需补装，请在「组件」中停止独立互联后选择原包。"), check, out _, "drivers"));
         SetupCards.Children.Add(rows);
         check.Click += async (_, _) => await Execute(CheckDrivers);
@@ -80,24 +80,25 @@ public sealed partial class MainWindow
             for (int index = 0; index < drivers.Length; index++)
             {
                 var driver = drivers[index];
-                string status = states[index] switch
+                string state = states[index];
+                string status = DriverState.ExternalDescription(driver.Group, state) ?? state switch
                 {
                     "installed" => driver == BusDriver ? "总线正常，HID 已入库" : "已入库",
                     "missing" => "未安装",
                     "in-use" => "设备使用中",
-                    "external" => "检测到非托管设备、服务或驱动包，请在设备管理器核对",
                     "partial" => "不完整，请在组件页处理",
                     "pending" => "Windows 正在清理，可能需要重启",
                     "changed" => "与安装记录不符，请核对设备管理器",
                     _ => throw new InvalidDataException("无法识别互联驱动状态。")
                 };
                 FrameworkElement action = new TextBlock();
-                if (offer && states[index] == "missing")
+                if (offer && DriverState.CanInstall(state))
                 {
-                    var option = new CheckBox { Content = "安装", MinWidth = 0 };
-                    AutomationProperties.SetName(option, "安装" + driver.Name);
+                    string label = state == "missing" ? "安装" : "核对并补装";
+                    var option = new CheckBox { Content = label, MinWidth = 0 };
+                    AutomationProperties.SetName(option, label + driver.Name);
                     if (driver == BusDriver) bus = option;
-                    else if (states[0] != "installed")
+                    else if (!DriverState.BusReady(states[0]))
                     {
                         option.IsEnabled = bus?.IsChecked == true;
                         if (bus != null)

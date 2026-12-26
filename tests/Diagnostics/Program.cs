@@ -48,6 +48,27 @@ foreach (var expected in new[] { "独立部署", "TM2420", "外部", "托管 · 
 known.Plugin(false, "0.1.0", false, true, 2);
 if (!known.Markdown().Contains("随附插件 1：0.1.0 · 已加载") || !known.Markdown().Contains("本地插件 2：0.1.0 · 加载失败"))
     throw new InvalidDataException("Plugin list order or status missing");
+foreach (var (group, state, hint, install, ready) in new[]
+{
+    ("pad-drivers", "external-no-bus", "缺少虚拟总线设备", true, false),
+    ("pad-drivers", "external-no-hid", "缺少 HID", true, false),
+    ("pad-drivers", "external-ready", "外部虚拟总线绑定正常", false, true),
+    ("camera-drivers", "external-camera", "已有外部摄像头包", true, false),
+    ("camera-drivers", "external-ready", "外部虚拟摄像头已绑定", false, false),
+    ("pad-drivers", "external", "状态无法确认", false, false),
+    ("pad-drivers", "pending", "待重启", false, false)
+})
+{
+    var report = New("独立部署", null);
+    report.Driver(group, state);
+    if (!report.Markdown().Contains(hint) || !DriverState.Unmanaged(state)
+        || DriverState.CanInstall(state) != install || (group == "pad-drivers" && DriverState.BusReady(state) != ready))
+        throw new InvalidOperationException($"Driver decision: {group}, {state}");
+}
+if (!DriverState.InstallationVerified("camera-drivers", "external-camera") ||
+    DriverState.InstallationVerified("pad-drivers", "external-no-bus") ||
+    DriverState.Unmanaged("installed") || DriverState.Unmanaged("partial") || DriverState.Unmanaged("changed"))
+    throw new InvalidOperationException("Driver verification or removal guard");
 var coexist = new DiagnosticReport(new Version(1, 2, 3), true, new Version(10, 0, 26100), false, "与原版共存",
     RuntimeProfile.Primary.Version, false, true, false, null).Markdown();
 if (!coexist.Contains("与原版共存 · 互联事件监听：由原版管家负责") || !coexist.Contains(" · 原版") || coexist.Contains("托管目录"))
