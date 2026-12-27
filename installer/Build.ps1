@@ -7,6 +7,7 @@ $base = & "$PSScriptRoot/../eng/Check-Version.ps1"
 $release = Get-PackageVersion $base $RcNumber
 $productVersion = Get-MsiVersion $release
 & "$PSScriptRoot/Check-AppVersion.ps1" -AppFolder $folder.FullName -Version $release
+Get-Item -LiteralPath "$($folder.FullName)/Diagnostics/HyperFluent.Diagnostics.exe" | Out-Null
 $name = "HyperFluent-$release-win-x64.msi"
 $destination = Join-Path $folder.Parent.FullName $name
 if (Test-Path -LiteralPath $destination) { throw "已存在 $destination" }

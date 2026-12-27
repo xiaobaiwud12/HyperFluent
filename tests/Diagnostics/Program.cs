@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using HyperFluent.Desktop;
 
 var sensitive = new[] { @"C:\Users\private-user\secret", "private@example.test", "10.1.2.3",
@@ -5,6 +6,31 @@ var sensitive = new[] { @"C:\Users\private-user\secret", "private@example.test",
 DiagnosticReport New(string? mode, string? model) =>
     new("1.2.3-rc.2", true, new Version(10, 0, 26100), false, mode,
         RuntimeProfile.Primary.Version, true, false, false, model);
+const string app = "HyperFluent.Desktop.exe";
+var events = new[]
+{
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1033, ["HyperFluent", "0.6.507", "2052", "0", sensitive[0]]),
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1034, ["HyperFluent", sensitive[1], "2052", "1603"]),
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1035, ["HyperFluent", "0.6.4", "2052", "3010"]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Description: A .NET application failed.\r\nApplication: {app}\r\nPath: {sensitive[0]}"]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1026, [$"Application: {app}\nException: {sensitive[2]}"]),
+    DiagnosticSnapshot.EventSummary("Application Error", 1000, [app, "", "", sensitive[3], "", "", "c000027b"])
+};
+foreach (var (line, expected) in events.Zip(new[] { "安装 0.6.507 · 结果码 0", "卸载 未知 · 结果码 1603",
+    "重新配置 0.6.4 · 结果码 3010", "事件 1023", "事件 1026", "0xc000027b" }))
+    if (!line.Contains(expected) || sensitive.Any(line.Contains)) throw new InvalidDataException("Unsafe event summary");
+foreach (string unrelated in new[]
+{
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1034, []),
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1034, ["HyperFluentTest", "1.2.3", "", "0"]),
+    DiagnosticSnapshot.EventSummary("MsiInstaller", 1033, ["HyperFluent", "1.2.3", "", sensitive[0]]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1026, [$"Application: Other.exe\nException: {app}"]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Application: {app}.bak"]),
+    DiagnosticSnapshot.EventSummary("Other", 1023, [$"Application: {app}"])
+})
+    if (unrelated.Length > 0) throw new InvalidDataException("Unrelated or incomplete event accepted");
+if (DiagnosticSnapshot.AppVersion("0.6.5-rc.7+private") != "0.6.5-rc.7" ||
+    DiagnosticSnapshot.AppVersion(sensitive[0]) != "未知") throw new InvalidDataException("Unsafe product version");
 foreach (string secret in sensitive)
 {
     var report = New(secret, secret);
@@ -81,6 +107,26 @@ if (!coexist.Contains("与原版共存 · 互联事件监听：由原版管家�
 var directory = Directory.CreateTempSubdirectory("hf-fingerprint-");
 try
 {
+    foreach (string name in new[] { app, "HyperFluent.Desktop.dll", "HyperFluent.Desktop.deps.json",
+        "HyperFluent.Desktop.runtimeconfig.json", "hostfxr.dll", "coreclr.dll", "System.Private.CoreLib.dll",
+        "System.Windows.Forms.dll", "hyperfluent-core.exe" })
+        File.WriteAllText(Path.Combine(directory.FullName, name), sensitive[0]);
+    string missing = DiagnosticSnapshot.Files(directory.FullName);
+    if (missing != "未找到 hostpolicy.dll") throw new InvalidDataException("Missing self-contained runtime not identified");
+    File.WriteAllText(Path.Combine(directory.FullName, "hostpolicy.dll"), sensitive[0]);
+    if (DiagnosticSnapshot.Files(directory.FullName) != "均存在") throw new InvalidDataException("Unexpected missing dependency");
+    File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
+    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events);
+    string path = DiagnosticSnapshot.Export(directory.FullName, markdown);
+    using (var zip = ZipFile.OpenRead(path))
+    {
+        var entry = zip.Entries.Single();
+        using var reader = new StreamReader(entry.Open());
+        if (entry.FullName != "diagnostics.md" || reader.ReadToEnd() != markdown || sensitive.Any(markdown.Contains))
+            throw new InvalidDataException("ZIP must contain exactly the generated, sanitized Markdown");
+    }
+    Console.WriteLine("PASS diagnostics: scoped event summaries, offline dependencies, single Markdown ZIP");
+
     var file = new RuntimeFile(RuntimeProfile.Primary, directory.FullName, false);
     if (file.ReadDigest() != RuntimeFile.Missing || file.Changed(RuntimeFile.Missing) ||
         file.Changed(file.Profile.ManagerSha256) || RuntimeFile.Parse("malformed") != null)

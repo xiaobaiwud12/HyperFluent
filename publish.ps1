@@ -18,6 +18,7 @@ try {
     dotnet publish desktop/HyperFluent.Desktop.csproj -c Release -r win-x64 --self-contained true `
         "-p:DesktopRcNumber=$RcNumber" -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:RestoreLockedMode=true -o $output -v:minimal
     if ($LASTEXITCODE -ne 0) { throw '桌面应用发布失败' }
+    & "$PSScriptRoot/installer/Build-Diagnostics.ps1" -AppFolder $output
     $pluginOutput = New-Item -ItemType Directory -Path "$output\Plugins\ThinkBook"
     Copy-Item -LiteralPath plugins/ThinkBook/bin/Release/net10.0-windows/HyperFluent.ThinkBook.dll,plugins/ThinkBook/plugin.json -Destination $pluginOutput
     foreach ($name in 'HyperFluent.Desktop.exe','hyperfluent-core.exe','App.xbf','MainWindow.xbf','HyperFluent.Desktop.pri','Thrift.dll',
