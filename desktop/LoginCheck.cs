@@ -30,6 +30,12 @@ public sealed partial class MainWindow
 
     private async Task<uint?> CheckLogin()
     {
+        var result = await DiagnosticHistory.Track(DiagnosticStep.LoginCheck, CheckLoginCore, item => item.Outcome);
+        return result.Pid;
+    }
+
+    private async Task<(uint? Pid, DiagnosticResult Outcome)> CheckLoginCore()
+    {
         SetLoginHealth(null);
         await manager.RefreshServicesAsync();
         ThrowIfExiting();
@@ -41,7 +47,7 @@ public sealed partial class MainWindow
         if (signedIn != true)
         {
             SetLoginHealth(signedIn == false ? "小米账号未就绪，请在设置中确认登录。" : "无法确认账号状态。");
-            return null;
+            return (null, signedIn == false ? DiagnosticResult.NotReady : DiagnosticResult.Unknown);
         }
         var result = await Task.Run(ContinuityLogin.Check);
         ThrowIfExiting();
@@ -52,7 +58,13 @@ public sealed partial class MainWindow
             LoginSignal.Stalled => "互联服务初始化异常。",
             _ => "当前服务日志没有明确的登录结果。"
         });
-        return result.Signal == LoginSignal.Stalled ? result.Pid : null;
+        return (result.Signal == LoginSignal.Stalled ? result.Pid : null, result.Signal switch
+        {
+            LoginSignal.Ready => DiagnosticResult.Ready,
+            LoginSignal.SignedOut => DiagnosticResult.SignedOut,
+            LoginSignal.Stalled => DiagnosticResult.Stalled,
+            _ => DiagnosticResult.Unknown
+        });
     }
 
     private Grid LoginCheckRow()

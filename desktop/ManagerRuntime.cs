@@ -83,7 +83,8 @@ internal sealed class ManagerRuntime
         DirectoryPath = target.Root;
         if (!Directory.Exists(DirectoryPath))
             throw new InvalidOperationException($"请在「组件」中导入小米电脑管家 {Version} 安装包。");
-        var verified = await RunAsync(Core, "verify", DirectoryPath);
+        var verified = await DiagnosticHistory.Track(DiagnosticStep.Verify,
+            () => RunAsync(Core, "verify", DirectoryPath), _ => DiagnosticResult.Completed);
         if (current != revision || target != Target)
             throw new InvalidOperationException("运行时已变化，请重新检查。");
         Adapter = verified.GetProperty("adapter").GetString()!;
@@ -114,7 +115,14 @@ internal sealed class ManagerRuntime
 
     private static Task<bool> ElevateAsync(params string[] arguments) => ElevateAsync(null, arguments);
 
-    private static async Task<bool> ElevateAsync(Action<int, int, string>? report, params string[] arguments)
+    private static Task<bool> ElevateAsync(Action<int, int, string>? report, params string[] arguments)
+    {
+        var step = DiagnosticHistory.Command(arguments);
+        return DiagnosticHistory.Track(step, () => RunElevatedAsync(report, arguments),
+            restart => restart ? DiagnosticResult.Restart : DiagnosticResult.Completed);
+    }
+
+    private static async Task<bool> RunElevatedAsync(Action<int, int, string>? report, string[] arguments)
     {
         bool capture = arguments[0] == "uninstall-full" && new System.Security.Principal.WindowsPrincipal(
             System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
@@ -135,7 +143,19 @@ internal sealed class ManagerRuntime
             start.ArgumentList.Add(argument);
         using var installer = Process.Start(start)!;
         using var exit = new CancellationTokenSource();
-        var steps = ReadSteps(pipe, report, exit.Token);
+        DiagnosticStep currentStep = DiagnosticHistory.Command(arguments);
+        void Report(int current, int total, string label)
+        {
+            if (arguments[0] is "setup" or "setup-drivers")
+            {
+                currentStep = DiagnosticHistory.Progress(label);
+                if (currentStep == DiagnosticStep.AccountStart)
+                    DiagnosticHistory.Record(DiagnosticStep.AccountDeploy, DiagnosticResult.Completed);
+                DiagnosticHistory.Record(currentStep, DiagnosticResult.Started);
+            }
+            report?.Invoke(current, total, label);
+        }
+        var steps = ReadSteps(pipe, Report, exit.Token);
         var error = capture ? installer.StandardError.ReadToEndAsync() : null;
         await installer.WaitForExitAsync();
         exit.Cancel();
@@ -144,6 +164,11 @@ internal sealed class ManagerRuntime
         if (installer.ExitCode != 0)
         {
             if (detail == null && error != null) detail = (await error).Trim();
+            if (currentStep is DiagnosticStep.Bus or DiagnosticStep.Cast or DiagnosticStep.Camera)
+            {
+                int toolError = DiagnosticHistory.DriverError(detail);
+                if (toolError != 0) DiagnosticHistory.Record(DiagnosticStep.DriverTool, DiagnosticResult.Failed, toolError);
+            }
             throw new RuntimeOperationException(arguments, installer.ExitCode, detail);
         }
         return false;
@@ -185,6 +210,8 @@ internal sealed class ManagerRuntime
             restart = await ElevateAsync(ReportStep, arguments.ToArray());
         }
         await ConnectAsync();
+        if (withAccount && setupDrivers != null && Services.GetValueOrDefault("MiService") == "running")
+            DiagnosticHistory.Record(DiagnosticStep.AccountStart, DiagnosticResult.Completed);
         return restart;
     }
 
@@ -521,6 +548,18 @@ internal sealed class ManagerRuntime
     internal bool UseOfficialHost { get; set; }
 
     internal async Task StartShareAsync()
+    {
+        DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Started);
+        try { await StartShareCoreAsync(); }
+        catch (Exception error)
+        {
+            DiagnosticHistory.Failure(DiagnosticStep.HostStart, error);
+            throw;
+        }
+        DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Completed);
+    }
+
+    private async Task StartShareCoreAsync()
     {
         if (!Ready)
             throw new InvalidOperationException("请先连接受信任的运行时。");

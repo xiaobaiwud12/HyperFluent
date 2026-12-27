@@ -2,6 +2,63 @@ using HyperFluent.Desktop;
 
 internal static class DiagnosticHistoryTests
 {
+    internal static string Operations(string directory, string privateText)
+    {
+        var utc = new DateTime(2026, 12, 27, 8, 0, 0, DateTimeKind.Utc);
+        byte[] history = [];
+        void Write(DiagnosticStep step, DiagnosticResult result, int code = 0)
+        {
+            history = DiagnosticHistory.Append(history, utc, step, result, code);
+            utc = utc.AddSeconds(1);
+        }
+        Write(DiagnosticHistory.Command(["deploy-account", privateText]), DiagnosticResult.Completed);
+        Write(DiagnosticHistory.Progress("注册并启动服务 · MiService"), DiagnosticResult.Started);
+        Write(DiagnosticHistory.Command(["services", "start", "MiService"]), DiagnosticResult.Failed, 5);
+        Write(DiagnosticStep.LoginCheck, DiagnosticResult.Stalled);
+        Write(DiagnosticStep.ManagerDll, DiagnosticResult.Changed);
+        Write(DiagnosticHistory.Command(["repair-manager", privateText, privateText]), DiagnosticResult.Failed, 1);
+        Write(DiagnosticStep.Verify, DiagnosticResult.Completed);
+        Write(DiagnosticStep.Camera, DiagnosticHistory.DriverVerification("camera-drivers", "external-camera"));
+        Write(DiagnosticStep.Bus, DiagnosticHistory.DriverVerification("pad-drivers", "binding-error"));
+        Write(DiagnosticStep.Cast, DiagnosticResult.Failed, 123456789);
+        Write(DiagnosticStep.Hardware, DiagnosticResult.Started);
+        Write(DiagnosticStep.Disk, DiagnosticResult.Started);
+        string file = Path.Combine(directory, "history.bin");
+        File.WriteAllBytes(file, history);
+        string report = DiagnosticHistory.Describe(File.ReadAllBytes(file), utc);
+        foreach (string expected in new[] { "提取并验证小米账号组件 · 完成", "登记并启动小米账号服务 · 失败 · 代码 5",
+            "互联登录自检 · 初始化异常信号", "XiaomiPCManager.dll 比对 · 与原包不同", "还原小米电脑管家 DLL · 失败 · 代码 1",
+            "完整运行时校验 · 完成", "摄像头驱动 · 复用已有驱动", "总线和 HID 驱动 · 活动设备或绑定异常", "硬件详细参数查询 · 开始" })
+            if (!report.Contains(expected)) throw new InvalidDataException("Missing recorded operation: " + expected);
+        if (!report.EndsWith("硬盘详情查询 · 开始", StringComparison.Ordinal) || report.Contains("123456789") ||
+            report.Contains(privateText) || report.Contains("硬盘详情查询 · 完成") ||
+            DiagnosticHistory.Command([privateText]) != 0 || DiagnosticHistory.Progress("安装驱动 · " + privateText) != 0 ||
+            DiagnosticHistory.DriverError("Driver operation failed (5) " + privateText) != 5 ||
+            DiagnosticHistory.DriverError("Driver operation failed (55) " + privateText) != 0 ||
+            DiagnosticHistory.DriverError("Driver operation failed (5_id)") != 0 ||
+            DiagnosticHistory.DriverVerification("pad-drivers", "external-no-hid") != DiagnosticResult.Mismatch ||
+            DiagnosticHistory.DriverVerification("cast-drivers", "installed") != DiagnosticResult.Verified)
+            throw new InvalidDataException("Spurious result or untrusted operation field");
+
+        foreach (var corrupt in new[] { history[..^1], new byte[396], new byte[12], DiagnosticHistory.Append([], utc.AddDays(1),
+                     DiagnosticStep.Hardware, DiagnosticResult.Started, 0) })
+            if (!DiagnosticHistory.Describe(corrupt, utc).Contains("格式无效")) throw new InvalidDataException("Invalid cache or time");
+        foreach (int index in new[] { 8, 9, 10 })
+        {
+            byte[] corrupt = [.. history];
+            corrupt[index] = 255;
+            if (!DiagnosticHistory.Describe(corrupt, utc).Contains("格式无效")) throw new InvalidDataException("Invalid operation or code");
+            byte[] fresh = DiagnosticHistory.Append(corrupt, utc, DiagnosticStep.Hardware, DiagnosticResult.Completed, 0);
+            if (fresh.Length != 12) throw new InvalidDataException("Invalid cache retained");
+        }
+        for (int i = 0; i < 32; ++i) Write(DiagnosticStep.Disk, DiagnosticResult.Completed);
+        string latest = DiagnosticHistory.Describe(history, utc);
+        if (history.Length != 384 || latest.Split('\n').Length != 32 || latest.Contains("开始") || !latest.Contains("硬盘详情查询 · 完成"))
+            throw new InvalidDataException("Bounded operation history");
+        Console.WriteLine("PASS diagnostic operations: disk round trip, incomplete operation, stage codes, corrupt cache, 32-record limit");
+        return report;
+    }
+
     internal static void SystemEvents()
     {
         string crash = DiagnosticSnapshot.EventSummary("Application Error", 1000,

@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
 
     private readonly ManagerRuntime manager;
     private readonly nint handle;
-    private const string PreferencesPath = @"Software\HyperFluent";
+    private const string PreferencesPath = DiagnosticHistory.PreferencesPath;
     private const string Preferences = @"HKEY_CURRENT_USER\" + PreferencesPath;
     private bool loadPending;
     private Process? toolClient;
@@ -658,6 +658,9 @@ public sealed partial class MainWindow : Window
                 : "将移除本程序登记的虚拟总线设备及驱动包。可能影响使用这些驱动的其他功能，系统可能需要重启。", "移除")) return;
             using var package = install.Value ? await ChooseInstaller() : null;
             if (install.Value && package == null) return;
+            var decision = !install.Value ? DiagnosticResult.Remove :
+                action.Content is "核对并补装" ? DiagnosticResult.Supplement : DiagnosticResult.Install;
+            DiagnosticHistory.Record(DiagnosticHistory.Driver(group), decision);
             action.Tag = null;
             action.Content = "重新检查";
             hint.Text = "操作后请重新检查驱动状态。";
@@ -669,6 +672,10 @@ public sealed partial class MainWindow : Window
             }
         }
         string state = await ManagerRuntime.PadDriverStatusAsync(group);
+        if (install == true)
+            DiagnosticHistory.Record(DiagnosticHistory.Driver(group), DiagnosticHistory.DriverVerification(group, state));
+        else if (state == "binding-error")
+            DiagnosticHistory.Record(DiagnosticHistory.Driver(group), DiagnosticResult.BindingError);
         hint.Text = DriverState.Description(group, state) ?? state switch
         {
             "missing" when camera => "未安装。可从原始管家安装包提取小米虚拟摄像头驱动包。",

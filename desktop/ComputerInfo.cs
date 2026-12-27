@@ -157,6 +157,12 @@ public sealed partial class MainWindow
     {
         if (!CanReadComputerDetails) return;
         bool includeDisks = computerDetailsAccess.TakeDiskRequest();
+        await DiagnosticHistory.Track(DiagnosticStep.Hardware, () => ReadComputerDetails(includeDisks),
+            completed => completed ? DiagnosticResult.Completed : DiagnosticResult.Cancelled);
+    }
+
+    private async Task<bool> ReadComputerDetails(bool includeDisks)
+    {
         ComputerFields.Children.Clear();
         void Field(string title, string value)
         {
@@ -165,7 +171,7 @@ public sealed partial class MainWindow
             ComputerFields.Children.Add(row);
         }
         var system = await manager.BusinessAsync("get_operating_system_info", new { });
-        if (!CanReadComputerDetails) return;
+        if (!CanReadComputerDetails) return false;
         Field("操作系统", $"{system.GetProperty("os")} · {system.GetProperty("os_architecture")} · {system.GetProperty("os_version")} · {system.GetProperty("os_internal_version")} · {(system.GetProperty("activated_state").GetBoolean() ? "已激活" : "未激活")}");
         Field("处理器", $"基准频率 {computerProcessor.GetProperty("base_clock_speed").GetDouble() / 1000:0.##} GHz · 三级缓存 {computerProcessor.GetProperty("l3_cache_size").GetDouble() / 1024:0.##} MB");
         foreach (var gpu in computerGraphics.EnumerateArray().OrderByDescending(item => item.GetProperty("gpu_type").GetInt32()))
@@ -175,25 +181,27 @@ public sealed partial class MainWindow
             Field(kind, $"{gpu.GetProperty("gpu_name")} · {gpu.GetProperty("manufacturer")}" + (memoryMb > 0 ? $" · {memoryMb} MB" : ""));
         }
         var board = await manager.BusinessAsync("get_baseboard_info", new { });
-        if (!CanReadComputerDetails) return;
+        if (!CanReadComputerDetails) return false;
         Field("主板", $"{board.GetProperty("baseboard_product")} · BIOS {board.GetProperty("sm_bios_bios_version")} · {board.GetProperty("release_date")}");
         var memory = await manager.BusinessAsync("get_physical_memory_info", new { });
-        if (!CanReadComputerDetails) return;
+        if (!CanReadComputerDetails) return false;
         foreach (var group in memory.EnumerateArray().GroupBy(item => $"{item.GetProperty("memory_type")} · {Capacity(item.GetProperty("memory_capacity").GetInt64())} · {item.GetProperty("memory_speed")} MT/s"))
             Field("内存", $"{group.Key} × {group.Count()}");
         if (includeDisks)
         {
-            var disks = await manager.BusinessAsync("get_disk_info_sc", new { });
-            if (!CanReadComputerDetails) return;
+            var disks = await DiagnosticHistory.Track(DiagnosticStep.Disk,
+                () => manager.BusinessAsync("get_disk_info_sc", new { }), _ => DiagnosticResult.Completed);
+            if (!CanReadComputerDetails) return false;
             foreach (var disk in disks.EnumerateArray())
                 Field("硬盘", $"{disk.GetProperty("model")} · {disk.GetProperty("media_type")} · {disk.GetProperty("interface_type")} · {Capacity(disk.GetProperty("capacity").GetInt64())}");
         }
         foreach (var (method, title) in new[] { ("get_network_adapter", "网卡"), ("get_sound_device_info", "音频设备") })
         {
             var devices = await manager.BusinessAsync(method, new { });
-            if (!CanReadComputerDetails) return;
+            if (!CanReadComputerDetails) return false;
             foreach (var device in devices.EnumerateArray())
                 Field(title, $"{device.GetProperty("model")} · {device.GetProperty("manufacturer")}");
         }
+        return true;
     }
 }

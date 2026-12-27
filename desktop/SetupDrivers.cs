@@ -13,7 +13,7 @@ public sealed partial class MainWindow
         "供屏幕镜像和扩展使用。仅加入驱动仓库，不切换显示器或音频设备。");
     private static readonly SetupDriver CameraDriver = new("camera-drivers", "虚拟摄像头", "camera",
         "供摄像头协同使用。仅加入驱动仓库，不开启摄像头。");
-    private readonly List<(SetupDriver Driver, CheckBox Option)> driverOptions = [];
+    private readonly List<(SetupDriver Driver, CheckBox Option, string State)> driverOptions = [];
 
     private static IEnumerable<SetupDriver> RequiredDrivers(Func<string, bool> selected)
     {
@@ -111,9 +111,11 @@ public sealed partial class MainWindow
                     }
                     option.IsChecked = option.IsEnabled && defaults.Contains(driver) &&
                         (state != "external-hid" || setup.Planned("padShare") == true);
-                    driverOptions.Add((driver, option));
+                    driverOptions.Add((driver, option, state));
                     action = option;
                 }
+                if (state == "binding-error")
+                    DiagnosticHistory.Record(DiagnosticHistory.Driver(driver.Group), DiagnosticResult.BindingError);
                 rows.Children.Add(Row(driver.Name, $"{status}。{driver.Detail}", action, out _, driver.Icon));
             }
             if (canInstall && !offer)

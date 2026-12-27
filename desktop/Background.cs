@@ -482,6 +482,7 @@ public sealed partial class MainWindow
         manager.HostExited += (code, pipeReady) => queue.TryEnqueue(() =>
         {
             if (quitting || manager.OwnsHost) return;
+            if (code != 0) DiagnosticHistory.Record(DiagnosticStep.HostExit, DiagnosticResult.Failed, code);
             StopSharePower();
             ResetRadios();
             Interlocked.Increment(ref powerNoticeVersion);
@@ -795,8 +796,12 @@ public sealed partial class MainWindow
         if (ConsentGiven) return true;
         if ((!AppWindow.IsVisible && quickWindow == null) || !await Confirm("开启小米互联",
             "请先在小米电脑管家中阅读并同意官方隐私政策。独立互联会启动小米组件，使用蓝牙、无线网络和设备信息，可能向小米发送诊断数据。\n\n确认已同意，并允许本版本在此电脑上运行？", "确认开启"))
+        {
+            DiagnosticHistory.Record(DiagnosticStep.Consent, DiagnosticResult.NotConfirmed);
             return false;
+        }
         Registry.SetValue(Preferences, "ShareConsent", ManagerRuntime.Version);
+        DiagnosticHistory.Record(DiagnosticStep.Consent, DiagnosticResult.Confirmed);
         return true;
     }
 }

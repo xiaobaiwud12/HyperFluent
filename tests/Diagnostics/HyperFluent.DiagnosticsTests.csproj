@@ -13,6 +13,8 @@
     <Compile Include="../../desktop/DriverState.cs" Link="DriverState.cs" />
     <Compile Include="../../desktop/DiagnosticReport.cs" Link="DiagnosticReport.cs" />
     <Compile Include="../../desktop/DiagnosticSnapshot.cs" Link="DiagnosticSnapshot.cs" />
+    <Compile Include="../../desktop/DiagnosticHistory.cs" Link="DiagnosticHistory.cs" />
+    <Compile Include="../../desktop/DiagnosticActions.cs" Link="DiagnosticActions.cs" />
     <Compile Include="../../desktop/RuntimeOperationException.cs" Link="RuntimeOperationException.cs" />
   </ItemGroup>
 </Project>

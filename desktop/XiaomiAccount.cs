@@ -172,13 +172,26 @@ public sealed partial class MainWindow
         await RefreshProfile();
         if (profile is not { LoggedIn: false }) return;
         Show("请在小米官方窗口完成登录。可关闭该窗口取消。");
+        DiagnosticHistory.Record(DiagnosticStep.Login, DiagnosticResult.Started);
         try { await manager.RequestLoginAsync(); }
         catch (OperationCanceledException)
         {
+            DiagnosticHistory.Record(DiagnosticStep.Login, DiagnosticResult.Timeout);
             Show("等待小米登录超时，请刷新账号状态后再试。", InfoBarSeverity.Warning);
             return;
         }
+        catch (Exception error)
+        {
+            DiagnosticHistory.Failure(DiagnosticStep.Login, error);
+            throw;
+        }
         await RefreshProfile();
+        DiagnosticHistory.Record(DiagnosticStep.Login, profile?.LoggedIn switch
+        {
+            true => DiagnosticResult.Confirmed,
+            false => DiagnosticResult.NotConfirmed,
+            null => DiagnosticResult.Unknown
+        });
         if (profile?.LoggedIn != true)
         {
             Show("尚未完成登录。可重试或在「更多」中打开原版授权与设置。");

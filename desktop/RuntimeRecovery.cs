@@ -66,6 +66,12 @@ public sealed partial class MainWindow
             };
             var saved = RuntimeFile.Parse(Registry.GetValue(Preferences, target.Preference, null) as string);
             bool changed = digest != null && target.Changed(digest);
+            DiagnosticHistory.Record(DiagnosticStep.ManagerDll, digest switch
+            {
+                null => DiagnosticResult.Unreadable,
+                RuntimeFile.Missing => DiagnosticResult.Missing,
+                _ => changed ? DiagnosticResult.Changed : DiagnosticResult.Same
+            });
             if (digest == RuntimeFile.Missing) Note("未找到 XiaomiPCManager.dll。");
             else if (changed)
             {

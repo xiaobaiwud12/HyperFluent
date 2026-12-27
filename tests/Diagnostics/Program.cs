@@ -152,8 +152,9 @@ try
         throw new InvalidDataException("Expected only vendor counts and validated header times");
     DiagnosticHistoryTests.Vendor(share, ManagerLogs, privateText);
     DiagnosticHistoryTests.SystemEvents();
+    string operations = DiagnosticHistoryTests.Operations(directory.FullName, privateText);
     File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
-    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events) + "\n" + ManagerLogs();
+    string markdown = known.Markdown() + "\n" + missing + "\n" + operations + "\n" + string.Join("\n", events) + "\n" + ManagerLogs();
     string path = DiagnosticSnapshot.Export(directory.FullName, markdown);
     using (var zip = ZipFile.OpenRead(path))
     {

@@ -265,6 +265,7 @@ namespace HyperFluent.Desktop
         internal static string Collect(string folder)
         {
             return "- MSI 登记版本：" + Registrations() + "\n- 关键随包文件：" + Files(folder) +
+                "\n\n#### 近期关键操作（当前用户，本机时间，最多 32 条）\n\n" + DiagnosticHistory.Recent() +
                 "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines()) +
                 "\n\n#### 原厂日志摘要（按日滚动的日志只查今天，每份末尾 128 KiB）\n\n" +
                 ManagerLogs(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), DateTime.Today);

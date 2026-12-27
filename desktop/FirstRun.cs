@@ -485,12 +485,20 @@ public sealed partial class MainWindow
                 }
                 try
                 {
+                    foreach (var item in driverOptions)
+                    {
+                        var decision = item.Option.IsChecked != true ? DiagnosticResult.Skip :
+                            item.State == "missing" ? DiagnosticResult.Install : DiagnosticResult.Supplement;
+                        DiagnosticHistory.Record(DiagnosticHistory.Driver(item.Driver.Group), decision);
+                    }
                     await PrepareSetupRuntime(drivers.Select(driver => driver.Group).ToArray());
                     int checkedDrivers = 0;
                     foreach (var driver in drivers)
                     {
                         ShowSetupStep(++checkedDrivers, drivers.Length, $"验证驱动 · {driver.Name}");
-                        if (!DriverState.InstallationVerified(driver.Group, await ManagerRuntime.PadDriverStatusAsync(driver.Group)))
+                        string state = await ManagerRuntime.PadDriverStatusAsync(driver.Group);
+                        DiagnosticHistory.Record(DiagnosticHistory.Driver(driver.Group), DiagnosticHistory.DriverVerification(driver.Group, state));
+                        if (!DriverState.InstallationVerified(driver.Group, state))
                             throw new InvalidOperationException($"{driver.Name}未安装完整。请重新检查，或稍后在组件页处理。");
                     }
                 }
