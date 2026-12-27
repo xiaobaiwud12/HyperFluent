@@ -135,7 +135,13 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 - **「启用并登录」失败**：先看「组件 → 系统服务」中的 `MiService`。未安装账号组件时可选择与当前运行时同版的「已下载」或本地安装包，无需先重装管家。若显示「已有其他安装记录」或「已由其他程序登记」，重新下载不能解决登记冲突。请核对原版是否仍在，不要手动删除注册表、服务或账号目录。旧版的「退出码 1」不能单独判定原因。
 
-- **向项目反馈**：遇到问题后尽量不要重启应用。在「设置 → 关于」点「导出诊断 ZIP」。应用会在「下载」文件夹中选中 `HyperFluent-Diagnostics-*.zip`。将它拖入[故障反馈](https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=01-bug.yml)或已有 Issue 的评论框，补充复现步骤。也可以点「预览诊断报告 → 复制 Markdown」粘贴文本。两种方式任选其一。
+- **向项目反馈**：遇到问题后尽快在「设置 → 关于」点「导出诊断 ZIP」。应用会在「下载」文件夹中选中 `HyperFluent-Diagnostics-*.zip`。将它拖入[故障反馈](https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=01-bug.yml)或已有 Issue 的评论框，写明操作时间、点了哪个按钮和实际结果。也可以点「预览诊断报告 → 复制 Markdown」粘贴文本。两种方式任选其一。
+
+- **怎么看报告**：解压打开 `diagnostics.md`，先对照故障时间查找相关操作和返回码。例如平板扩展要区分「请求扩展」「Windows 切换显示模式失败」和「会话超时」。同一次请求也可能先出现切换失败，随后进入工作状态。不能仅凭某行是 `ERROR`、警告总数或最后一次操作判定原因。
+
+- **记录范围**：当前 Windows 用户的 HyperFluent 设置中最多保留 32 条关键操作记录，供重开应用或独立诊断时排查。记录只有时间、操作、结果和受限的错误码，不保存用户输入或调用参数。只有「开始」而没有对应的结束记录时，不能据此判定崩溃原因。驱动仓库中有对应版本，也不代表设备已绑定该版本。
+
+- **原厂日志**：在 11 个固定位置各读取末尾 128 KiB，按日滚动的日志只查当天，合计最多列出最近 24 条关键事件。仅提取可识别的事件和有限参数，另列警告和错误次数及最近时间。日志已轮换或格式不匹配时，未查到记录不等于没有故障。
 
 - **应用无法启动**：双击应用目录中的 `Diagnostics\HyperFluent.Diagnostics.exe`（MSI 默认在 `C:\Program Files\HyperFluent\App` 下，解压版在解压目录下）。独立工具不依赖主程序随包的 .NET，会检查关键文件、MSI 登记版本以及 Windows 中与 HyperFluent 相关的安装和异常记录。报告保存在桌面，不会修复或卸载应用。若安装目录中的工具也缺失，可解压新版应用 ZIP，在解压后的应用目录打开 PowerShell，运行 `.\Diagnostics\HyperFluent.Diagnostics.exe --installed` 检查已安装版本。
 
