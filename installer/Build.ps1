@@ -7,6 +7,7 @@ $release = '{0}.{1}.{2}' -f $version.FileMajorPart, $version.FileMinorPart, $ver
 $name = "HyperFluent-$release-win-x64.msi"
 $destination = Join-Path $folder.Parent.FullName $name
 if (Test-Path -LiteralPath $destination) { throw "已存在 $destination" }
+& "$PSScriptRoot/Check-Runtime.ps1" -AppFolder $folder.FullName
 cargo build --manifest-path "$PSScriptRoot/../Cargo.toml" --lib --release --locked
 if ($LASTEXITCODE -ne 0) { throw '无法生成卸载入口' }
 & "$PSScriptRoot/Check-NativeDependencies.ps1" -AppFolder $folder.FullName
