@@ -14,6 +14,8 @@
                     <ResourceDictionary x:Key="Light">
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource CardBackgroundFillColorDefault}"/>
                         <StaticResource x:Key="QuickTileHoverColor" ResourceKey="ControlFillColorSecondary"/>
+                        <StaticResource x:Key="QuickTileHoverStroke" ResourceKey="ControlStrokeColorDefault"/>
+                        <StaticResource x:Key="QuickTileHoverStrokeBottom" ResourceKey="ControlStrokeColorSecondary"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.16"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.22"/>
                     </ResourceDictionary>
@@ -21,12 +23,16 @@
                         <!-- Keep translucent white out of the antialiased corners on dark Mica. -->
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
                         <StaticResource x:Key="QuickTileHoverColor" ResourceKey="SolidBackgroundFillColorSenary"/>
+                        <StaticResource x:Key="QuickTileHoverStroke" ResourceKey="SolidBackgroundFillColorSenary"/>
+                        <StaticResource x:Key="QuickTileHoverStrokeBottom" ResourceKey="SolidBackgroundFillColorSenary"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SolidBackgroundFillColorQuinary}"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SystemColorWindowColor}"/>
                         <StaticResource x:Key="QuickTileHoverColor" ResourceKey="SystemColorHighlightTextColor"/>
+                        <StaticResource x:Key="QuickTileHoverStroke" ResourceKey="SystemColorHighlightColor"/>
+                        <StaticResource x:Key="QuickTileHoverStrokeBottom" ResourceKey="SystemColorHighlightColor"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemColorWindowColor}"/>
                     </ResourceDictionary>
@@ -45,6 +51,14 @@
                     <Setter Property="ColumnSpacing" Value="10"/>
                 </Style>
                 <SolidColorBrush x:Key="QuickTileHoverFill" Color="{ThemeResource QuickTileHoverColor}"/>
+                <!-- Match WinUI's light elevation stroke. On dark Mica, avoid translucent white at the corners. -->
+                <LinearGradientBrush x:Key="QuickTileHoverBorder" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,3">
+                    <LinearGradientBrush.RelativeTransform>
+                        <ScaleTransform ScaleY="-1" CenterY="0.5"/>
+                    </LinearGradientBrush.RelativeTransform>
+                    <GradientStop Offset="0.33" Color="{ThemeResource QuickTileHoverStrokeBottom}"/>
+                    <GradientStop Offset="1" Color="{ThemeResource QuickTileHoverStroke}"/>
+                </LinearGradientBrush>
                 <Style x:Key="QuickTile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="CornerRadius" Value="10"/>
                     <Setter Property="Background" Value="{ThemeResource QuickTileFill}"/>

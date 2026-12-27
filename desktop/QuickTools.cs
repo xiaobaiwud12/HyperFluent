@@ -180,6 +180,7 @@ public sealed partial class MainWindow
         var grid = new Grid { ColumnSpacing = columnSpacing, RowSpacing = rowSpacing };
         // The native button template looks up the brush before its first hover.
         grid.Resources["ButtonBackgroundPointerOver"] = Root.Resources["QuickTileHoverFill"];
+        grid.Resources["ButtonBorderBrushPointerOver"] = Root.Resources["QuickTileHoverBorder"];
         return grid;
     }
 
