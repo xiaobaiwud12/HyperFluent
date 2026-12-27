@@ -14,7 +14,9 @@
     <ApplicationIcon>Assets\HyperFluent.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.6.5</Version>
+    <VersionPrefix>0.6.5</VersionPrefix>
+    <DesktopRcNumber>1</DesktopRcNumber>
+    <VersionSuffix Condition="'$(DesktopRcNumber)' != ''">rc.$(DesktopRcNumber)</VersionSuffix>
     <BundledRuntimeVersion>10.0.16</BundledRuntimeVersion>
     <PublishTrimmed>false</PublishTrimmed>
     <CargoProfile>debug</CargoProfile>

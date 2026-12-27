@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $archive = Get-Item -LiteralPath $Zip
-if ($archive.Name -cnotmatch '^HyperFluent-(\d+\.\d+\.\d+)-win-x64\.zip$') { throw 'ZIP 文件名不符合发行规范' }
+if ($archive.Name -cnotmatch '^HyperFluent-([0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]?)?)-win-x64\.zip$') { throw 'ZIP 文件名不符合发行规范' }
 $version = $Matches[1]
 if ($Installed) {
     $root = Join-Path $env:ProgramW6432 'HyperFluent/App'
@@ -25,11 +25,7 @@ else {
     $root = Join-Path $target 'PFiles64/HyperFluent/App'
     $source = 'MSI 管理映像'
 }
-$desktop = (Get-Item -LiteralPath "$root/HyperFluent.Desktop.exe").VersionInfo.FileVersion
-$extension = ([xml](Get-Content -LiteralPath "$root/MiDropExt/AppxManifest.xml" -Raw)).Package.Identity.Version
-if ($desktop -cne "$version.0" -or $extension -cne "$version.0") {
-    throw "桌面版本 $desktop 或右键扩展 $extension 与文件名 $version 不一致"
-}
+& "$PSScriptRoot/Check-AppVersion.ps1" -AppFolder $root -Version $version
 $files = @{}
 foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse -Force) {
     $relative = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')

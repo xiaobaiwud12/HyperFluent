@@ -255,6 +255,7 @@ def run_checks(settings, target):
         "Ui.ps1": b"\xef\xbb\xbf" + (HERE / "Ui.ps1").read_bytes(),
         "Deployment.ps1": guest_script("Deployment.ps1", settings),
         "Payload.ps1": guest_script("Payload.ps1", settings),
+        "PackageVersion.ps1": b"\xef\xbb\xbf" + (HERE.parents[1] / "eng/PackageVersion.ps1").read_bytes(),
         "Runtime.ps1": b"\xef\xbb\xbf" + (HERE / "Runtime.ps1").read_bytes(),
         "Pickers.ps1": b"\xef\xbb\xbf" + (HERE / "Pickers.ps1").read_bytes(),
         "Version.txt": settings.version.encode("ascii"),

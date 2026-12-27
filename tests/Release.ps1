@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $eng = Join-Path $PSScriptRoot '../eng'
 . "$eng/Acceptance.ps1"
+. "$eng/PackageVersion.ps1"
 
 function Reject([string]$Reason, [scriptblock]$Operation) {
     try { & $Operation }
@@ -12,6 +13,19 @@ function Reject([string]$Reason, [scriptblock]$Operation) {
     }
     throw "Gate accepted an invalid result: $Reason"
 }
+
+$local = Get-PackageVersion '0.6.5' '2'
+if ($local -cne '0.6.5-rc.2') { throw 'Missing local RC label' }
+foreach ($number in '0','01','-1','1.2','100','rc.1',' 1') {
+    Reject 'RcNumber' { Get-PackageVersion '0.6.5' $number }
+}
+$versions = '0.6.4','0.6.5-rc.1',$local,'0.6.5-rc.10','0.6.5-rc.99','0.6.5','0.6.6-rc.1','0.7.0-rc.1'
+$numbers = $versions | ForEach-Object { [version](Get-MsiVersion $_) }
+if (($numbers -join ' ') -cne '0.6.4 0.6.501 0.6.502 0.6.510 0.6.599 0.6.600 0.6.601 0.7.1') { throw 'MSI ordering changed' }
+foreach ($invalid in '0.6.5.1','0.6.5-rc.0','0.6.5-rc.01','0.6.5-rc.100','0.6.655','256.0.0','0.256.0') {
+    Reject 'version' { Get-MsiVersion $invalid }
+}
+Write-Host "PASS MSI order: $($numbers -join ' < ')"
 
 # Exercise the pure time calculation without invoking the guarded guest installer.
 $guestScript = Get-Command "$PSScriptRoot/windows/Guest.ps1"
@@ -35,6 +49,21 @@ Reject 'period ended' { Get-EvaluationDeadline $eval $window 1799999500 $now }
 
 $folder = [IO.Directory]::CreateTempSubdirectory('hf-release-')
 try {
+    $runtimePath = New-Item -ItemType Directory -Path "$($folder.FullName)/runtime"
+    $checkRuntime = { & "$eng/../installer/Check-Runtime.ps1" $runtimePath.FullName }
+    $pin = ([xml](Get-Content "$eng/../desktop/HyperFluent.Desktop.csproj" -Raw)).Project.PropertyGroup.BundledRuntimeVersion
+    $config = @{ runtimeOptions=@{ includedFrameworks=@(@{name='Microsoft.NETCore.App'; version='10.0.3'}) } }
+    $deps = @{ runtimeTarget=@{ name='test' }; targets=@{ test=@{
+        "runtimepack.Microsoft.NETCore.App.Runtime.win-x64/$pin"=@{ runtime=@{'System.Private.CoreLib.dll'=@{}} }
+    } } }
+    $deps | ConvertTo-Json -Depth 6 | Set-Content "$runtimePath/HyperFluent.Desktop.deps.json"
+    $config | ConvertTo-Json -Depth 4 | Set-Content "$runtimePath/HyperFluent.Desktop.runtimeconfig.json"
+    Reject "Microsoft.NETCore.App $pin" $checkRuntime
+    $config.runtimeOptions.includedFrameworks[0].version = $pin
+    $config | ConvertTo-Json -Depth 4 | Set-Content "$runtimePath/HyperFluent.Desktop.runtimeconfig.json"
+    Reject 'hostpolicy.dll' $checkRuntime
+    $runtimePath.Delete($true)
+
     $version = '0.6.4'
     $source = 'a' * 40
     $run = '123'
@@ -42,6 +71,9 @@ try {
     $tag = "v$version-rc.1"
     $baseline = [pscustomobject]@{ tag_name='v0.6.3'; digest='c' * 64 }
     $path = Join-Path $folder.FullName 'release-manifest.json'
+    $rcFile = New-Item -ItemType File -Path "$($folder.FullName)/HyperFluent-$local-win-x64.msi"
+    Reject '资产名称' { & "$eng/Write-BuildManifest.ps1" $folder.FullName $path $run $source $attempt }
+    $rcFile.Delete()
     $msi = Join-Path $folder.FullName "HyperFluent-$version-win-x64.msi"
     $zip = Join-Path $folder.FullName "HyperFluent-$version-win-x64.zip"
     [IO.File]::WriteAllText($msi, 'first')
@@ -429,6 +461,7 @@ try {
 
     $testEnv = @{
         GITHUB_EVENT_NAME='workflow_dispatch'; GITHUB_REF='refs/heads/main'; GITHUB_REPOSITORY='example/project'
+        GITHUB_ACTIONS='true'; GITHUB_WORKFLOW_REF='example/project/.github/workflows/verify.yml@refs/heads/main'
         RUNNER_TEMP=$folder.FullName; GITHUB_SHA=$source; GITHUB_OUTPUT=(Join-Path $folder.FullName 'outputs.txt')
         HF_ACCEPTANCE=$candidateRecord
     }
@@ -438,6 +471,12 @@ try {
             $originalEnv[$name] = [Environment]::GetEnvironmentVariable($name)
             [Environment]::SetEnvironmentVariable($name, $testEnv[$name])
         }
+        Reject 'RcNumber' { Get-PackageVersion '0.6.5' }
+        $env:GITHUB_EVENT_NAME = 'push'
+        if ((Get-PackageVersion '0.6.5') -cne '0.6.5') { throw 'Main push lost formal version' }
+        $env:GITHUB_ACTIONS = ''
+        Reject 'RcNumber' { Get-PackageVersion '0.6.5' }
+        $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
         $recover = { & "$eng/Publish-Release.ps1" -Channel candidate -Version $version -RcNumber 1 -VerifyOnly }
         $env:HF_ACCEPTANCE = ''
         Reject 'Missing Windows acceptance' $recover

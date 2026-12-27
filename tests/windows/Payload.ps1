@@ -1,4 +1,6 @@
 # Loaded inside the guarded lab guest. Check MSI identity independently of file version.
+. "$PSScriptRoot\PackageVersion.ps1"
+
 function Get-ProductCode([string]$Package) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = $installer.OpenDatabase("$PSScriptRoot\$Package.msi",0)
@@ -11,6 +13,7 @@ function Get-ProductCode([string]$Package) {
 
 function Assert-Product([string]$Package, [string]$Expected) {
     $code = Get-ProductCode $Package
+    $msiVersion = Get-MsiVersion $Expected
     $entries = @(foreach ($path in 'SOFTWARE','SOFTWARE\WOW6432Node') {
         Get-ChildItem "HKLM:\$path\Microsoft\Windows\CurrentVersion\Uninstall" |
             ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object DisplayName -eq 'HyperFluent'
@@ -18,7 +21,7 @@ function Assert-Product([string]$Package, [string]$Expected) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     Require ($entries.Count -eq 1 -and $entries[0].PSChildName -eq $code -and
         $installer.ProductState($code) -eq 5 -and $entries[0].WindowsInstaller -eq 1 -and
-        $entries[0].DisplayVersion -in $Expected,"$Expected.0" -and
+        $entries[0].DisplayVersion -in $msiVersion,"$msiVersion.0" -and
         (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0] -ceq $Expected) "sole $Package product $code $Expected"
 }
 

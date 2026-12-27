@@ -1,20 +1,22 @@
-param([string]$Destination = "$PSScriptRoot\release")
+param([string]$Destination = "$PSScriptRoot\release", [string]$RcNumber)
 
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    $version = & "$PSScriptRoot/eng/Check-Version.ps1"
+    . "$PSScriptRoot/eng/PackageVersion.ps1"
+    $base = & "$PSScriptRoot/eng/Check-Version.ps1"
+    $version = Get-PackageVersion $base $RcNumber
     $output = [IO.Path]::GetFullPath((Join-Path $Destination "HyperFluent-$version-win-x64"))
     if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.zip") -or (Test-Path -LiteralPath "$output.msi")) {
         throw "请指定新的发布目录，已有文件保留在 $Destination"
     }
     & "$PSScriptRoot\midrop\Prepare.ps1"
     $extensionVersion = ([xml](Get-Content -LiteralPath midrop/target/source/AppxManifest.xml -Raw)).Package.Identity.Version
-    if ($extensionVersion -ne "$version.0") { throw "MiDropExt $extensionVersion 与桌面 $version 版本不一致" }
+    if ($extensionVersion -ne "$base.0") { throw "MiDropExt $extensionVersion 与桌面 $base 版本不一致" }
     cargo build --manifest-path midrop/Cargo.toml --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'MiDropExt 构建失败' }
     dotnet publish desktop/HyperFluent.Desktop.csproj -c Release -r win-x64 --self-contained true `
-        -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:RestoreLockedMode=true -o $output -v:minimal
+        "-p:DesktopRcNumber=$RcNumber" -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:RestoreLockedMode=true -o $output -v:minimal
     if ($LASTEXITCODE -ne 0) { throw '桌面应用发布失败' }
     $pluginOutput = New-Item -ItemType Directory -Path "$output\Plugins\ThinkBook"
     Copy-Item -LiteralPath plugins/ThinkBook/bin/Release/net10.0-windows/HyperFluent.ThinkBook.dll,plugins/ThinkBook/plugin.json -Destination $pluginOutput
@@ -57,9 +59,9 @@ try {
             }
         }
     }
+    & "$PSScriptRoot/installer/Build.ps1" -AppFolder $output -RcNumber $RcNumber
     [IO.Compression.ZipFile]::CreateFromDirectory($output, "$output.zip", [IO.Compression.CompressionLevel]::Optimal, $true)
     Get-Item -LiteralPath "$output.zip" | Select-Object FullName, Length
-    & "$PSScriptRoot/installer/Build.ps1" -AppFolder $output
 }
 finally {
     Pop-Location

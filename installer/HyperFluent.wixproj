@@ -4,7 +4,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Cultures>zh-CN</Cultures>
     <OutputName>HyperFluent-$(AppVersion)-win-x64</OutputName>
-    <DefineConstants>AppVersion=$(AppVersion);PublishDir=$(AppFolder)</DefineConstants>
+    <DefineConstants>AppVersion=$(AppVersion);BaseVersion=$(BaseVersion);MsiVersion=$(MsiVersion);PublishDir=$(AppFolder)</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />

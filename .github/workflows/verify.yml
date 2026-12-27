@@ -35,7 +35,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Rust toolchain installation failed' }
           "RUSTUP_TOOLCHAIN=$channel" >> $env:GITHUB_ENV
       - name: Run regression suites and verify packages
-        run: ./eng/Test.ps1 -PackageDirectory release
+        run: |
+          $rc = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { '1' }
+          ./eng/Test.ps1 -PackageDirectory release -RcNumber $rc
       - name: Write tested asset manifest
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: ./eng/Write-BuildManifest.ps1 -PackageDirectory release -Output release/release-manifest.json -SourceCommit $env:GITHUB_SHA -SourceRunId $env:GITHUB_RUN_ID -SourceAttempt $env:GITHUB_RUN_ATTEMPT

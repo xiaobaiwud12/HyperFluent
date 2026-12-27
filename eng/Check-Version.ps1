@@ -2,7 +2,7 @@ param([string]$Version)
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/.."
 try {
-    $app = ([xml](Get-Content -LiteralPath desktop/HyperFluent.Desktop.csproj -Raw)).Project.PropertyGroup.Version
+    $app = ([xml](Get-Content -LiteralPath desktop/HyperFluent.Desktop.csproj -Raw)).Project.PropertyGroup.VersionPrefix
     if ($app -notmatch '^\d+\.\d+\.\d+$' -or ($Version -and $app -cne $Version)) {
         throw "期望 $Version，桌面版本为 $app"
     }

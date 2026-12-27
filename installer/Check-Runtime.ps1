@@ -19,5 +19,12 @@ foreach ($framework in 'Microsoft.NETCore.App','Microsoft.WindowsDesktop.App') {
             }
         }
     }
+    # Satellite assemblies are shipped alongside the pack but absent from deps.json.
+    foreach ($resource in Get-ChildItem -LiteralPath $AppFolder -Depth 1 -File -Filter '*.resources.dll') {
+        $parent = $pack.runtime[$resource.Name.Replace('.resources.dll','.dll')]
+        if ($parent -and $resource.VersionInfo.FileVersionRaw.ToString() -cne $parent.fileVersion) {
+            throw "$framework $expected 语言资源版本不匹配：$($resource.FullName)"
+        }
+    }
 }
 Write-Host "自包含 .NET Core 与 Windows Desktop $expected 版本检查通过"

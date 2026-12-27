@@ -1,8 +1,23 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="HyperFluent" Manufacturer="HyperFluent" Version="$(var.AppVersion)"
-           Language="2052" Codepage="936" Scope="perMachine" UpgradeCode="085C9B66-EB56-48F8-9FE9-097F3A6868E4">
-    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+  <?define Family = "085C9B66-EB56-48F8-9FE9-097F3A6868E4" ?>
+  <Package Name="HyperFluent" Manufacturer="HyperFluent" Version="$(var.MsiVersion)"
+           Language="2052" Codepage="936" Scope="perMachine" UpgradeCode="$(var.Family)">
+    <Property Id="ARPCOMMENTS" Value="HyperFluent $(var.AppVersion)" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="已安装更高版本的 HyperFluent。" />
+    <Upgrade Id="$(var.Family)">
+      <UpgradeVersion Minimum="$(var.MsiVersion)" Maximum="$(var.MsiVersion)" IncludeMaximum="yes"
+                      Language="2052" OnlyDetect="yes" Property="HF_SAME_VERSION" />
+      <?if $(var.BaseVersion) = "0.6.5" ?>
+      <!-- Pre-migration 0.6.5 packages share the formal number but have different payloads. -->
+      <UpgradeVersion Minimum="0.6.5" Maximum="0.6.5" IncludeMaximum="yes"
+                      Language="2052" OnlyDetect="yes" Property="HF_LEGACY_065" />
+      <?endif?>
+    </Upgrade>
+    <Launch Condition="NOT HF_SAME_VERSION" Message="已安装同版本的其他构建。请使用原安装包修复或升级到更新版本。" />
+    <?if $(var.BaseVersion) = "0.6.5" ?>
+    <Launch Condition="NOT HF_LEGACY_065" Message="已安装旧编号的 0.6.5 测试包，请先用原安装包完成卸载。" />
+    <?endif?>
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="HyperFluent.ico" SourceFile="$(var.PublishDir)\Assets\HyperFluent.ico" />
     <Property Id="ARPPRODUCTICON" Value="HyperFluent.ico" />
