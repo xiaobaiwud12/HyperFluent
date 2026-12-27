@@ -1,6 +1,6 @@
-# 0.6.4 工程建设与验收
+# 工程建设与验收
 
-升级基线为正式版 `v0.6.3`。每次放行都要核准冻结提交、成功的 main 构建和同一对资产。下表区分已有工程记录与待验项目，历史记录仅作复现条件。
+每次放行都要核准冻结提交、成功的 main 构建和同一对资产。0.6.5 的升级基线为正式版 `v0.6.4`。下方验收矩阵与公开复验记录属于 0.6.4，当时使用的基线为 `v0.6.3`。
 
 ## 回归入口
 
@@ -8,17 +8,27 @@
 
 ```powershell
 # 日常回归与桌面编译
-./eng/Test.ps1 -Version 0.6.4
+./eng/Test.ps1 -Version 0.6.5
 
 # 需要打包时可直接运行这一条，输出目录须为空
-./eng/Test.ps1 -Version 0.6.4 -PackageDirectory release
+./eng/Test.ps1 -Version 0.6.5 -PackageDirectory release -RcNumber 1
 
 # 单独复验门禁，使用临时模拟文件和本地 gh 替身
 python -B ./tests/windows/test_lab.py -v
 pwsh -NoLogo -NoProfile -File ./tests/Release.ps1
 ```
 
-PR 和 main push 使用同一入口。`verify.yml` 使用临时 Windows 运行器、只读仓库权限和禁止持久化的检出凭据。仅 main push 保存 MSI、ZIP 和 `release-manifest.json`。真包、私有来宾与签名材料只在各自授权环境使用。
+PR 和 main push 使用同一入口。`verify.yml` 使用临时 Windows 运行器、只读仓库权限和禁止持久化的检出凭据。PR 以本地 RC 形式验证。仅 main push 生成并保存正式编号 MSI、ZIP 和 `release-manifest.json`。真包、私有来宾与签名材料只在各自授权环境使用。
+
+## 本地 RC 和发行版本
+
+桌面项目的 `VersionPrefix` 给出三段常规版本。`Check-Version.ps1` 核对应用清单、核心和右键扩展。打包须显式传 `-RcNumber 1` 至 `99`，同一目标版本每次重建递增。包名、桌面 EXE/DLL 的 ProductVersion、设置和诊断显示本地版本，例如 `0.6.5-rc.2`。程序集、文件和扩展身份保留数值形式 `0.6.5.0`。本地 RC 可从稳定更新入口取得同目标正式版。
+
+Windows 的应用列表显示 MSI 排序号。自 0.6.5 起，主次版本沿用原值，第三段为补丁号 × 100 加本地序号，CI 加 100。主次版本各限 0–255，补丁号限 0–654。例中 0.6.4、两个本地 RC、0.6.5 正式候选和下一版首个本地 RC 依次为 `0.6.4 < 0.6.501 < 0.6.502 < 0.6.600 < 0.6.601`。详见 [Windows Installer ProductVersion](https://learn.microsoft.com/en-us/windows/win32/msi/productversion)。
+
+同一原始 MSI 可以进入维护和修复。新包在关闭应用前阻止相同排序号的其他产品和降级，0.6.5 还阻止覆盖曾用原始排序号 `0.6.5` 的测试包。此类旧包需先备份资料并使用匹配的原件完整卸载。公开 RC 的序号只用于标签与验收，晋升复用原始双资产。同一常规版本的不同公开 RC 共享排序号，替换已装构建需先卸载或提高常规版本。参见 [WiX 升级规则](https://docs.firegiant.com/wix/schema/wxs/majorupgrade/)和 [MSI 维护行为](https://learn.microsoft.com/en-us/windows/win32/msi/findrelatedproducts-action)。
+
+本地与 CI 统一使用桌面项目的 `BundledRuntimeVersion`。打包前核对两套自包含运行时、依赖清单及实际文件版本。调整运行时须核对稳定基线与新 MSI 的 File 表，发现依赖版本倒退时停止覆盖验收。在隔离系统复验升级、单一登记、与 ZIP 逐文件一致、启动及卸载。参见 [MSI 文件版本规则](https://learn.microsoft.com/en-us/windows/win32/msi/file-versioning-rules)。
 
 ## 验收矩阵
 

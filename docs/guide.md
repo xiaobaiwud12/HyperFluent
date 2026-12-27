@@ -170,12 +170,12 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 构建 WinUI 应用（会自动执行 `cargo build --locked --release`，并把 `hyperfluent-core.exe` 复制到输出目录）：
 
 ```powershell
-dotnet build .\desktop\HyperFluent.Desktop.csproj -c Release
+dotnet build .\desktop\HyperFluent.Desktop.csproj -c Release -p:DesktopRcNumber=1
 ```
 
-在 PowerShell 7 中执行 `.\publish.ps1` 生成 `release/HyperFluent-0.6.5-win-x64.zip` 和同名 MSI。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。已有同名输出时，请用 `-Destination` 指向新目录。发布包附带独立扩展的对应源码。仅重新打包 MSI 时，运行 `.\installer\Build.ps1 -AppFolder <未运行过的发布目录>`。
+桌面编译默认带 `rc.1`。本地打包在 PowerShell 7.3 或以上执行 `.\publish.ps1 -RcNumber 1`，生成 `release/HyperFluent-0.6.5-rc.1-win-x64.zip` 和同名 MSI。每次重建递增序号（1–99），可用 `-Destination` 选择输出目录。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。发布包附带独立扩展的对应源码。若只需从未运行过的本地 RC 目录生成 MSI，使用 `.\installer\Build.ps1 -AppFolder <目录> -RcNumber 1`，序号须与目录内程序一致。修复已装产品请使用当时的原始 MSI。
 
-对本机生成的可信发布包，在 PowerShell 7.3 或以上运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-win-x64.zip -Destination .\.local\layout065`。脚本用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容，不安装到系统。请指定未使用的目录；映像和日志保留供复查。此检查不替代安装、升级、修复和卸载验收。
+对本机生成的可信包运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-rc.1-win-x64.zip -Destination .\.local\layout065rc1`。脚本核准[版本与升级规则](engineering.md#本地-rc-和发行版本)，用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容。请指定未使用的目录，映像和日志保留供复查。安装、升级、修复和卸载另在隔离系统验收。
 
 本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
 
