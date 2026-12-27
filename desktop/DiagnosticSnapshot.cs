@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -130,10 +131,88 @@ namespace HyperFluent.Desktop
             catch (UnauthorizedAccessException) { return "- 无权读取应用程序事件"; }
         }
 
+        // Only fixed component names, counts and validated header times can enter the report.
+        internal static string ManagerLogs(string programData, DateTime day)
+        {
+            const string stamp = @"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[.,]\d{3}";
+            const string manager = @"^\[" + stamp + @"\] \[[a-z_]+\] \[pid \d+ tid \d+\] \[(warning|error|critical)\] ";
+            const string share = "^" + stamp + @" (WARNING|ERROR|FATAL) ";
+            const string account = @"^(\d\d/\d\d/\d\d \d\d:\d\d:\d\d)\.\d{3} - \[\d+,\d+\] - (WARN|ERROR|FATAL) ";
+            var lines = new List<string>();
+            string date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            AddLog(lines, programData, "管家服务", @"PCManager\logs\service\log_" + date, manager);
+            AddLog(lines, programData, "管家业务", @"PCManager\logs\business\log_" + date, manager);
+            AddLog(lines, programData, "互联宿主", @"PCManager\logs\mi_smart_share_host\log_" + date, manager);
+            AddLog(lines, programData, "服务适配", @"PCManager\logs\svrc_adapter\svrc_adapter_log_" + date, manager);
+            AddLog(lines, programData, "应用操作", @"PCManager\logs\app_side_action\app_side_action_log_" + date, manager);
+            AddLog(lines, programData, "互联", @"AIot\Log\smart_share_log.txt", share);
+            AddLog(lines, programData, "互联设备", @"AIot\Log\smart_share_device_log.txt", share);
+            AddLog(lines, programData, "接续", @"AIot\Log\MiSmartShareHandoff.txt", share);
+            AddLog(lines, programData, "互联登录", @"AIot\Log\misso_log.txt", share);
+            AddLog(lines, programData, "设备服务", @"MiDeviceService\log\MiDeviceService_log.txt", share);
+            AddLog(lines, programData, "账号服务", @"MiService\miservice.log", account);
+            return lines.Count == 0 ? "- 未匹配到警告或错误记录" : string.Join("\n", lines);
+        }
+
+        private static void AddLog(List<string> lines, string programData, string label, string relative, string header)
+        {
+            const int limit = 128 * 1024;
+            string tail;
+            try
+            {
+                string path = programData;
+                foreach (string part in (@"MI\" + relative).Split('\\'))
+                {
+                    path = Path.Combine(path, part);
+                    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        lines.Add("- " + label + "：已跳过链接");
+                        return;
+                    }
+                }
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new BinaryReader(stream))
+                {
+                    // Read one preceding byte to distinguish a complete header from a cut-off message.
+                    long start = Math.Max(0, stream.Length - limit - 1);
+                    stream.Position = start;
+                    tail = Encoding.ASCII.GetString(reader.ReadBytes(limit + 1));
+                    if (start > 0 || tail.Length > limit)
+                    {
+                        int newline = tail.IndexOf('\n');
+                        if (newline < 0) return;
+                        tail = tail.Substring(newline + 1);
+                    }
+                }
+            }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (UnauthorizedAccessException) { lines.Add("- " + label + "：无权读取"); return; }
+            catch (IOException) { lines.Add("- " + label + "：读取失败"); return; }
+
+            int warnings = 0, errors = 0;
+            DateTime latest = DateTime.MinValue;
+            foreach (Match match in Regex.Matches(tail, header, RegexOptions.Multiline))
+            {
+                DateTime time;
+                string stamp = match.Groups[1].Value;
+                string format = stamp[2] == '/' ? "MM/dd/yy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss";
+                if (!DateTime.TryParseExact(stamp, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) continue;
+                if (match.Groups[2].Value.StartsWith("warn", StringComparison.OrdinalIgnoreCase)) warnings++;
+                else errors++;
+                if (time > latest) latest = time;
+            }
+            if (warnings + errors > 0)
+                lines.Add("- " + label + "：警告 " + warnings + " · 错误 " + errors +
+                    " · 最近 " + latest.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
+        }
+
         internal static string Collect(string folder)
         {
             return "- MSI 登记版本：" + Registrations() + "\n- 关键随包文件：" + Files(folder) +
-                "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines());
+                "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines()) +
+                "\n\n#### 原厂日志摘要（按日滚动的日志只查今天，每份末尾 128 KiB）\n\n" +
+                ManagerLogs(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), DateTime.Today);
         }
 
         internal static void Reveal(string path)

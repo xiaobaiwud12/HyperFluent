@@ -126,8 +126,32 @@ try
     if (missing != "未找到 hostpolicy.dll") throw new InvalidDataException("Missing self-contained runtime not identified");
     File.WriteAllText(Path.Combine(directory.FullName, "hostpolicy.dll"), sensitive[0]);
     if (DiagnosticSnapshot.Files(directory.FullName) != "均存在") throw new InvalidDataException("Unexpected missing dependency");
+    var day = new DateTime(2026, 12, 27);
+    string ManagerLogs() => DiagnosticSnapshot.ManagerLogs(directory.FullName, day);
+    if (ManagerLogs() != "- 未匹配到警告或错误记录") throw new InvalidDataException("Expected no vendor logs");
+    string privateText = "user_id=12345678 device_id=private-device " + string.Join(" ", sensitive);
+    string hostLogs = directory.CreateSubdirectory(@"MI\PCManager\logs\mi_smart_share_host").FullName;
+    string shareLogs = directory.CreateSubdirectory(@"MI\AIot\Log").FullName;
+    string accountLogs = directory.CreateSubdirectory(@"MI\MiService").FullName;
+    string host = $"[2026-12-27 12:34:56.123] [mi_smart_share_host] [pid 123 tid 456] [warning] {privateText}\n";
+    File.WriteAllText(Path.Combine(hostLogs, "log_2026-12-27"), host);
+    File.WriteAllText(Path.Combine(hostLogs, "log_2026-12-26"), host);
+    string share = Path.Combine(shareLogs, "smart_share_log.txt");
+    const string errorHeader = "2026-12-27 12:30:55,678 ERROR ";
+    File.WriteAllText(share, errorHeader + "old\n" + new string('x', 128 * 1024) + "\n" +
+        $"2026-12-27 12:50:00,123 INFO {errorHeader}{privateText}\n2026-13-27 12:50:00,123 ERROR invalid\n" +
+        $"2026-12-27 12:38:00.123 WARNING {privateText}\r\n{errorHeader}{privateText}\r\n");
+    File.WriteAllText(Path.Combine(shareLogs, "unrelated.txt"), errorHeader + privateText);
+    File.WriteAllText(Path.Combine(accountLogs, "miservice.log"), $"12/27/26 12:40:00.123 - [2,345] - WARN {privateText}\n");
+    using (File.Open(share, FileMode.Open, FileAccess.Read, FileShare.None))
+        if (!ManagerLogs().Contains("互联：读取失败")) throw new InvalidDataException("Locked vendor log");
+    string summary = ManagerLogs();
+    if (summary != "- 互联宿主：警告 1 · 错误 0 · 最近 2026-12-27 12:34\n" +
+        "- 互联：警告 1 · 错误 1 · 最近 2026-12-27 12:38\n" +
+        "- 账号服务：警告 1 · 错误 0 · 最近 2026-12-27 12:40")
+        throw new InvalidDataException("Expected only vendor counts and validated header times");
     File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
-    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events);
+    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events) + "\n" + summary;
     string path = DiagnosticSnapshot.Export(directory.FullName, markdown);
     using (var zip = ZipFile.OpenRead(path))
     {
@@ -136,7 +160,7 @@ try
         if (entry.FullName != "diagnostics.md" || reader.ReadToEnd() != markdown || sensitive.Any(markdown.Contains))
             throw new InvalidDataException("ZIP must contain exactly the generated, sanitized Markdown");
     }
-    Console.WriteLine("PASS diagnostics: scoped event summaries, offline dependencies, single Markdown ZIP");
+    Console.WriteLine("PASS diagnostics: scoped events, vendor log summaries, offline dependencies, single Markdown ZIP");
 
     var file = new RuntimeFile(RuntimeProfile.Primary, directory.FullName, false);
     known.ManagerFile(file);
