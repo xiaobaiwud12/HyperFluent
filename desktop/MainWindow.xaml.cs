@@ -117,7 +117,8 @@ public sealed partial class MainWindow : Window
                 Registry.GetValue(Preferences, DeviceGuideKey, null) != null);
             deviceReviewRequested = launch.OpensMain && checkDeviceUpgrade;
             if (quick) return;
-            await manager.ConnectAsync();
+            if (startup) await manager.ConnectAsync();
+            else await ConnectWithConfirmation();
             if (ExitPending) return;
             UpdateFnKWatcher();
             try { await RegisterDefaultExtension(startup); }
@@ -391,8 +392,9 @@ public sealed partial class MainWindow : Window
         bool recovery = NeedsRecovery;
         RepairRuntime.Visibility = recovery ? Visibility.Visible : Visibility.Collapsed;
         ImportRuntime.Visibility = recovery ? Visibility.Collapsed : Visibility.Visible;
+        string verification = manager.UsesModifiedManager ? "已放行用户确认的 XiaomiPCManager.dll" : "已验证小米签名";
         InstallInfo.Text = recovery ? $"运行时尚未通过校验 · {ManagerRuntime.Version}\n{ManagerRuntime.Target.Root}" : manager.Ready
-            ? $"{(manager.ManagedRuntime ? "独立部署" : "复用原版")}  ·  {ManagerRuntime.Version}  ·  已验证小米签名\n{manager.DirectoryPath}"
+            ? $"{(manager.ManagedRuntime ? "独立部署" : "复用原版")}  ·  {ManagerRuntime.Version}  ·  {verification}\n{manager.DirectoryPath}"
             : $"支持小米电脑管家 {ManagerRuntime.Version}，可从小米官网下载或选择本地 EXE、ZIP。";
         RemoveRuntime.Visibility = manager.ManagedRuntime ? Visibility.Visible : Visibility.Collapsed;
         DirectPanel.Visibility = RemoveRuntime.Visibility;
@@ -420,7 +422,7 @@ public sealed partial class MainWindow : Window
         StopServices.Visibility = ManagedInterconnect("running").Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RemoveServices.Visibility = ManagedInterconnect("running", "stopped").Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RemoveServices.IsEnabled = manager.LanServices.Count == 0;
-        Summary.Text = recovery ? "已检测到小米电脑管家运行时。请检查文件和签名，校验通过后即可连接。" :
+        Summary.Text = recovery ? "请在「检查与修复」中核对运行时文件。若修改过 XiaomiPCManager.dll，可在这里确认或还原。" :
             !manager.Ready ? "先导入小米电脑管家运行时，再与附近设备互传文件。" :
             loginWait.IsEnabled ? "正在等待 Windows 启动互联服务，最长 3 分钟。" :
             needsServices ? $"互联服务已运行 {ManagedInterconnect("running").Length} / {ManagerRuntime.Interconnect.Length} 项。启用其余服务需要管理员权限。" :

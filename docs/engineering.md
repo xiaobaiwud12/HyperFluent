@@ -1,6 +1,8 @@
 # 工程建设与验收
 
-每次放行都要核准冻结提交、成功的 main 构建和同一对资产。0.6.5 的升级基线为正式版 `v0.6.4`。下方验收矩阵与公开复验记录属于 0.6.4，当时使用的基线为 `v0.6.3`。
+每次放行都要核准冻结提交、成功的 main 构建和同一对资产。0.6.6 的升级基线为正式版 `v0.6.5`。下方验收矩阵与公开复验记录属于 0.6.4，当时使用的基线为 `v0.6.3`。
+
+仅 0.6.6 Hotfix 获准跳过公开 RC 和 WinLab。手测使用本地 `0.6.6-rc.3`。两版小米原包回归与 main 的 Windows checks 通过后，在 `release` 环境用 `HF_HOTFIX_066` 记录手测结果、原包版本、基线 MSI 和冻结构建的双资产。通过 `release.yml` 的 `stable` 入口显式指定 `rc_number=hotfix`，发布 CI 原件，随后用生产更新器取回并复核 MSI 和 ZIP。
 
 ## 回归入口
 
@@ -8,10 +10,10 @@
 
 ```powershell
 # 日常回归与桌面编译
-./eng/Test.ps1 -Version 0.6.5
+./eng/Test.ps1 -Version 0.6.6
 
 # 需要打包时可直接运行这一条，输出目录须为空
-./eng/Test.ps1 -Version 0.6.5 -PackageDirectory release -RcNumber 1
+./eng/Test.ps1 -Version 0.6.6 -PackageDirectory release -RcNumber 1
 
 # 单独复验门禁，使用临时模拟文件和本地 gh 替身
 python -B ./tests/windows/test_lab.py -v

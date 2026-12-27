@@ -1,5 +1,5 @@
 name: Publish and verify
-run-name: '${{ inputs.channel }} v${{ inputs.version }} / RC ${{ inputs.rc_number }}'
+run-name: "${{ inputs.channel }} v${{ inputs.version }} / ${{ inputs.rc_number == 'hotfix' && 'Hotfix' || format('RC {0}', inputs.rc_number) }}"
 
 on:
   workflow_dispatch:
@@ -9,11 +9,11 @@ on:
         required: true
         type: string
       rc_number:
-        description: 已验收的 RC 序号
+        description: 已验收的 RC 序号，只有 0.6.6 正式版直发可填 hotfix
         required: true
         type: string
       channel:
-        description: stable 将公开正式版，必须已通过候选发布后复验
+        description: stable 将公开正式版，须通过候选复验或 0.6.6 专项验收
         required: true
         type: choice
         default: candidate
@@ -43,14 +43,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Validate lab evidence and publish the tested assets
+      - name: Validate acceptance and publish the tested assets
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
           RC_NUMBER: ${{ inputs.rc_number }}
-          HF_ACCEPTANCE: ${{ vars[inputs.channel == 'candidate' && 'HF_LAB_CANDIDATE' || 'HF_LAB_STABLE'] }}
+          HF_ACCEPTANCE: ${{ vars[inputs.rc_number == 'hotfix' && 'HF_HOTFIX_066' || inputs.channel == 'candidate' && 'HF_LAB_CANDIDATE' || 'HF_LAB_STABLE'] }}
         shell: pwsh
         run: ./eng/Publish-Release.ps1 -Channel $env:CHANNEL -Version $env:VERSION -RcNumber $env:RC_NUMBER
 

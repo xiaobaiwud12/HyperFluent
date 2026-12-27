@@ -84,8 +84,21 @@ fn run() -> Result<()> {
     if let [command, action, targets @ ..] = args
         && command == "services"
     {
+        let (confirmed, targets) = match targets {
+            [option, digest, rest @ ..] if option == "--confirmed-manager" => {
+                (Some(digest.as_str()), rest)
+            }
+            _ => (None, targets),
+        };
         progress::begin(targets.len());
-        return services::run(profile, action, targets);
+        return services::run(profile, action, targets, confirmed);
+    }
+    if let [command, root] = args
+        && command == "check-connection"
+    {
+        let error = runtime::check_connection(profile, Path::new(root))?;
+        println!("{}", json!({"adapter":profile.id, "managerError":error}));
+        return Ok(());
     }
     if let [command, root] = args
         && command == "verify"
@@ -221,7 +234,7 @@ fn run() -> Result<()> {
             if with_device {
                 targets.push("MiDeviceService".to_owned());
             }
-            services::run(profile, "start", &targets)?;
+            services::run(profile, "start", &targets, None)?;
         }
     }
     if matches!(args[0].as_str(), "setup" | "setup-drivers") {

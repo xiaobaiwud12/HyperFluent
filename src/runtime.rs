@@ -37,13 +37,40 @@ pub fn verify(profile: Profile, root: &Path) -> Result<()> {
     verify_with_manager(profile, root, &root.join(MANAGER_DLL))
 }
 
+// Only the desktop connection can ask the user about the control-center DLL.
+// All other required files must pass before reporting that choice.
+pub(crate) fn check_connection(profile: Profile, root: &Path) -> Result<Option<String>> {
+    verify_components(profile, root)?;
+    Ok(verify_manager(&root.join(MANAGER_DLL))
+        .err()
+        .map(|error| format!("{error:#}")))
+}
+
+pub(crate) fn verify_interconnect(profile: Profile, root: &Path, digest: &str) -> Result<()> {
+    verify_components(profile, root)?;
+    ensure!(
+        crate::stage::check_manager_file(&root.join(MANAGER_DLL), digest)?,
+        "未找到 {MANAGER_DLL}"
+    );
+    Ok(())
+}
+
 // Preflight a replacement against the installed client and every other required file.
 pub(crate) fn verify_with_manager(profile: Profile, root: &Path, dll: &Path) -> Result<()> {
+    verify_components(profile, root)?;
+    verify_manager(dll)
+}
+
+fn verify_manager(dll: &Path) -> Result<()> {
+    trust::open_verified(dll).with_context(|| format!("运行时文件检查失败 {MANAGER_DLL}"))?;
+    Ok(())
+}
+
+fn verify_components(profile: Profile, root: &Path) -> Result<()> {
     let client = root.join("XiaomiPCManager.exe");
     let _verified = trust::open_verified(&client)?;
     let version = file_version(&client)?;
     ensure!(version == profile.version, "不支持此客户端版本 {version}");
-    trust::open_verified(dll).with_context(|| format!("运行时文件检查失败 {MANAGER_DLL}"))?;
     for name in [
         "XiaomiHost.exe",
         "xpmcli.exe",

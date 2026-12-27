@@ -31,6 +31,8 @@ internal sealed class ManagerRuntime
     internal string DirectoryPath { get; private set; } = "";
     internal string Adapter { get; private set; } = "";
     internal bool Ready => Adapter.Length != 0;
+    private string? approvedManagerDigest;
+    internal bool UsesModifiedManager => Ready && approvedManagerDigest != null;
     private const string ShareHost = @"MiSmartShare\MiSmartShareHost";
     private const string SharePipe = "xpm2_mi_smart_share_host_thrift_v1";
     private Process? ownedHost;
@@ -76,19 +78,25 @@ internal sealed class ManagerRuntime
     internal async Task ConnectAsync()
     {
         if (modifyingRuntime) throw new InvalidOperationException("正在处理运行时文件。");
-        int current = revision;
+        int current = ++revision;
         Adapter = "";
         await RefreshServicesAsync();
         var target = Target;
         DirectoryPath = target.Root;
         if (!Directory.Exists(DirectoryPath))
             throw new InvalidOperationException($"请在「组件」中导入小米电脑管家 {Version} 安装包。");
-        var verified = await DiagnosticHistory.Track(DiagnosticStep.Verify,
-            () => RunAsync(Core, "verify", DirectoryPath), _ => DiagnosticResult.Completed);
+        var verified = await DiagnosticHistory.Track(DiagnosticStep.Verify, async () =>
+        {
+            var reply = await RunAsync(Core, "check-connection", target.Root);
+            string? error = reply.GetProperty("managerError").GetString();
+            string? approved = error == null ? null : await Task.Run(() => target.RequireApproval(error, target.Saved));
+            return (Adapter: reply.GetProperty("adapter").GetString()!, Approved: approved);
+        }, result => result.Approved == null ? DiagnosticResult.Completed : DiagnosticResult.Confirmed);
         if (current != revision || target != Target)
             throw new InvalidOperationException("运行时已变化，请重新检查。");
-        Adapter = verified.GetProperty("adapter").GetString()!;
-        Verified?.Invoke(target);
+        approvedManagerDigest = verified.Approved;
+        Adapter = verified.Adapter;
+        if (!UsesModifiedManager) Verified?.Invoke(target);
     }
 
     internal Task RepairManagerAsync(string package, string expected) =>
@@ -338,9 +346,12 @@ internal sealed class ManagerRuntime
 
     internal async Task ManageAsync(string action, params string[] services)
     {
+        string[] confirmation = ManagedRuntime && approvedManagerDigest is { } digest &&
+            action is "start" or "automatic" && services.All(Interconnect.Contains)
+            ? ["--confirmed-manager", digest] : [];
         try
         {
-            await ElevateAsync(ReportStep, ["services", action, .. services]);
+            await ElevateAsync(ReportStep, ["services", action, .. confirmation, .. services]);
         }
         finally
         {
@@ -419,6 +430,7 @@ internal sealed class ManagerRuntime
     {
         if (!Ready)
             throw new InvalidOperationException("请先连接受信任的运行时。");
+        if (UsesModifiedManager) await ConnectAsync();
         bool host = Running("XiaomiHost");
         Running("XiaomiPCManager");
         if (ManagedRuntime && !host)

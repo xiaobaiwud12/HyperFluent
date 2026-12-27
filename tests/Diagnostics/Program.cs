@@ -185,12 +185,34 @@ try
         throw new InvalidDataException("Unsafe DLL summary");
     if (!file.Changed(digest)) throw new InvalidOperationException("Changed DLL not detected");
     string? saved = null;
-    file.ConfirmFingerprint(digest, value => saved = value);
-    if (RuntimeFile.Parse(saved)?.Digest != digest) throw new InvalidOperationException("Fingerprint round trip");
-    File.WriteAllText(file.FilePath, "different");
+    void RequiresConfirmation(string? value)
+    {
+        try
+        {
+            file.RequireApproval("signature failure", value);
+            throw new InvalidOperationException("Unexpected permission to use a modified DLL");
+        }
+        catch (RuntimeFile.ConfirmationRequired change) when (change.Target == file && change.Digest == file.ReadDigest()) { }
+    }
+    string legacy = $"{digest}|{DateTimeOffset.UtcNow:O}";
+    if (RuntimeFile.Parse(legacy) is not { Allowed: false }) throw new InvalidOperationException("Lost 0.6.5 record");
+    RequiresConfirmation(null);
+    RequiresConfirmation(legacy);
+    RequiresConfirmation(legacy + "|unknown");
+    file.Approve(digest, value => saved = value);
+    if (file.RequireApproval("signature failure", saved) != digest) throw new InvalidOperationException("Approval round trip");
+    var original = file with { Profile = file.Profile with { ManagerSha256 = digest } };
     try
     {
-        file.ConfirmFingerprint(digest, _ => throw new InvalidOperationException("Replaced stale fingerprint"));
+        original.RequireApproval("signature failure", saved);
+        throw new InvalidOperationException("A certificate error for an original DLL cannot be approved");
+    }
+    catch (InvalidOperationException error) when (error.GetType() == typeof(InvalidOperationException) && error.Message == "signature failure") { }
+    File.WriteAllText(file.FilePath, "different");
+    RequiresConfirmation(saved);
+    try
+    {
+        file.Approve(digest, _ => throw new InvalidOperationException("Replaced stale fingerprint"));
         throw new InvalidOperationException("Changed DLL accepted");
     }
     catch (IOException) { }

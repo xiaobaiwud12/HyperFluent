@@ -147,7 +147,7 @@ function Assert-GuestReceipt($Test, $Receipt, $Manifest, $BaselineDigest, $Tag, 
     Assert-AssetIdentity $Manifest.assets $Receipt.assets
 }
 
-function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','published')][string]$Phase, $Baseline, $Tag, $Verification) {
+function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','published','hotfix')][string]$Phase, $Baseline, $Tag, $Verification) {
     if (2 -ne $Record.schema -or 'passed' -cne $Record.status -or $Phase -cne $Record.phase -or
         $Manifest.sourceAttempt -cne $Record.sourceAttempt -or $Manifest.createdAt -ne $Record.createdAt -or
         $Tag -cne $Record.tag -or $Manifest.sourceCommit -cne $Record.sourceCommit -or
@@ -157,7 +157,6 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
         throw 'Acceptance does not match the version, CI build, phase or upgrade baseline'
     }
     Assert-EvidenceTime $Manifest.createdAt $Record.completedAt
-    $prefix = Get-LabPrefix $Manifest $Phase $Tag $Verification
     if ($Phase -eq 'published') {
         if ($Verification.releaseId -ne $Record.releaseId -or $Verification.verificationRunId -cne $Record.verificationRunId -or
             $Verification.verificationAttempt -cne $Record.verificationAttempt) {
@@ -167,10 +166,18 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
     }
     Assert-AssetIdentity $Manifest.assets $Record.assets
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
-    $required = @($catalog | Where-Object { $Phase -eq 'candidate' -or $_.tier -eq 'primary' } | ForEach-Object version)
+    $required = @($catalog | Where-Object { $Phase -ne 'published' -or $_.tier -eq 'primary' } | ForEach-Object version)
     if ($Record.upstream.Count -ne $required.Count -or (Compare-Object $required $Record.upstream -CaseSensitive)) {
         throw 'Upstream installer checks incomplete'
     }
+    if ($Phase -eq 'hotfix') {
+        if ('0.6.6' -cne $Manifest.version -or 'v0.6.6' -cne $Tag -or 'v0.6.5' -cne $Baseline.tag_name -or
+            '0.6.6-rc.3' -cne $Record.manualTest.version -or 'passed' -cne $Record.manualTest.status) {
+            throw 'Expected 0.6.6 Hotfix manual acceptance against v0.6.5'
+        }
+        return
+    }
+    $prefix = Get-LabPrefix $Manifest $Phase $Tag $Verification
     $matrix = @(Get-LabCases $Phase)
     if ($Record.guests.Count -ne $matrix.Count) { throw 'Windows acceptance matrix incomplete' }
     foreach ($test in $matrix) {

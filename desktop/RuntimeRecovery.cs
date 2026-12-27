@@ -8,6 +8,12 @@ public sealed partial class MainWindow
 {
     private RuntimeFile? resumeAfterRepair;
     private bool NeedsRecovery => !manager.Ready && RuntimePresent;
+    private const string AllowManagerLabel = "确认修改并继续运行";
+    private const string ManagerWarning = "此 DLL 未通过小米签名校验，加载时可能执行第三方代码。请确认修改来源可信。" +
+        "只为当前用户记住此版本和位置的文件，内容变化后需重新确认。";
+    private string RuntimeCheckResult => manager.UsesModifiedManager
+        ? "已放行你确认的 XiaomiPCManager.dll，其他必需组件校验通过。"
+        : "完整运行时校验通过。";
 
     private static void ForgetFingerprint(RuntimeFile target)
     {
@@ -19,6 +25,29 @@ public sealed partial class MainWindow
     private async void RecoverRuntime(object sender, RoutedEventArgs args) =>
         await Execute(CheckRuntime);
 
+    private async Task ApproveManager(RuntimeFile.ConfirmationRequired change)
+    {
+        ThrowIfExiting();
+        var target = change.Target;
+        if (target != ManagerRuntime.Target)
+            throw new InvalidOperationException("安装位置已变化，请重新检查。");
+        await Task.Run(() => target.Approve(change.Digest, value => Registry.SetValue(Preferences, target.Preference, value)));
+    }
+
+    private async Task ConnectWithConfirmation()
+    {
+        try { await manager.ConnectAsync(); }
+        catch (RuntimeFile.ConfirmationRequired change)
+        {
+            var target = change.Target;
+            if (!await Confirm("是否使用修改过的 XiaomiPCManager.dll？",
+                $"{target.Source} · {target.Profile.Version}\n{target.FilePath}\n\n{ManagerWarning}\n\nSHA-256\n{change.Digest}",
+                AllowManagerLabel, Root.XamlRoot)) throw;
+            await ApproveManager(change);
+            await manager.ConnectAsync();
+        }
+    }
+
     private async Task CheckRuntime()
     {
         var target = ManagerRuntime.Target;
@@ -27,6 +56,7 @@ public sealed partial class MainWindow
             if (target != ManagerRuntime.Target)
                 throw new InvalidOperationException("安装位置已变化，请重新检查。");
             string failure;
+            RuntimeFile.ConfirmationRequired? change;
             try
             {
                 await manager.ConnectAsync();
@@ -35,10 +65,11 @@ public sealed partial class MainWindow
             catch (Exception error) when (!manager.Ready && IsOperationError(error))
             {
                 failure = error.Message;
+                change = error as RuntimeFile.ConfirmationRequired;
             }
             ThrowIfExiting();
             string? digest = null;
-            try { digest = await Task.Run(target.ReadDigest); }
+            try { digest = change?.Digest ?? await Task.Run(target.ReadDigest); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 failure += $"\n无法读取文件 · {error.Message}";
@@ -64,7 +95,7 @@ public sealed partial class MainWindow
                 SecondaryButtonText = "重新检查", CloseButtonText = "暂不处理",
                 DefaultButton = ContentDialogButton.Close
             };
-            var saved = RuntimeFile.Parse(Registry.GetValue(Preferences, target.Preference, null) as string);
+            var saved = RuntimeFile.Parse(target.Saved);
             bool changed = digest != null && target.Changed(digest);
             DiagnosticHistory.Record(DiagnosticStep.ManagerDll, digest switch
             {
@@ -78,20 +109,22 @@ public sealed partial class MainWindow
                 Note($"文件与同版本原包不同。当前 SHA-256\n{digest}");
                 if (saved is { } previous)
                     Note(previous.Digest == digest
-                        ? $"与上次确认的文件一致（{previous.Time.LocalDateTime:g}）。"
-                        : $"文件在确认后再次变化。上次确认（{previous.Time.LocalDateTime:g}）\n{previous.Digest}");
-                Note("指纹只能用于比较文件变化，无法证明来源。记录后仍须通过小米签名校验才能连接。");
+                        ? $"与上次记录的文件一致（{previous.Time.LocalDateTime:g}）。"
+                        : $"文件已再次变化。上次记录（{previous.Time.LocalDateTime:g}）\n{previous.Digest}");
+                if (change != null) Note(ManagerWarning);
             }
             else if (digest != null) Note("此 DLL 的内容与原包一致。请核对上述错误后重试。");
 
-            bool record = false, forget = false;
-            if (changed && saved?.Digest != digest)
-                Option("我修改过此文件，记录当前指纹", () => { record = true; dialog.Hide(); });
+            bool allow = false, forget = false;
+            if (change != null)
+                Option(AllowManagerLabel, () => { allow = true; dialog.Hide(); });
             if (saved != null)
-                Option("忘记上次确认", () => { forget = true; dialog.Hide(); });
+                Option(saved.Value.Allowed ? "撤销上次放行" : "忘记上次记录", () => { forget = true; dialog.Hide(); });
             if (target.Official)
             {
-                Note("可在 Windows 的已安装应用中找到小米电脑管家，选择「修改」或「修复」。如无此选项，请使用同版本原厂安装器修复，再回来重新检查。HyperFluent 不会写入原版目录。");
+                if (!Configuring && ConfiguredMode == TakeoverMode && changed)
+                    Note("若由 MIPCPlus 修改，请先退出原版管家，在「设置 → MIPCPlus 外部补丁 → 功能解锁」中检查与还原。");
+                Note("此处不会覆盖原版管家目录。原版安装不一定提供 Windows「修复」选项；也可使用原工具还原后重新检查。");
                 dialog.PrimaryButtonText = "打开已安装的应用";
             }
             else if (changed || digest == RuntimeFile.Missing)
@@ -103,10 +136,9 @@ public sealed partial class MainWindow
             ThrowIfExiting();
             if (target != ManagerRuntime.Target)
                 throw new InvalidOperationException("安装位置已变化，请重新检查。");
-            if (record)
+            if (allow && change != null)
             {
-                if (await Confirm("记录当前指纹？", $"只在当前用户下保存此文件的 SHA-256 和时间。如有旧记录将替换。此操作不会放行未通过验证的文件。\n\n{digest}", "记录", Root.XamlRoot))
-                    await Task.Run(() => target.ConfirmFingerprint(digest!, value => Registry.SetValue(Preferences, target.Preference, value)));
+                await ApproveManager(change);
                 continue;
             }
             if (forget)
@@ -137,11 +169,14 @@ public sealed partial class MainWindow
         }
         ThrowIfExiting();
         LoadMipcPlusSettings();
-        Show("完整运行时校验通过。", InfoBarSeverity.Success);
+        Show(RuntimeCheckResult, InfoBarSeverity.Success);
         if (resumeAfterRepair == target && !Configuring)
         {
             resumeAfterRepair = null;
             await RestoreIndependentShare();
         }
+        else if (manager.UsesModifiedManager && !Configuring && !localView && !manager.OwnsHost &&
+            (!manager.ManagedRuntime || ServicesReady))
+            await StartLoginShare();
     }
 }

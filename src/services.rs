@@ -362,10 +362,24 @@ pub fn require_missing(name: &str) -> Result<()> {
 }
 
 pub fn start_interconnect(profile: Profile) -> Result<()> {
-    run(profile, "start", &INTERCONNECT.map(str::to_owned))
+    run(profile, "start", &INTERCONNECT.map(str::to_owned), None)
 }
 
-pub fn run(profile: Profile, action: &str, targets: &[String]) -> Result<()> {
+pub fn run(
+    profile: Profile,
+    action: &str,
+    targets: &[String],
+    confirmed: Option<&str>,
+) -> Result<()> {
+    if confirmed.is_some() {
+        ensure!(
+            matches!(action, "start" | "automatic")
+                && targets
+                    .iter()
+                    .all(|name| INTERCONNECT.contains(&name.as_str())),
+            "管家 DLL 确认仅适用于启动互联服务"
+        );
+    }
     let root = runtime::managed(profile)?;
     let manager = connect()?;
     if action != "status" {
@@ -409,6 +423,8 @@ pub fn run(profile: Profile, action: &str, targets: &[String]) -> Result<()> {
             }
             if targets.iter().any(|target| target == "MiService") {
                 runtime::clients(profile, "register")?;
+            } else if let Some(digest) = confirmed {
+                runtime::verify_interconnect(profile, &root, digest)?;
             } else {
                 runtime::verify(profile, &root)?;
                 if device.is_some() {

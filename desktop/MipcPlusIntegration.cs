@@ -58,6 +58,18 @@ public sealed partial class MainWindow
         choose.Click += async (_, _) => await Execute(ChooseMipcPlusDirectory);
         var target = ManagerRuntime.Target;
         bool matches = MatchesMipcRuntime(target);
+        if (manager.UsesModifiedManager && manager.DirectoryPath == target.Root && RuntimeFile.Parse(target.Saved) is { Allowed: true })
+        {
+            var forget = new Button { Content = "撤销放行" };
+            forget.Click += async (_, _) => await Execute(() =>
+            {
+                ForgetFingerprint(target);
+                LoadMipcPlusSettings();
+                Show("已撤销放行，下次连接时将重新检查。", InfoBarSeverity.Success);
+                return Task.CompletedTask;
+            });
+            MipcPlusRows.Children.Add(Row("已放行修改过的 XiaomiPCManager.dll", "撤销后，下次连接时需重新确认。", forget));
+        }
         bool recovery = NeedsRecovery;
         if (recovery)
         {
@@ -219,7 +231,7 @@ public sealed partial class MainWindow
             try
             {
                 if (target != ManagerRuntime.Target) throw new InvalidOperationException("安装位置已变化。");
-                await manager.ConnectAsync();
+                await ConnectWithConfirmation();
                 if (target != ManagerRuntime.Target || !MatchesMipcRuntime(target))
                     throw new InvalidOperationException("运行方式或安装位置已变化，请重新检查。");
             }
@@ -234,7 +246,7 @@ public sealed partial class MainWindow
                 await RestoreIndependentShare();
             }
             if (toolError != null)
-                throw new InvalidOperationException($"MIPCPlus 未完成 · {toolError.Message}\n完整运行时校验通过。", toolError);
+                throw new InvalidOperationException($"MIPCPlus 未完成 · {toolError.Message}\n{RuntimeCheckResult}", toolError);
         }
         finally
         {
@@ -332,7 +344,7 @@ public sealed partial class MainWindow
         if (selected.Length == 0) throw new InvalidOperationException("请至少选择一项功能。");
         var arguments = new[] { "control-center", action, "--dll", dll, "--feature", string.Join(',', selected) };
         await RunRuntimePatch(cli, target.Root, arguments);
-        Show($"MIPCPlus 已执行功能解锁{(action == "apply" ? "应用" : "还原")}。完整运行时校验通过。", InfoBarSeverity.Success);
+        Show($"MIPCPlus 已执行功能解锁{(action == "apply" ? "应用" : "还原")}。{RuntimeCheckResult}", InfoBarSeverity.Success);
     }
 
     private async Task ChooseMipcPlusDirectory()
@@ -395,7 +407,7 @@ public sealed partial class MainWindow
         {
             "locale" => "同时处理当前用户和系统服务的地区覆盖值。不会更改 Windows 所在地区。",
             "hotkey" => "仅修改小米电脑管家设置页的鼠标按键录入，不改变 HyperFluent 的快捷键或剪贴板响应。",
-            "control-center" when action == "revert" => "将还原全部控制中心功能，重新校验完整运行时。通过校验后才能使用互联。",
+            "control-center" when action == "revert" => "将还原全部控制中心功能，并重新检查运行时。",
             "control-center" => "将处理全部控制中心功能。修改原厂 DLL 可能导致运行时签名检查失败，请保留原始备份。",
             _ => "将修改原厂文件，请保留原始备份。"
         };
@@ -411,7 +423,7 @@ public sealed partial class MainWindow
             arguments.AddRange(["--region", region.Text.ToUpperInvariant()]);
         }
         await RunRuntimePatch(cli, root, arguments.ToArray());
-        Show($"MIPCPlus 已执行{title}操作。完整运行时校验通过。", InfoBarSeverity.Success);
+        Show($"MIPCPlus 已执行{title}操作。{RuntimeCheckResult}", InfoBarSeverity.Success);
     }
 
     private async Task ChooseMipcInstaller()

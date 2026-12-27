@@ -320,20 +320,19 @@ pub fn deploy(
     }
 }
 
-// The digest only guards against a different file being installed while the
-// confirmation dialog was open. Trust always comes from the signed package.
-fn check_repair_target(target: &Path, expected: &str) -> Result<bool> {
+// Compare the file the user saw. Only repair accepts a confirmed absence.
+pub(crate) fn check_manager_file(target: &Path, expected: &str) -> Result<bool> {
     use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
     let metadata = match fs::symlink_metadata(target) {
         Err(error) if error.kind() == io::ErrorKind::NotFound && expected == "missing" => {
             return Ok(false);
         }
-        other => other.context("无法核对待修复文件，请重新检查")?,
+        other => other.context("无法核对管家 DLL，请重新检查")?,
     };
     ensure!(
         metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-        "待修复文件已重定向或不是普通文件"
+        "管家 DLL 已重定向或不是普通文件"
     );
     let file = File::options()
         .read(true)
@@ -342,7 +341,7 @@ fn check_repair_target(target: &Path, expected: &str) -> Result<bool> {
     let mut bytes = Vec::new();
     const LIMIT: u64 = 128 * 1024 * 1024;
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "待修复文件过大，未覆盖");
+    ensure!(bytes.len() as u64 <= LIMIT, "管家 DLL 过大，无法核对");
     let mut digest = [0u8; 32];
     let status = unsafe {
         BCryptHash(
@@ -355,7 +354,7 @@ fn check_repair_target(target: &Path, expected: &str) -> Result<bool> {
             digest.len() as u32,
         )
     };
-    ensure!(status == 0, "无法核对待修复文件指纹");
+    ensure!(status == 0, "无法核对管家 DLL 指纹");
     let actual: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
     ensure!(expected == actual, "文件在确认后发生了变化，请重新检查");
     Ok(true)
@@ -419,7 +418,7 @@ fn restore_manager(
         runtime::verify_with_manager(profile, root, &original)?;
         let target = root.join(MANAGER_DLL);
         let mut flags = MOVEFILE_WRITE_THROUGH;
-        if check_repair_target(&target, expected)? {
+        if check_manager_file(&target, expected)? {
             flags |= MOVEFILE_REPLACE_EXISTING;
         }
         move_file(&original, Some(&target), flags)
@@ -438,14 +437,14 @@ fn repair_requires_the_confirmed_file_or_confirmed_absence() -> Result<()> {
     let root = std::env::temp_dir().join(format!("hf-repair-{}", std::process::id()));
     fs::create_dir(&root)?;
     let target = root.join(crate::runtime::MANAGER_DLL);
-    assert!(!check_repair_target(&target, "missing")?);
-    assert!(check_repair_target(&target, ABC_SHA256).is_err());
+    assert!(!check_manager_file(&target, "missing")?);
+    assert!(check_manager_file(&target, ABC_SHA256).is_err());
     fs::write(&target, b"abc")?;
-    assert!(check_repair_target(&target, ABC_SHA256)?);
-    assert!(check_repair_target(&target, "missing").is_err());
+    assert!(check_manager_file(&target, ABC_SHA256)?);
+    assert!(check_manager_file(&target, "missing").is_err());
     fs::write(&target, b"changed")?;
-    assert!(check_repair_target(&target, ABC_SHA256).is_err());
-    assert!(check_repair_target(&root, "missing").is_err());
+    assert!(check_manager_file(&target, ABC_SHA256).is_err());
+    assert!(check_manager_file(&root, "missing").is_err());
     finish_staging(&root, Ok(()))
 }
 
@@ -459,21 +458,28 @@ pub(crate) fn test_manager_recovery(
 ) -> Result<()> {
     let target = root.join(crate::runtime::MANAGER_DLL);
     let backup = root.join("XiaomiPCManager.dll.orig.bak");
-    assert!(check_repair_target(&target, original)?);
+    assert!(check_manager_file(&target, original)?);
     fs::write(&backup, b"untrusted")?;
     fs::write(&target, b"abc")?;
     assert!(crate::runtime::verify(profile, root).is_err());
+    assert!(crate::runtime::check_connection(profile, root)?.is_some());
+    crate::runtime::verify_interconnect(profile, root, ABC_SHA256)?;
+    assert!(crate::runtime::verify_interconnect(profile, root, original).is_err());
     let host = root.join("XiaomiHost.exe");
     let saved = root.join("saved.exe");
     fs::rename(&host, &saved)?;
+    assert!(crate::runtime::check_connection(profile, root).is_err());
+    assert!(crate::runtime::verify_interconnect(profile, root, ABC_SHA256).is_err());
     assert!(restore_manager(profile, input, package, root, ABC_SHA256).is_err());
     assert_eq!(fs::read(&target)?, b"abc");
     fs::rename(saved, host)?;
     restore_manager(profile, input, package, root, ABC_SHA256)?;
-    assert!(check_repair_target(&target, original)?);
+    assert!(check_manager_file(&target, original)?);
+    assert!(crate::runtime::check_connection(profile, root)?.is_none());
     fs::remove_file(&target)?;
+    assert!(crate::runtime::verify_interconnect(profile, root, "missing").is_err());
     restore_manager(profile, input, package, root, "missing")?;
-    assert!(check_repair_target(&target, original)?);
+    assert!(check_manager_file(&target, original)?);
     assert_eq!(fs::read(backup)?, b"untrusted");
     crate::runtime::verify(profile, root)
 }

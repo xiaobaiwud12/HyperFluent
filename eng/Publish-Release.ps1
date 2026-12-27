@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('candidate','stable')][string]$Channel,
     [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
-    [Parameter(Mandatory)][ValidatePattern('^[1-9][0-9]*$')][string]$RcNumber,
+    [Parameter(Mandatory)][ValidatePattern('\A(?:[1-9][0-9]*|hotfix)\z', Options='None')][string]$RcNumber,
     [switch]$VerifyOnly
 )
 
@@ -12,6 +12,10 @@ $PSNativeCommandUseErrorActionPreference = $true
 if ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/main') {
     throw 'Publishing requires an explicit main dispatch'
 }
+$stable = $Channel -eq 'stable'
+$hotfix = $RcNumber -ceq 'hotfix'
+if ($hotfix -and (!$stable -or $Version -cne '0.6.6')) { throw 'Direct publication requires the 0.6.6 stable Hotfix' }
+if ($stable -and $VerifyOnly) { throw 'Read-only recovery requires a candidate' }
 if (!$env:HF_ACCEPTANCE) { throw 'Missing Windows acceptance record' }
 $repository = $env:GITHUB_REPOSITORY
 $record = $env:HF_ACCEPTANCE | ConvertFrom-Json
@@ -19,23 +23,21 @@ $runId = $record.sourceRunId
 $attempt = $record.sourceAttempt
 if ([string]$runId -cnotmatch '^[1-9][0-9]*$' -or [string]$attempt -cnotmatch '^[1-9][0-9]*$') { throw 'Invalid source run' }
 $commit = $env:GITHUB_SHA
-$rc = "v$Version-rc.$RcNumber"
-$stable = $Channel -eq 'stable'
-if ($stable -and $VerifyOnly) { throw 'Read-only recovery requires a candidate' }
-$tag = if ($stable) { "v$Version" } else { $rc }
-$phase = if ($stable) { 'published' } else { 'candidate' }
+$acceptanceTag = if ($hotfix) { "v$Version" } else { "v$Version-rc.$RcNumber" }
+$tag = if ($stable) { "v$Version" } else { $acceptanceTag }
+$phase = if ($hotfix) { 'hotfix' } elseif ($stable) { 'published' } else { 'candidate' }
 Assert-BuildSource $repository $record
 $baseline = Get-UpgradeBaseline $repository $Version
 $assets = Join-Path $env:RUNNER_TEMP 'tested'
 gh run download $runId --repo $repository --name "windows-x64-$commit-$attempt" --dir $assets
 $manifest = Get-Content -LiteralPath "$assets/release-manifest.json" -Raw | ConvertFrom-Json
 & "$PSScriptRoot/Verify-ReleaseAssets.ps1" $assets "$assets/release-manifest.json" $Version $runId $commit $attempt
-$verification = if ($stable) {
-    Get-ReleaseVerification $repository $rc $record.verificationRunId $commit $env:RUNNER_TEMP
+$verification = if ($phase -eq 'published') {
+    Get-ReleaseVerification $repository $acceptanceTag $record.verificationRunId $commit $env:RUNNER_TEMP
 }
-Assert-Acceptance $record $manifest $phase $baseline $rc $verification
-if ($stable) {
-    $release = Get-PublishedRelease $repository $manifest $rc
+Assert-Acceptance $record $manifest $phase $baseline $acceptanceTag $verification
+if ($phase -eq 'published') {
+    $release = Get-PublishedRelease $repository $manifest $acceptanceTag
     if ($verification.releaseId -ne $release.id -or $verification.manifest.sourceRunId -cne $runId -or
         $verification.manifest.sourceAttempt -cne $attempt -or $verification.manifest.version -cne $Version -or
         $verification.manifest.createdAt -ne $manifest.createdAt -or $verification.baseline.digest -cne $baseline.digest -or
@@ -44,13 +46,14 @@ if ($stable) {
     }
     Assert-AssetIdentity $manifest.assets $verification.manifest.assets
     $candidate = Join-Path $env:RUNNER_TEMP 'published'
-    gh release download $rc --repo $repository --dir $candidate
+    gh release download $acceptanceTag --repo $repository --dir $candidate
     & "$PSScriptRoot/Verify-ReleaseAssets.ps1" $candidate "$assets/release-manifest.json" $Version $runId $commit $attempt
     $assets = $candidate
 }
 if (!$VerifyOnly) {
     $notes = Get-Content "$PSScriptRoot/../docs/releases/$Version.md" -Raw
     $title = "HyperFluent $Version"
+    if ($hotfix) { $title += ' Hotfix' }
     $flags = @()
     if (!$stable) {
         $title += " RC $RcNumber"

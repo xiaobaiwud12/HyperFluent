@@ -445,7 +445,7 @@ public sealed partial class MainWindow
                 await DrawSetup(LocalSetup ? SetupStep.Plan : SetupStep.Source);
                 return;
             case SetupStep.Source:
-                if (RuntimePresent) await manager.ConnectAsync();
+                if (RuntimePresent) await ConnectWithConfirmation();
                 else if (setupPackage == null)
                 {
                     if (setup.Source == null) await SelectSetupPackage();

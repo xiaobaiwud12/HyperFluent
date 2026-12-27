@@ -230,6 +230,31 @@ try {
     $verifyReceipt.releaseId = 77
     & $checkVerification
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
+    & {
+        $build = $manifest | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        $build.version = '0.6.6'
+        foreach ($asset in $build.assets) { $asset.name = $asset.name.Replace($version, $build.version) }
+        $prior = @{tag_name='v0.6.5'; digest=$baseline.digest}
+        $hotfix = $build | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
+        $hotfix += @{
+            phase='hotfix'; status='passed'; tag='v0.6.6'; completedAt=$created
+            baseline=$prior.tag_name; baselineDigest=$prior.digest; upstream=$catalog.version
+            manualTest=@{version='0.6.6-rc.3'; status='passed'}
+        }
+        $checkHotfix = { Assert-Acceptance $hotfix $build hotfix $prior 'v0.6.6' }
+        & $checkHotfix
+        Reject 'upgrade baseline' { Assert-Acceptance $hotfix $build published $prior 'v0.6.6-rc.1' }
+        $hotfix.assets[0].size++
+        Reject 'Asset changed' $checkHotfix
+        $hotfix.assets[0].size--
+        $hotfix.upstream = @('6.0.2.47')
+        Reject 'Upstream installer checks incomplete' $checkHotfix
+        $hotfix.upstream = $catalog.version
+        $hotfix.manualTest.status = 'failed'
+        Reject 'Hotfix manual acceptance' $checkHotfix
+        $hotfix.manualTest = $null
+        Reject 'Hotfix manual acceptance' $checkHotfix
+    }
     $settings = @{
         installers = @{ '6.0.2.47' = 'primary.exe'; '6.0.0.39' = 'compatible.exe' }
         redist = 'VcRedist.exe'
@@ -477,6 +502,8 @@ try {
         $env:GITHUB_ACTIONS = ''
         Reject 'RcNumber' { Get-PackageVersion '0.6.5' }
         $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+        Reject 'Direct publication' { & "$eng/Publish-Release.ps1" -Channel candidate -Version 0.6.6 -RcNumber hotfix }
+        Reject 'Direct publication' { & "$eng/Publish-Release.ps1" -Channel stable -Version 0.6.7 -RcNumber hotfix }
         $recover = { & "$eng/Publish-Release.ps1" -Channel candidate -Version $version -RcNumber 1 -VerifyOnly }
         $env:HF_ACCEPTANCE = ''
         Reject 'Missing Windows acceptance' $recover

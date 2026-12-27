@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [下载最新版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)
 
-HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机已验证的小米电脑管家运行时。当前桌面版本为 **0.6.5**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
+HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机的小米电脑管家运行时。当前桌面版本为 **0.6.6 Hotfix**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
 
 ## 安装与更新
 
@@ -13,7 +13,7 @@ HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连�
 - **MSI 安装版**：点「下载并安装」，待互联任务结束后打开安装向导。确认升级时安装程序会请求旧版退出。
 - **ZIP 便携版**：点「下载 ZIP」→「打开文件位置」，退出应用后解压到新目录。不会自动覆盖原目录；自行放入程序目录的插件请手动迁移。
 
-**升级到 0.6.5** 前请先结束传输和设备协作。0.6.4 可直接用新 MSI 覆盖安装。若旧测试包留下多条安装记录，请勿逐条卸载或手动替换 DLL。便携版请解压到新目录。详见[更新说明](releases/0.6.5.md)。
+**升级到 0.6.6** 前请先结束传输和设备协作。0.6.5 可直接用新 MSI 覆盖安装。若旧测试包留下多条安装记录，请勿逐条卸载或手动替换 DLL。便携版请解压到新目录。详见[更新说明](releases/0.6.6.md)。
 
 Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜单启动；也可解压完整 ZIP 后运行 `HyperFluent.Desktop.exe`。两者包含前端所需的 .NET 和 Windows App SDK 运行时。打开原厂管家还需要 x64 版 .NET 8 桌面运行时。「组件 → 选择安装包」可直接从小米官网下载，或选择本地 EXE、ZIP。
 
@@ -23,11 +23,15 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 - 新用户先完成初始配置。可复用本机安装、独立部署或仅使用本地硬件控制。关闭后下次继续，已完成配置的用户直接进入日常界面。「设置 → 功能管理」可查看当前模式并重新配置。若独立互联正在运行，确认后检查传输和设备协作，仅在空闲时停止并进入向导。只需更改模块时，展开「管理互联模块」即可。
 
-### 恢复管家运行时
+### 使用或还原修改过的管家 DLL
 
-在 MIPCPlus 中修改功能后，如果管家文件未通过校验，请打开首页或「组件」里的「检查与修复」。独立部署时，先退出管家并停止互联，再选择同版本原始安装包。确认路径和版本后，程序请求管理员权限，还原 `XiaomiPCManager.dll` 并重新校验完整运行时。此操作会替换现有 DLL，保留旁边的备份。若其他必需文件也已损坏，单文件修复会中止。
+从 0.6.6 起，如果你用 MIPCPlus 等工具修改了 `XiaomiPCManager.dll`，在其他必需组件校验通过后，前台启动 HyperFluent 或应用补丁时会提示你核对文件。确认修改来源可信后，选择「确认修改并继续运行」。也可在首页或「组件 → 检查与修复」中确认。0.6.5 保存的指纹仅供对比，升级后需主动放行一次。
 
-原版管家请从「打开已安装的应用」进入 Windows 设置，选择原厂的修改或修复选项。若无此选项，请使用同版本原厂安装器。完成后回到 HyperFluent 重新检查。主动记录的文件指纹仅用于提示文件再次变化，不能代替签名校验。
+放行只对当前用户、当前安装位置、管家版本和这份文件生效。文件再次变化时需要重新确认。在「设置 → MIPCPlus 外部补丁」中可以撤销放行，下次连接时生效。
+
+若要还原，先退出原版管家。已配置的独立部署和接管模式都可在「设置 → MIPCPlus 外部补丁」中选择可信的 CLI 目录，再打开「功能解锁」检查状态或还原。部分还原后可能仍有其他修改。
+
+独立部署还可停止互联，在「检查与修复」中选择同版本小米原始安装包。确认路径和版本并授予管理员权限后，程序会替换该 DLL，保留旁边的备份，再校验完整运行时。其他必需文件损坏时，单文件修复会中止。接管模式下请用原工具还原，部分原版安装缺少 Windows「修复」选项。
 
 ## 首页与工具
 
@@ -164,10 +168,10 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 | 目录 | 内容 |
 | --- | --- |
-| `desktop/` | WinUI 3 桌面应用（0.6.5，非打包，x64） |
+| `desktop/` | WinUI 3 桌面应用（0.6.6，非打包，x64） |
 | `hardware/`、`plugins/` | 硬件插件契约与 ThinkBook 适配 |
 | `midrop/` | 独立 MiDropExt 的构建脚本和 HyperFluent 转发程序 |
-| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.5），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
+| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.6），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
 | `cli/` | 诊断 CLI（0.1.0）：仅提供 `inspect`、`stage`、`component` |
 | `docs/` | 首次配置、硬件插件和 MIPCPlus 集成说明 |
 
@@ -183,11 +187,11 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 dotnet build .\desktop\HyperFluent.Desktop.csproj -c Release -p:DesktopRcNumber=1
 ```
 
-桌面编译默认带 `rc.1`。本地打包在 PowerShell 7.3 或以上执行 `.\publish.ps1 -RcNumber 1`，生成 `release/HyperFluent-0.6.5-rc.1-win-x64.zip` 和同名 MSI。每次重建递增序号（1–99），可用 `-Destination` 选择输出目录。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。发布包附带独立扩展的对应源码。若只需从未运行过的本地 RC 目录生成 MSI，使用 `.\installer\Build.ps1 -AppFolder <目录> -RcNumber 1`，序号须与目录内程序一致。修复已装产品请使用当时的原始 MSI。
+桌面编译默认带 `rc.1`。本地打包在 PowerShell 7.3 或以上执行 `.\publish.ps1 -RcNumber 1`，生成 `release/HyperFluent-0.6.6-rc.1-win-x64.zip` 和同名 MSI。每次重建递增序号（1–99），可用 `-Destination` 选择输出目录。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。发布包附带独立扩展的对应源码。若只需从未运行过的本地 RC 目录生成 MSI，使用 `.\installer\Build.ps1 -AppFolder <目录> -RcNumber 1`，序号须与目录内程序一致。修复已装产品请使用当时的原始 MSI。
 
-对本机生成的可信包运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-rc.1-win-x64.zip -Destination .\.local\layout065rc1`。脚本核准[版本与升级规则](engineering.md#本地-rc-和发行版本)，用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容。请指定未使用的目录，映像和日志保留供复查。安装、升级、修复和卸载另在隔离系统验收。
+对本机生成的可信包运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.6-rc.1-win-x64.zip -Destination .\.local\layout066rc1`。脚本核准[版本与升级规则](engineering.md#本地-rc-和发行版本)，用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容。请指定未使用的目录，映像和日志保留供复查。安装、升级、修复和卸载另在隔离系统验收。
 
-本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.5-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
+本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.6-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
 
 应用、剪贴板与互传的 ICO 和 PNG 已随源码提供。修改 SVG 后，使用 Node.js 和 `@resvg/resvg-js@2.6.2` 执行 `node desktop/Assets/render-icons.cjs` 重新生成，不是发布依赖。
 
