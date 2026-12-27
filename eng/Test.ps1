@@ -24,7 +24,7 @@ try {
         & ./installer/VerifyLayout.ps1 -Zip $zip -Destination (Join-Path $PackageDirectory 'layout')
     }
     else {
-        $options = if ($RcNumber) { "-p:DesktopRcNumber=$RcNumber" }
+        $options = @(if ($RcNumber) { "-p:DesktopRcNumber=$RcNumber" })
         dotnet build desktop/HyperFluent.Desktop.csproj -c Release -p:RestoreLockedMode=true @options
     }
 }
