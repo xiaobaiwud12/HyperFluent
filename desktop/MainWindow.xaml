@@ -55,15 +55,7 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="Button">
-                                <ContentPresenter x:Name="Tile" Content="{TemplateBinding Content}"
-                                    Background="{TemplateBinding Background}" BackgroundSizing="{TemplateBinding BackgroundSizing}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                    Foreground="{TemplateBinding Foreground}" CornerRadius="{TemplateBinding CornerRadius}"
-                                    Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw">
-                                    <ContentPresenter.BackgroundTransition>
-                                        <BrushTransition Duration="0:0:0.083"/>
-                                    </ContentPresenter.BackgroundTransition>
+                                <Grid x:Name="TileRoot">
                                     <VisualStateManager.VisualStateGroups>
                                         <VisualStateGroup x:Name="CommonStates">
                                             <VisualState x:Name="Normal"/>
@@ -74,19 +66,32 @@
                                             </VisualState>
                                             <VisualState x:Name="Pressed">
                                                 <VisualState.Setters>
-                                                    <Setter Target="Tile.Opacity" Value="0.8"/>
+                                                    <Setter Target="TileRoot.Opacity" Value="0.8"/>
                                                 </VisualState.Setters>
                                             </VisualState>
                                             <VisualState x:Name="Disabled">
                                                 <VisualState.Setters>
                                                     <Setter Target="Tile.Background" Value="{ThemeResource ButtonBackgroundDisabled}"/>
-                                                    <Setter Target="Tile.BorderBrush" Value="{ThemeResource ButtonBorderBrushDisabled}"/>
+                                                    <Setter Target="TileOutline.Stroke" Value="{ThemeResource ButtonBorderBrushDisabled}"/>
                                                     <Setter Target="Tile.Foreground" Value="{ThemeResource ButtonForegroundDisabled}"/>
                                                 </VisualState.Setters>
                                             </VisualState>
                                         </VisualStateGroup>
                                     </VisualStateManager.VisualStateGroups>
-                                </ContentPresenter>
+                                    <ContentPresenter x:Name="Tile" Content="{TemplateBinding Content}"
+                                        Background="{TemplateBinding Background}" BackgroundSizing="OuterBorderEdge"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                                        Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw">
+                                        <ContentPresenter.BackgroundTransition>
+                                            <BrushTransition Duration="0:0:0.083"/>
+                                        </ContentPresenter.BackgroundTransition>
+                                    </ContentPresenter>
+                                    <!-- A single vector stroke keeps the corners even at fractional display scales. -->
+                                    <Rectangle x:Name="TileOutline" RadiusX="10" RadiusY="10" StrokeThickness="1"
+                                        Stroke="{TemplateBinding BorderBrush}" IsHitTestVisible="False"/>
+                                </Grid>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
