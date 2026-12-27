@@ -175,6 +175,20 @@ public sealed partial class MainWindow
             .First(item => (string)item.Tag == key), PageSection.Settings);
     }
 
+    private Grid QuickTileGrid(double columnSpacing, double rowSpacing = 0)
+    {
+        var grid = new Grid { ColumnSpacing = columnSpacing, RowSpacing = rowSpacing };
+        // Empty dictionaries let WinUI resolve the native hover brush outside dark mode.
+        grid.Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
+        grid.Resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        // Interpolating from opaque gray to translucent white flashes during the transition.
+        grid.Resources.ThemeDictionaries["Dark"] = new ResourceDictionary
+        {
+            ["ButtonBackgroundPointerOver"] = Root.Resources["QuickTileHoverFill"]
+        };
+        return grid;
+    }
+
     private StackPanel QuickTools(Grid header)
     {
         const int minimum = 8;
@@ -238,7 +252,7 @@ public sealed partial class MainWindow
 
         Grid Tiles(IEnumerable<QuickTool> tools, bool editing)
         {
-            var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+            var grid = QuickTileGrid(6, 6);
             for (int column = 0; column < 4; column++) grid.ColumnDefinitions.Add(new ColumnDefinition());
             foreach (var tool in tools)
             {

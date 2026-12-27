@@ -41,6 +41,7 @@
                     <Setter Property="Padding" Value="12,10"/>
                     <Setter Property="ColumnSpacing" Value="10"/>
                 </Style>
+                <SolidColorBrush x:Key="QuickTileHoverFill" Color="{ThemeResource SolidBackgroundFillColorSenary}"/>
                 <Style x:Key="QuickTile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="CornerRadius" Value="10"/>
                     <Setter Property="Background" Value="{ThemeResource QuickTileFill}"/>

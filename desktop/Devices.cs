@@ -365,7 +365,7 @@ public sealed partial class MainWindow
                 quickDevices.Children.Add(DeviceSearchCard());
                 return;
             }
-            var cards = new Grid { ColumnSpacing = 8 };
+            var cards = QuickTileGrid(8);
             void AddDevice(string label, string icon, string state, Action open)
             {
                 var row = new StackPanel { Spacing = 2 };
