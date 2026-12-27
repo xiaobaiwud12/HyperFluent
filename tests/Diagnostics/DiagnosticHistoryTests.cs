@@ -28,9 +28,21 @@ internal static class DiagnosticHistoryTests
             if (!report().EndsWith("- 2026-12-27 12:35:01 · 互联 · " + expected, StringComparison.Ordinal))
                 throw new InvalidDataException("Different outcomes with identical time and severity");
         }
+        foreach (string value in new[] { "1", "211", "65535" })
+        {
+            File.WriteAllText(path, Line("01,000", "INFO", failure + value + ","));
+            if (!report().EndsWith("SetDisplayConfig 失败 · 代码 " + value, StringComparison.Ordinal))
+                throw new InvalidDataException("Valid Win32 code truncated or lost");
+        }
+        foreach (string value in new[] { "0", "021", "-21", "+21", "65536", "123456789", "21x", "21.87", "21_1", "21/path" })
+        {
+            File.WriteAllText(path, Line("01,000", "INFO", failure + value));
+            if (!report().EndsWith("SetDisplayConfig 失败", StringComparison.Ordinal))
+                throw new InvalidDataException("Untrusted suffix or out-of-range code");
+        }
         File.WriteAllText(path, Line("02,000", "INFO", "HandleDropToPadRequest project status = 10") +
             Line("02,100", "DEBUG", "transion coop_waiting_coop_working_private") +
-            Line("02,200", "INFO", failure + "211") + Line("02,300", "INFO", timeout + "2") +
+            Line("02,200", "INFO", "unrelated failed:211") + Line("02,300", "INFO", timeout + "2") +
             Line("02,400", "INFO", "MiAccountBase::OnAccountLoginFail") +
             Line("02,500", "ERROR", "unknown"));
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "smart_share_log_1.txt"), Line("02,000", "DEBUG", "cooperation_working"));
@@ -56,8 +68,8 @@ internal static class DiagnosticHistoryTests
         string result = report();
         string[] expectedLines = [
             "01 · 互联 · 投屏请求 · 扩展", "02 · 互联 · 显示变更目标 · 扩展", "08 · 互联 · 扩展 · SetDisplayConfig 失败 · 代码 21",
-            "08 · 互联 · 协同转换标记 · coop_waiting_coop_working", "09 · 互联 · 协同状态标记 · cooperation_working",
-            "10 · 互联 · 协同超时 · 业务类型 1", "10 · 互联 · 协同转换标记 · coop_waiting_coop_exiting",
+            "08 · 互联 · 协同从等待转为工作中 · coop_waiting_coop_working", "09 · 互联 · 协同工作态标记 · cooperation_working",
+            "10 · 互联 · 协同超时 · 业务类型 1", "10 · 互联 · 协同从等待转为退出中 · coop_waiting_coop_exiting",
             "11 · 互联 · 投屏请求 · 镜像", "12 · 互联 · 显示变更目标 · 镜像", "13 · 互联 · 账号初始化 · 获取区域超时",
             "14 · 互联 · 账号服务 · 收到登录信号"];
         if (!result.Split('\n').Where(line => line.StartsWith("- 2026-")).SequenceEqual(

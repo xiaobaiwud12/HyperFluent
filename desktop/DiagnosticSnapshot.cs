@@ -149,15 +149,19 @@ namespace HyperFluent.Desktop
             }
             if (message.Contains("SetDisplayConfig"))
             {
-                var failure = Regex.Match(message, @"\bEnsureDisplaySetting\.(Extend|Clone|Mirror)\.SetDisplayConfig failed:\s*(21|87)" + end);
+                var failure = Regex.Match(message, @"\bEnsureDisplaySetting\.(Extend|Clone|Mirror)\.SetDisplayConfig failed:\s*(?:([1-9][0-9]{0,4})" + end + ")?");
                 if (failure.Success)
-                    return (failure.Groups[1].Value == "Extend" ? "扩展" : "镜像") + " · SetDisplayConfig 失败 · 代码 " +
-                        (failure.Groups[2].Value == "21" ? "21" : "87");
+                {
+                    string stage = (failure.Groups[1].Value == "Extend" ? "扩展" : "镜像") + " · SetDisplayConfig 失败";
+                    ushort code;
+                    return ushort.TryParse(failure.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out code)
+                        ? stage + " · 代码 " + code : stage;
+                }
             }
-            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_exiting\b")) return "协同转换标记 · coop_waiting_coop_exiting";
-            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_working\b")) return "协同转换标记 · coop_waiting_coop_working";
+            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_exiting\b")) return "协同从等待转为退出中 · coop_waiting_coop_exiting";
+            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_working\b")) return "协同从等待转为工作中 · coop_waiting_coop_working";
             if (Regex.IsMatch(message, @"\bon time out, business type\s*=\s*1" + end)) return "协同超时 · 业务类型 1";
-            if (Regex.IsMatch(message, @"\bcooperation_working\b")) return "协同状态标记 · cooperation_working";
+            if (Regex.IsMatch(message, @"\bcooperation_working\b")) return "协同工作态标记 · cooperation_working";
             if (Regex.IsMatch(message, @"\bMiAccountBase::OnAccountLogout\b")) return "账号服务 · 收到退出信号";
             if (Regex.IsMatch(message, @"\bMiAccountBase::OnAccountLogin\b")) return "账号服务 · 收到登录信号";
             if (message.Contains("RefreshAccountRegion") && message.Contains("get account region timeout")) return "账号初始化 · 获取区域超时";
