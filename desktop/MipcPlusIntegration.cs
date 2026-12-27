@@ -25,7 +25,6 @@ public sealed partial class MainWindow
     }
 
     private string MipcRuntimeRoot => manager.DirectoryPath;
-    private string MipcManagerDll => Path.Combine(MipcRuntimeRoot, "XiaomiPCManager.dll");
     private string MipcComponentRoot => Path.Combine(MipcRuntimeRoot, "MiSmartShare");
     private static string? MouseSettingsScript(string root) =>
         new[] { root, Path.Combine(root, "MiSmartShare") }
@@ -38,7 +37,7 @@ public sealed partial class MainWindow
             @"MiSmartShare\idmruntime.dll", @"MiSmartShare\micont_rtm.dll", @"MiSmartShare\dist\static\js\main.js"];
         var backups = targets.Where(target => File.Exists(Path.Combine(root, target + ".orig.bak"))).ToArray();
         if (backups.Length == 0) return string.Empty;
-        return $"发现 .orig.bak 备份，对应文件：{string.Join("、", backups)}。备份不代表补丁仍生效。" +
+        return $"发现 .orig.bak 备份，对应文件：{string.Join("、", backups)}。备份仅供参考，不代表补丁仍生效。" +
             (official ? "卸载 HyperFluent 不会移除原版管家或还原补丁。" :
                 $"卸载时备份和与原包不同的文件将保留在 {root}-保留-进程号 目录。") +
             "换版本前建议用原工具核对并还原。";
@@ -57,24 +56,33 @@ public sealed partial class MainWindow
         var choose = new Button { Content = "选择来源" };
         MipcPlusRows.Children.Add(Row("外部工具", summary, choose, out _, "modules"));
         choose.Click += async (_, _) => await Execute(ChooseMipcPlusDirectory);
-        if (NeedsRecovery)
+        var target = ManagerRuntime.Target;
+        bool matches = MatchesMipcRuntime(target);
+        bool recovery = NeedsRecovery;
+        if (recovery)
         {
             var repair = new Button { Content = "检查与修复" };
             repair.Click += RecoverRuntime;
-            MipcPlusRows.Children.Add(Row("运行时文件", "校验通过后才能使用互联。修复无需 MIPCPlus。", repair));
+            bool canRestore = matches && File.Exists(target.FilePath);
+            string detail = "运行时尚未通过校验，检查与修复无需 MIPCPlus。";
+            if (canRestore)
+                detail += cli == null ? "如需还原功能解锁，请先选择 MIPCPlus 来源。" : "也可在下方检查或还原功能解锁。";
+            MipcPlusRows.Children.Add(Row("运行时文件", detail, repair));
+            if (canRestore && cli != null)
+                MipcPlusRows.Children.Add(ControlCenterPatchRow(target.FilePath, restoreOnly: true));
         }
-        if (CanPatchRuntime)
+        if (matches)
         {
-            var notice = RuntimeBackupNotice(MipcRuntimeRoot, manager.OfficialRuntime);
+            var notice = RuntimeBackupNotice(target.Root, target.Official);
             if (notice.Length != 0)
                 MipcPlusRows.Children.Add(new TextBlock { Text = notice, Style = (Style)Root.Resources["Detail"] });
         }
-        if (cli == null) return;
-        if (CanPatchRuntime)
+        if (cli == null || recovery && !localView) return;
+        if (manager.Ready && matches)
         {
             MipcPlusRows.Children.Add(MipcAudioRow());
             MipcPlusRows.Children.Add(PatchRow("互联地区", "locale", Path.Combine(MipcComponentRoot, "micont_rtm.dll")));
-            MipcPlusRows.Children.Add(ControlCenterPatchRow());
+            MipcPlusRows.Children.Add(ControlCenterPatchRow(target.FilePath, restoreOnly: false));
             if (MouseSettingsScript(MipcRuntimeRoot) is { } script)
                 MipcPlusRows.Children.Add(PatchRow("原版管家鼠标快捷键扩展", "hotkey", script));
         }
@@ -91,7 +99,10 @@ public sealed partial class MainWindow
         MipcPlusRows.Children.Add(Row("安装器注入", "仅用于受机型限制或需要代理加载的安装包：校验后交给 MIPCPlus，在安装器旁注入代理。普通小米安装包不需要。", installer));
     }
 
-    private bool CanPatchRuntime => manager.ManagedRuntime || manager.OfficialRuntime && ConfiguredMode == TakeoverMode;
+    private bool MatchesMipcRuntime(RuntimeFile target) =>
+        !Configuring && !localView && !manager.UseOfficialHost && target.Root == MipcRuntimeRoot &&
+        ConfiguredMode == (target.Official ? TakeoverMode : StandaloneMode) &&
+        (Registry.GetValue(Preferences, "RuntimeVersion", null) is not string pinned || pinned == target.Profile.Version);
 
     private Grid MipcAudioRow()
     {
@@ -166,22 +177,42 @@ public sealed partial class MainWindow
         Show(result, severity);
     }
 
+    private RuntimeFile RequirePatchTarget(string cli, string root, string module, string action, string path)
+    {
+        var target = ManagerRuntime.Target;
+        if (cli != RequireMipcCli())
+            throw new InvalidOperationException("MIPCPlus 来源已变化，请重新检查。");
+        if (!MatchesMipcRuntime(target) || root != target.Root)
+            throw new InvalidOperationException("请核对运行方式与安装位置后重试。");
+        if (!manager.Ready && (module != "control-center" || action is not ("status" or "revert")))
+            throw new InvalidOperationException("运行时尚未通过校验，仅可检查或还原功能解锁。");
+        if (module == "control-center" && (path != target.FilePath || !File.Exists(path)))
+            throw new InvalidOperationException("管家 DLL 位置已变化或文件缺失，请使用「检查与修复」。");
+        if (!manager.Ready || action != "status")
+        {
+            string client = manager.ProcessStatus("XiaomiPCManager");
+            if (client != "未运行")
+                throw new InvalidOperationException($"小米电脑管家 · {client}。请核对并退出原版管家后重试。");
+            string host = manager.ProcessStatus(@"MiSmartShare\MiSmartShareHost");
+            if (host != "未运行" && !(host == "运行中" && manager.OwnsHost))
+                throw new InvalidOperationException($"互联宿主 · {host}。请核对并退出占用程序。");
+        }
+        return target;
+    }
+
     private async Task RunRuntimePatch(string cli, string root, string[] arguments)
     {
-        if (!CanPatchRuntime || root != MipcRuntimeRoot || manager.ProcessStatus("XiaomiPCManager") != "未运行")
-            throw new InvalidOperationException("请核对运行方式并退出原版管家后重试。");
-        bool restart = manager.OwnsHost;
-        if (restart)
-        {
-            await RequireIdleShare();
-            await manager.StopShareAsync();
-        }
+        RuntimeFile CheckTarget() => RequirePatchTarget(cli, root, arguments[0], arguments[1], arguments[3]);
+        var target = CheckTarget();
         try
         {
-            if (manager.ProcessStatus(@"MiSmartShare\MiSmartShareHost") != "未运行")
-                throw new InvalidOperationException("互联宿主仍在运行，请先退出占用程序。");
-            var target = ManagerRuntime.Target;
-            if (root != target.Root) throw new InvalidOperationException("安装位置已变化，请重新检查。");
+            if (manager.OwnsHost)
+            {
+                await RequireIdleShare();
+                await manager.StopShareAsync();
+                resumeAfterRepair = target;
+                CheckTarget();
+            }
             Exception? toolError = null;
             try { await manager.ModifyRuntimeAsync(() => InvokeMipcCli(cli, arguments)); }
             catch (Exception error) when (IsOperationError(error)) { toolError = error; }
@@ -189,14 +220,19 @@ public sealed partial class MainWindow
             {
                 if (target != ManagerRuntime.Target) throw new InvalidOperationException("安装位置已变化。");
                 await manager.ConnectAsync();
+                if (target != ManagerRuntime.Target || !MatchesMipcRuntime(target))
+                    throw new InvalidOperationException("运行方式或安装位置已变化，请重新检查。");
             }
             catch (Exception error) when (IsOperationError(error))
             {
-                if (restart) resumeAfterRepair = target;
                 string result = toolError == null ? "MIPCPlus 已执行。" : $"MIPCPlus 未完成 · {toolError.Message}";
                 throw new InvalidOperationException($"{result}\n运行时校验未通过 · {error.Message}\n请使用「检查与修复」。", error);
             }
-            if (restart) await RestoreIndependentShare();
+            if (resumeAfterRepair == target && !Configuring)
+            {
+                resumeAfterRepair = null;
+                await RestoreIndependentShare();
+            }
             if (toolError != null)
                 throw new InvalidOperationException($"MIPCPlus 未完成 · {toolError.Message}\n完整运行时校验通过。", toolError);
         }
@@ -230,7 +266,7 @@ public sealed partial class MainWindow
         return Row(title, detail, new Button { Content = "选择操作", Flyout = menu });
     }
 
-    private Grid ControlCenterPatchRow()
+    private Grid ControlCenterPatchRow(string dll, bool restoreOnly)
     {
         var menu = new MenuFlyout();
         void Add(string label, Func<Task> action)
@@ -239,13 +275,14 @@ public sealed partial class MainWindow
             item.Click += async (_, _) => await Execute(action);
             menu.Items.Add(item);
         }
-        Add("检查状态", () => RunPatch("功能解锁", "control-center", "status", MipcManagerDll));
-        Add("选择功能应用", () => SelectControlCenterFeatures("apply"));
-        Add("选择功能还原", () => SelectControlCenterFeatures("revert"));
+        Add("检查状态", () => RunPatch("功能解锁", "control-center", "status", dll));
+        if (!restoreOnly) Add("选择功能应用", () => SelectControlCenterFeatures("apply", dll));
+        Add("选择功能还原", () => SelectControlCenterFeatures("revert", dll));
         menu.Items.Add(new MenuFlyoutSeparator());
-        Add("全量应用", () => RunPatch("功能解锁", "control-center", "apply", MipcManagerDll));
-        Add("全量还原", () => RunPatch("功能解锁", "control-center", "revert", MipcManagerDll));
-        return Row("功能解锁（控制中心与设置页）", $"目标：{MipcManagerDll}", new Button { Content = "选择操作", Flyout = menu });
+        if (!restoreOnly) Add("全量应用", () => RunPatch("功能解锁", "control-center", "apply", dll));
+        Add("全量还原", () => RunPatch("功能解锁", "control-center", "revert", dll));
+        return Row("功能解锁（控制中心与设置页）", $"目标：{dll}",
+            new Button { Content = restoreOnly ? "检查与还原" : "选择操作", Flyout = menu });
     }
 
     private static (string Label, string Key, bool Applied)[] ParseControlCenterFeatures(string output) =>
@@ -258,10 +295,11 @@ public sealed partial class MainWindow
             .DistinctBy(feature => feature.Key, StringComparer.Ordinal)
             .ToArray();
 
-    private async Task SelectControlCenterFeatures(string action)
+    private async Task SelectControlCenterFeatures(string action, string dll)
     {
         string cli = RequireMipcCli();
-        string output = await ReadPatchStatus(cli, "control-center", MipcManagerDll);
+        var target = RequirePatchTarget(cli, MipcRuntimeRoot, "control-center", action, dll);
+        string output = await ReadPatchStatus(cli, "control-center", dll);
         var features = ParseControlCenterFeatures(output);
         if (features.Length == 0)
             throw new InvalidOperationException("MIPCPlus 没有返回可选择的功能，请先核对版本和目标文件。");
@@ -272,7 +310,13 @@ public sealed partial class MainWindow
             IsChecked = action == "apply" ? !feature.Applied : feature.Applied,
             Margin = new Thickness(0, 2, 0, 2)
         }).ToArray();
-        var list = new StackPanel();
+        var list = new StackPanel { Spacing = 8 };
+        string risk = action == "apply" ? "修改 DLL 可能导致小米签名失效。" : "仅还原部分功能可能仍无法通过小米签名校验。";
+        list.Children.Add(new TextBlock
+        {
+            Text = $"管理员工具：{cli}\n目标：{dll}\n{risk}操作后将重新校验完整运行时。",
+            TextWrapping = TextWrapping.Wrap
+        });
         foreach (var check in checks) list.Children.Add(check);
         var dialog = new ContentDialog
         {
@@ -286,8 +330,8 @@ public sealed partial class MainWindow
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         var selected = checks.Where(check => check.IsChecked == true).Select(check => (string)check.Tag!).ToArray();
         if (selected.Length == 0) throw new InvalidOperationException("请至少选择一项功能。");
-        var arguments = new[] { "control-center", action, "--dll", MipcManagerDll, "--feature", string.Join(',', selected) };
-        await RunRuntimePatch(cli, MipcRuntimeRoot, arguments);
+        var arguments = new[] { "control-center", action, "--dll", dll, "--feature", string.Join(',', selected) };
+        await RunRuntimePatch(cli, target.Root, arguments);
         Show($"MIPCPlus 已执行功能解锁{(action == "apply" ? "应用" : "还原")}。完整运行时校验通过。", InfoBarSeverity.Success);
     }
 
@@ -335,10 +379,12 @@ public sealed partial class MainWindow
         if (action == "status")
         {
             if (!await Confirm(title, $"通过管理员 PowerShell 调用以下外部工具，只检查下列文件：\n{cli}\n\n{target}", "检查", Root.XamlRoot)) return;
+            RequirePatchTarget(cli, root, module, action, target);
             var result = await ReadPatchStatus(cli, module, target);
             await new ContentDialog
             {
-                Title = title, XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme, CloseButtonText = "关闭",
+                Title = manager.Ready ? title : $"{title} · 运行时尚未通过校验",
+                XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme, CloseButtonText = "关闭",
                 Content = new ScrollViewer { MaxHeight = 380, Content = new TextBlock { Text = result, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap } }
             }.ShowAsync();
             return;
@@ -349,10 +395,12 @@ public sealed partial class MainWindow
         {
             "locale" => "同时处理当前用户和系统服务的地区覆盖值。不会更改 Windows 所在地区。",
             "hotkey" => "仅修改小米电脑管家设置页的鼠标按键录入，不改变 HyperFluent 的快捷键或剪贴板响应。",
+            "control-center" when action == "revert" => "将还原全部控制中心功能，重新校验完整运行时。通过校验后才能使用互联。",
             "control-center" => "将处理全部控制中心功能。修改原厂 DLL 可能导致运行时签名检查失败，请保留原始备份。",
             _ => "将修改原厂文件，请保留原始备份。"
         };
-        body.Children.Add(new TextBlock { Text = $"管理员工具：{cli}\n目标：{target}\n{effect}\n操作期间会暂时断开互联。", TextWrapping = TextWrapping.Wrap });
+        if (manager.OwnsHost) effect += "\n操作期间会暂时断开互联。";
+        body.Children.Add(new TextBlock { Text = $"管理员工具：{cli}\n目标：{target}\n{effect}", TextWrapping = TextWrapping.Wrap });
         var region = new TextBox { Header = "手机地区代码（可选）", PlaceholderText = "MIPCPlus 默认：CN", MaxLength = 2 };
         if (module == "locale" && action == "apply") body.Children.Add(region);
         if (!await Confirm(title, body, action == "apply" ? "应用" : "还原", Root.XamlRoot)) return;
