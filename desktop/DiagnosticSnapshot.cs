@@ -64,6 +64,71 @@ namespace HyperFluent.Desktop
             return missing.Length == 0 ? "均存在" : "未找到 " + string.Join("、", missing);
         }
 
+        // The same five package names as Get-PadPackages. Read staged INF metadata only,
+        // without enumerating devices or implying that any particular version is bound.
+        internal static string DriverVersions(string system)
+        {
+            string store = Path.Combine(system, "DriverStore");
+            string repository = Path.Combine(store, "FileRepository");
+            var lines = new List<string>();
+            try
+            {
+                if (IsLink(store) || IsLink(repository)) return "- 已跳过重定向的驱动仓库";
+                foreach (string driver in new[] { "XiaomiBusEnumerator", "VirtualHID", "VirtualDisplayDriver", "VirtualAudio", "VirtualCamera" })
+                {
+                    var versions = new List<string>();
+                    foreach (string folder in Directory.EnumerateDirectories(repository, driver + ".inf_*").Take(8))
+                    {
+                        string path = Path.Combine(folder, driver + ".inf");
+                        try
+                        {
+                            versions.Add(IsLink(folder) || IsLink(path) ? "跳过链接" : InfVersion(path));
+                        }
+                        catch (IOException) { versions.Add("读取失败"); }
+                        catch (UnauthorizedAccessException) { versions.Add("无权读取"); }
+                    }
+                    if (versions.Count > 0) lines.Add("- " + driver + "：" + string.Join("、", versions.Distinct()));
+                }
+            }
+            catch (IOException) { lines.Add("- 驱动仓库读取失败"); }
+            catch (UnauthorizedAccessException) { lines.Add("- 无权读取驱动仓库"); }
+            return lines.Count == 0 ? "- 未找到匹配的驱动包" : string.Join("\n", lines);
+        }
+
+        private static bool IsLink(string path)
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+
+        private static string InfVersion(string path)
+        {
+            const int limit = 16 * 1024;
+            byte[] data;
+            using (var file = File.OpenRead(path))
+            using (var reader = new BinaryReader(file))
+                data = reader.ReadBytes(limit + 1);
+            using (var reader = new StreamReader(new MemoryStream(data), Encoding.UTF8, true))
+            {
+                bool versionSection = false;
+                while (true)
+                {
+                    var line = reader.ReadLine();
+                    if (line == null || data.Length > limit && reader.EndOfStream) break;
+                    line = line.Split(';')[0].Trim();
+                    if (line.StartsWith("[", StringComparison.Ordinal))
+                        versionSection = string.Equals(line, "[Version]", StringComparison.OrdinalIgnoreCase);
+                    if (!versionSection || !line.StartsWith("DriverVer", StringComparison.OrdinalIgnoreCase)) continue;
+                    var field = Regex.Match(line, @"\ADriverVer\s*=\s*[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}\s*,\s*([0-9]{1,5}(?:\.[0-9]{1,5}){3})\z",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    if (!field.Success) continue;
+                    var version = new Version(field.Groups[1].Value);
+                    if (version.Major <= 65535 && version.Minor <= 65535 && version.Build <= 65535 && version.Revision <= 65535)
+                        return version.ToString(4);
+                }
+            }
+            return "版本未知";
+        }
+
         // Interpret insertion fields only. Never render messages, exception text, command lines or paths.
         internal static string EventSummary(string provider, int id, string[] fields)
         {
@@ -210,7 +275,7 @@ namespace HyperFluent.Desktop
                 foreach (string part in (@"MI\" + relative).Split('\\'))
                 {
                     path = Path.Combine(path, part);
-                    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    if (IsLink(path))
                     {
                         lines.Add("- " + label + "：已跳过链接");
                         return;
@@ -265,6 +330,7 @@ namespace HyperFluent.Desktop
         internal static string Collect(string folder)
         {
             return "- MSI 登记版本：" + Registrations() + "\n- 关键随包文件：" + Files(folder) +
+                "\n\n#### 驱动仓库中的包版本（每种最多 8 个，绑定状态另查）\n\n" + DriverVersions(Environment.SystemDirectory) +
                 "\n\n#### 近期关键操作（当前用户，本机时间，最多 32 条）\n\n" + DiagnosticHistory.Recent() +
                 "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines()) +
                 "\n\n#### 原厂日志摘要（按日滚动的日志只查今天，每份末尾 128 KiB）\n\n" +

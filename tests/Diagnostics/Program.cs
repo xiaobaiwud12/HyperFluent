@@ -153,8 +153,9 @@ try
     DiagnosticHistoryTests.Vendor(share, ManagerLogs, privateText);
     DiagnosticHistoryTests.SystemEvents();
     string operations = DiagnosticHistoryTests.Operations(directory.FullName, privateText);
+    string packages = DiagnosticHistoryTests.Drivers(directory, privateText);
     File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
-    string markdown = known.Markdown() + "\n" + missing + "\n" + operations + "\n" + string.Join("\n", events) + "\n" + ManagerLogs();
+    string markdown = string.Join("\n", known.Markdown(), missing, operations, packages, string.Join("\n", events), ManagerLogs());
     string path = DiagnosticSnapshot.Export(directory.FullName, markdown);
     using (var zip = ZipFile.OpenRead(path))
     {

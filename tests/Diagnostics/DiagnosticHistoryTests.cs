@@ -2,6 +2,29 @@ using HyperFluent.Desktop;
 
 internal static class DiagnosticHistoryTests
 {
+    internal static string Drivers(DirectoryInfo directory, string privateText)
+    {
+        var store = directory.CreateSubdirectory(@"DriverStore\FileRepository");
+        void Inf(string driver, int index, string text, System.Text.Encoding encoding)
+        {
+            string path = store.CreateSubdirectory($"{driver}.inf_amd64_private_{index}").FullName;
+            File.WriteAllText(Path.Combine(path, driver + ".inf"), text, encoding);
+        }
+        Inf("VirtualHID", 1, $"[Version]\r\nDriverVer=12/30/2025,1.2.3.4 ;{privateText}", System.Text.Encoding.Unicode);
+        Inf("VirtualHID", 2, "[version]\nDriverVer = 1/2/2024, 4.5.6.7", System.Text.Encoding.ASCII);
+        Inf("VirtualAudio", 1, $"[Version]\nDriverVer=11/11/2024,1.2.3.65536\n[Other]\nDriverVer=11/11/2024,1.2.3.5\n{privateText}", System.Text.Encoding.UTF8);
+        Inf("VirtualCamera", 1, $"[Version]\nDriverVer=01/02/2025,1.2.3.4{privateText}", System.Text.Encoding.UTF8);
+        Inf("VirtualDisplayDriver", 1, new string('x', 17000) + "\n[Version]\nDriverVer=12/31/2023,1.2.3.4", System.Text.Encoding.ASCII);
+        Inf("Unknown", 1, "[Version]\nDriverVer=12/31/2024,2.4.3.2", System.Text.Encoding.UTF8);
+        var report = DiagnosticSnapshot.DriverVersions(directory.FullName);
+        if (report.Split('\n').Length != 4 || !(report.Contains("VirtualHID：1.2.3.4、4.5.6.7") ||
+            report.Contains("VirtualHID：4.5.6.7、1.2.3.4")) || report.Contains("private") ||
+            !report.Contains("VirtualDisplayDriver：版本未知") || !report.Contains("VirtualAudio：版本未知") ||
+            !report.Contains("VirtualCamera：版本未知"))
+            throw new InvalidDataException("Staged INF version or privacy boundary");
+        return report;
+    }
+
     internal static string Operations(string directory, string privateText)
     {
         var utc = new DateTime(2026, 12, 27, 8, 0, 0, DateTimeKind.Utc);
