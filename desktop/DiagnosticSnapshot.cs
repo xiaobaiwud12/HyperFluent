@@ -77,22 +77,26 @@ namespace HyperFluent.Desktop
                     case 1035: stage = "重新配置"; break;
                     default: return "";
                 }
-                uint code;
-                if (!uint.TryParse(fields[3], out code)) return "";
+                ushort code;
+                if (fields[3].Length > 5 || !ushort.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out code)) return "";
                 return "MSI " + stage + " " + MsiVersion(fields[1]) + " · 结果码 " + code;
             }
             if (provider == ".NET Runtime" && (id == 1023 || id == 1026) && fields.Length > 0 &&
                 Regex.IsMatch(fields[0], @"\A(?:Description: A \.NET application failed\.\r?\n)?(?:Application|应用程序)[:：][ \t]*HyperFluent\.Desktop\.exe[ \t]*(?:\r?\n|\z)", RegexOptions.IgnoreCase))
             {
                 if (id == 1026) return ".NET 未处理异常 · 事件 1026";
-                const string startup = ".NET 启动失败 · 事件 1023";
-                return Regex.IsMatch(fields[0], @"(?<![\w.-])hostpolicy\.dll(?![\w.-])", RegexOptions.IgnoreCase)
-                    ? startup + " · 涉及 hostpolicy.dll" : startup;
+                var involved = Required.Skip(1).Where(name => Regex.IsMatch(fields[0],
+                    @"(?<![\w.-])" + Regex.Escape(name) + @"(?![\w.-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+                string names = string.Join("、", involved);
+                return ".NET 启动失败 · 事件 1023" + (names.Length == 0 ? "" : " · 涉及 " + names);
             }
             if (provider == "Application Error" && id == 1000 && fields.Length >= 7 &&
                 string.Equals(fields[0], Desktop, StringComparison.OrdinalIgnoreCase))
             {
-                const string crash = "桌面应用崩溃 · 事件 1000";
+                string crash = "桌面应用崩溃 · 事件 1000";
+                string module = Required.Concat(new[] { "Microsoft.UI.Xaml.dll", "CoreMessagingXP.dll", "KERNELBASE.dll" })
+                    .FirstOrDefault(name => string.Equals(name, fields[3], StringComparison.OrdinalIgnoreCase)) ?? "";
+                if (module.Length > 0) crash += " · 模块 " + module;
                 return Regex.IsMatch(fields[6], @"\A[0-9a-fA-F]{8}\z") ? crash + " · 异常码 0x" + fields[6] : crash;
             }
             return "";
@@ -114,7 +118,7 @@ namespace HyperFluent.Desktop
                         var fields = entry.Properties.Select(p => Convert.ToString(p.Value) ?? "").ToArray();
                         string summary = EventSummary(entry.ProviderName ?? "", entry.Id, fields);
                         if (summary.Length > 0)
-                            yield return string.Format("- {0:yyyy-MM-dd HH:mm} · {1}", entry.TimeCreated, summary);
+                            yield return string.Format(CultureInfo.InvariantCulture, "- {0:yyyy-MM-dd HH:mm:ss} · {1}", entry.TimeCreated, summary);
                     }
                 }
             }
@@ -131,30 +135,68 @@ namespace HyperFluent.Desktop
             catch (UnauthorizedAccessException) { return "- 无权读取应用程序事件"; }
         }
 
-        // Only fixed component names, counts and validated header times can enter the report.
-        internal static string ManagerLogs(string programData, DateTime day)
+        // Severity is not a result. In particular a drop request can be logged at ERROR.
+        private static string VendorEvent(string message)
         {
-            const string stamp = @"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[.,]\d{3}";
-            const string manager = @"^\[" + stamp + @"\] \[[a-z_]+\] \[pid \d+ tid \d+\] \[(warning|error|critical)\] ";
-            const string share = "^" + stamp + @" (WARNING|ERROR|FATAL) ";
-            const string account = @"^(\d\d/\d\d/\d\d \d\d:\d\d:\d\d)\.\d{3} - \[\d+,\d+\] - (WARN|ERROR|FATAL) ";
-            var lines = new List<string>();
-            string date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            AddLog(lines, programData, "管家服务", @"PCManager\logs\service\log_" + date, manager);
-            AddLog(lines, programData, "管家业务", @"PCManager\logs\business\log_" + date, manager);
-            AddLog(lines, programData, "互联宿主", @"PCManager\logs\mi_smart_share_host\log_" + date, manager);
-            AddLog(lines, programData, "服务适配", @"PCManager\logs\svrc_adapter\svrc_adapter_log_" + date, manager);
-            AddLog(lines, programData, "应用操作", @"PCManager\logs\app_side_action\app_side_action_log_" + date, manager);
-            AddLog(lines, programData, "互联", @"AIot\Log\smart_share_log.txt", share);
-            AddLog(lines, programData, "互联设备", @"AIot\Log\smart_share_device_log.txt", share);
-            AddLog(lines, programData, "接续", @"AIot\Log\MiSmartShareHandoff.txt", share);
-            AddLog(lines, programData, "互联登录", @"AIot\Log\misso_log.txt", share);
-            AddLog(lines, programData, "设备服务", @"MiDeviceService\log\MiDeviceService_log.txt", share);
-            AddLog(lines, programData, "账号服务", @"MiService\miservice.log", account);
-            return lines.Count == 0 ? "- 未匹配到警告或错误记录" : string.Join("\n", lines);
+            const string end = @"(?=$|[\s,;)\]}])";
+            var action = Regex.Match(message, @"\b(HandleDropToPadRequest|OnDisplayChangeFromWM)\b");
+            if (action.Success)
+            {
+                bool request = action.Value == "HandleDropToPadRequest";
+                string field = request ? @"\bproject status\s*=" : @"\btar_project_status\s*:";
+                var mode = Regex.Match(message.Substring(action.Index + action.Length), field + @"\s*([01])" + end);
+                if (mode.Success) return (request ? "投屏请求" : "显示变更目标") + (mode.Groups[1].Value == "1" ? " · 扩展" : " · 镜像");
+            }
+            if (message.Contains("SetDisplayConfig"))
+            {
+                var failure = Regex.Match(message, @"\bEnsureDisplaySetting\.(Extend|Clone|Mirror)\.SetDisplayConfig failed:\s*(21|87)" + end);
+                if (failure.Success)
+                    return (failure.Groups[1].Value == "Extend" ? "扩展" : "镜像") + " · SetDisplayConfig 失败 · 代码 " +
+                        (failure.Groups[2].Value == "21" ? "21" : "87");
+            }
+            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_exiting\b")) return "协同转换标记 · coop_waiting_coop_exiting";
+            if (Regex.IsMatch(message, @"\btransion coop_waiting_coop_working\b")) return "协同转换标记 · coop_waiting_coop_working";
+            if (Regex.IsMatch(message, @"\bon time out, business type\s*=\s*1" + end)) return "协同超时 · 业务类型 1";
+            if (Regex.IsMatch(message, @"\bcooperation_working\b")) return "协同状态标记 · cooperation_working";
+            if (Regex.IsMatch(message, @"\bMiAccountBase::OnAccountLogout\b")) return "账号服务 · 收到退出信号";
+            if (Regex.IsMatch(message, @"\bMiAccountBase::OnAccountLogin\b")) return "账号服务 · 收到登录信号";
+            if (message.Contains("RefreshAccountRegion") && message.Contains("get account region timeout")) return "账号初始化 · 获取区域超时";
+            if (message.Contains("UserInfo::GetRegionCode") && message.Contains("can not get user token")) return "账号初始化 · 未取得用户令牌";
+            return "";
         }
 
-        private static void AddLog(List<string> lines, string programData, string label, string relative, string header)
+        internal static string ManagerLogs(string programData, DateTime day)
+        {
+            const string stamp = @"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d{3})";
+            const string manager = @"^\[" + stamp + @"\] \[[a-z_]+\] \[pid \d+ tid \d+\] \[(debug|info|warning|error|critical)\] ";
+            const string share = "^" + stamp + @" (DEBUG|INFO|WARNING|ERROR|FATAL) ";
+            const string account = @"^(\d\d/\d\d/\d\d \d\d:\d\d:\d\d\.\d{3}) - \[\d+,\d+\] - (DEBUG|INFO|WARN|ERROR|FATAL) ";
+            var lines = new List<string>();
+            var events = new List<KeyValuePair<DateTime, string>>();
+            string date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            AddLog(lines, events, programData, "管家服务", @"PCManager\logs\service\log_" + date, manager);
+            AddLog(lines, events, programData, "管家业务", @"PCManager\logs\business\log_" + date, manager);
+            AddLog(lines, events, programData, "互联宿主", @"PCManager\logs\mi_smart_share_host\log_" + date, manager);
+            AddLog(lines, events, programData, "服务适配", @"PCManager\logs\svrc_adapter\svrc_adapter_log_" + date, manager);
+            AddLog(lines, events, programData, "应用操作", @"PCManager\logs\app_side_action\app_side_action_log_" + date, manager);
+            AddLog(lines, events, programData, "互联", @"AIot\Log\smart_share_log.txt", share);
+            AddLog(lines, events, programData, "互联设备", @"AIot\Log\smart_share_device_log.txt", share);
+            AddLog(lines, events, programData, "接续", @"AIot\Log\MiSmartShareHandoff.txt", share);
+            AddLog(lines, events, programData, "互联登录", @"AIot\Log\misso_log.txt", share);
+            AddLog(lines, events, programData, "设备服务", @"MiDeviceService\log\MiDeviceService_log.txt", share);
+            AddLog(lines, events, programData, "账号服务", @"MiService\miservice.log", account);
+            if (lines.Count == 0) lines.Add("- 未匹配到警告或错误记录");
+            if (events.Count > 0)
+            {
+                lines.Add("\n#### 原厂关键事件（按日志时间，最近 24 条）\n");
+                lines.AddRange(events.OrderBy(item => item.Key).Skip(Math.Max(0, events.Count - 24))
+                    .Select(item => "- " + item.Key.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " · " + item.Value));
+            }
+            return string.Join("\n", lines);
+        }
+
+        private static void AddLog(List<string> lines, List<KeyValuePair<DateTime, string>> events,
+            string programData, string label, string relative, string header)
         {
             const int limit = 128 * 1024;
             string tail;
@@ -196,10 +238,19 @@ namespace HyperFluent.Desktop
             {
                 DateTime time;
                 string stamp = match.Groups[1].Value;
-                string format = stamp[2] == '/' ? "MM/dd/yy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss";
-                if (!DateTime.TryParseExact(stamp, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) continue;
-                if (match.Groups[2].Value.StartsWith("warn", StringComparison.OrdinalIgnoreCase)) warnings++;
-                else errors++;
+                string format = stamp[2] == '/' ? "MM/dd/yy HH:mm:ss.fff" : "yyyy-MM-dd HH:mm:ss.fff";
+                if (!DateTime.TryParseExact(stamp.Replace(',', '.'), format, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) continue;
+                int start = match.Index + match.Length;
+                int end = tail.IndexOf('\n', start);
+                string message = tail.Substring(start, (end < 0 ? tail.Length : end) - start);
+                string detail = VendorEvent(message);
+                if (detail.Length != 0) events.Add(new KeyValuePair<DateTime, string>(time, label + " · " + detail));
+                switch (match.Groups[2].Value.ToUpperInvariant())
+                {
+                    case "WARN": case "WARNING": warnings++; break;
+                    case "ERROR": case "FATAL": case "CRITICAL": errors++; break;
+                    default: continue;
+                }
                 if (time > latest) latest = time;
             }
             if (warnings + errors > 0)

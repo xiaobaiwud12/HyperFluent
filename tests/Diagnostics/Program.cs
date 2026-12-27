@@ -150,8 +150,10 @@ try
         "- 互联：警告 1 · 错误 1 · 最近 2026-12-27 12:38\n" +
         "- 账号服务：警告 1 · 错误 0 · 最近 2026-12-27 12:40")
         throw new InvalidDataException("Expected only vendor counts and validated header times");
+    DiagnosticHistoryTests.Vendor(share, ManagerLogs, privateText);
+    DiagnosticHistoryTests.SystemEvents();
     File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
-    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events) + "\n" + summary;
+    string markdown = known.Markdown() + "\n" + missing + "\n" + string.Join("\n", events) + "\n" + ManagerLogs();
     string path = DiagnosticSnapshot.Export(directory.FullName, markdown);
     using (var zip = ZipFile.OpenRead(path))
     {
