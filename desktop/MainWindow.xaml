@@ -13,17 +13,20 @@
                 <ResourceDictionary.ThemeDictionaries>
                     <ResourceDictionary x:Key="Light">
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource CardBackgroundFillColorDefault}"/>
+                        <StaticResource x:Key="QuickTileHoverColor" ResourceKey="ControlFillColorSecondary"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.16"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemAccentColor}" Opacity="0.22"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="Default">
                         <!-- Keep translucent white out of the antialiased corners on dark Mica. -->
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
+                        <StaticResource x:Key="QuickTileHoverColor" ResourceKey="SolidBackgroundFillColorSenary"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SolidBackgroundFillColorQuarternary}"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SolidBackgroundFillColorQuinary}"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
                         <SolidColorBrush x:Key="QuickTileFill" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <StaticResource x:Key="QuickTileHoverColor" ResourceKey="SystemColorHighlightTextColor"/>
                         <SolidColorBrush x:Key="QuickTileActiveFill" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="QuickTileActiveHoverFill" Color="{ThemeResource SystemColorWindowColor}"/>
                     </ResourceDictionary>
@@ -41,7 +44,7 @@
                     <Setter Property="Padding" Value="12,10"/>
                     <Setter Property="ColumnSpacing" Value="10"/>
                 </Style>
-                <SolidColorBrush x:Key="QuickTileHoverFill" Color="{ThemeResource SolidBackgroundFillColorSenary}"/>
+                <SolidColorBrush x:Key="QuickTileHoverFill" Color="{ThemeResource QuickTileHoverColor}"/>
                 <Style x:Key="QuickTile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="CornerRadius" Value="10"/>
                     <Setter Property="Background" Value="{ThemeResource QuickTileFill}"/>

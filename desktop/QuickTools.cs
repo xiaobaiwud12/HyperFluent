@@ -178,14 +178,8 @@ public sealed partial class MainWindow
     private Grid QuickTileGrid(double columnSpacing, double rowSpacing = 0)
     {
         var grid = new Grid { ColumnSpacing = columnSpacing, RowSpacing = rowSpacing };
-        // Empty dictionaries let WinUI resolve the native hover brush outside dark mode.
-        grid.Resources.ThemeDictionaries["Default"] = new ResourceDictionary();
-        grid.Resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
-        // Interpolating from opaque gray to translucent white flashes during the transition.
-        grid.Resources.ThemeDictionaries["Dark"] = new ResourceDictionary
-        {
-            ["ButtonBackgroundPointerOver"] = Root.Resources["QuickTileHoverFill"]
-        };
+        // The native button template looks up the brush before its first hover.
+        grid.Resources["ButtonBackgroundPointerOver"] = Root.Resources["QuickTileHoverFill"];
         return grid;
     }
 
