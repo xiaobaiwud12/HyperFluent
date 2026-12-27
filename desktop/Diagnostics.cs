@@ -9,12 +9,18 @@ public sealed partial class MainWindow
 {
     private (string Stage, string Error)? lastFailure;
 
-    private async void PreviewDiagnostics(object sender, RoutedEventArgs args) => await Execute(async () =>
+    private async Task<string> DiagnosticMarkdown()
     {
         using var identity = WindowsIdentity.GetCurrent();
         var report = new DiagnosticReport(UpdateRelease.CurrentVersion, InstalledApp, Environment.OSVersion.Version,
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ConfiguredMode, ManagerRuntime.Version,
             Directory.Exists(ManagerRuntime.Managed), ManagerRuntime.HasOfficialClient, manager.Listening, XiaomiModes.DetectHardwareModel());
+        report.Window(Root.ActualTheme == ElementTheme.Dark, Root.XamlRoot.RasterizationScale, profile != null, profileError != null);
+        if (RuntimePresent)
+        {
+            var target = ManagerRuntime.Target;
+            await Task.Run(() => report.ManagerFile(target));
+        }
         int index = 0;
         foreach (var item in pluginCatalog.Records)
             report.Plugin(item.Bundled, item.Manifest.Version, item.Enabled, item.Error != null, ++index);
@@ -37,7 +43,23 @@ public sealed partial class MainWindow
             }
             report.Driver(driver.Group, state);
         }
-        string markdown = report.Markdown();
+        string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory));
+        return report.Markdown() + "\n" + snapshot;
+    }
+
+    private async void ExportDiagnostics(object sender, RoutedEventArgs args) => await Execute(async () =>
+    {
+        string markdown = await DiagnosticMarkdown();
+        if (ExitPending) return;
+        string path = DiagnosticSnapshot.Export(DownloadsFolder(), markdown);
+        Show("诊断 ZIP 已保存到下载文件夹，可手动附到 GitHub 问题中。", InfoBarSeverity.Success);
+        DiagnosticSnapshot.Reveal(path);
+    });
+
+    private async void PreviewDiagnostics(object sender, RoutedEventArgs args) => await Execute(async () =>
+    {
+        string markdown = await DiagnosticMarkdown();
+        if (ExitPending) return;
         var preview = new TextBox
         {
             AcceptsReturn = true, Text = markdown, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 340,

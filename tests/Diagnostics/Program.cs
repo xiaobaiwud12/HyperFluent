@@ -12,12 +12,12 @@ var events = new[]
     DiagnosticSnapshot.EventSummary("MsiInstaller", 1033, ["HyperFluent", "0.6.507", "2052", "0", sensitive[0]]),
     DiagnosticSnapshot.EventSummary("MsiInstaller", 1034, ["HyperFluent", sensitive[1], "2052", "1603"]),
     DiagnosticSnapshot.EventSummary("MsiInstaller", 1035, ["HyperFluent", "0.6.4", "2052", "3010"]),
-    DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Description: A .NET application failed.\r\nApplication: {app}\r\nPath: {sensitive[0]}"]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Description: A .NET application failed.\r\nApplication: {app}\r\nPath: {sensitive[0]}\r\nMessage: 'hostpolicy.dll' {sensitive[3]}"]),
     DiagnosticSnapshot.EventSummary(".NET Runtime", 1026, [$"Application: {app}\nException: {sensitive[2]}"]),
     DiagnosticSnapshot.EventSummary("Application Error", 1000, [app, "", "", sensitive[3], "", "", "c000027b"])
 };
 foreach (var (line, expected) in events.Zip(new[] { "安装 0.6.507 · 结果码 0", "卸载 未知 · 结果码 1603",
-    "重新配置 0.6.4 · 结果码 3010", "事件 1023", "事件 1026", "0xc000027b" }))
+    "重新配置 0.6.4 · 结果码 3010", "事件 1023 · 涉及 hostpolicy.dll", "事件 1026", "0xc000027b" }))
     if (!line.Contains(expected) || sensitive.Any(line.Contains)) throw new InvalidDataException("Unsafe event summary");
 foreach (string unrelated in new[]
 {
@@ -25,10 +25,18 @@ foreach (string unrelated in new[]
     DiagnosticSnapshot.EventSummary("MsiInstaller", 1034, ["HyperFluentTest", "1.2.3", "", "0"]),
     DiagnosticSnapshot.EventSummary("MsiInstaller", 1033, ["HyperFluent", "1.2.3", "", sensitive[0]]),
     DiagnosticSnapshot.EventSummary(".NET Runtime", 1026, [$"Application: Other.exe\nException: {app}"]),
+    DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Application: Other.exe\nException: {app} hostpolicy.dll"]),
     DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Application: {app}.bak"]),
     DiagnosticSnapshot.EventSummary("Other", 1023, [$"Application: {app}"])
 })
     if (unrelated.Length > 0) throw new InvalidDataException("Unrelated or incomplete event accepted");
+if (DiagnosticSnapshot.EventSummary(".NET Runtime", 1023, [$"Application: {app}\nMessage: hostpolicy.dll.bak"]) !=
+    ".NET 启动失败 · 事件 1023") throw new InvalidDataException("Unrelated filename in runtime summary");
+var history = DiagnosticSnapshot.RecentEvents(Enumerable.Repeat(events[0], 13)
+    .Append(events[1]).Append(events[3]).Concat(Enumerable.Repeat(events[2], 15)));
+if (history.Split('\n').Length != 24 || !history.Contains("1603") || !history.Contains("涉及 hostpolicy.dll") ||
+    DiagnosticSnapshot.RecentEvents([]) != "- 未找到相关记录")
+    throw new InvalidDataException("Recent failures lost after subsequent successful MSI actions");
 if (DiagnosticSnapshot.AppVersion("0.6.5-rc.7+private") != "0.6.5-rc.7" ||
     DiagnosticSnapshot.AppVersion(sensitive[0]) != "未知") throw new InvalidDataException("Unsafe product version");
 foreach (string secret in sensitive)
@@ -61,6 +69,9 @@ foreach (string secret in sensitive)
         throw new InvalidDataException("Unsafe diagnostic output");
 }
 var known = New("独立部署", "TM2420");
+known.Window(true, 1.25, false, true);
+if (!known.Markdown().Contains("深色 · 缩放 125%") || !known.Markdown().Contains("账号状态查询：查询失败"))
+    throw new InvalidDataException("Missing display or account stage");
 known.Error("登录", DiagnosticReport.Describe(new RuntimeOperationException(["services", "start", "MiService"], 1, "private")));
 if (!known.Markdown().Contains("登记并启动小米账号服务 · 退出码 1") || known.Markdown().Contains("private"))
     throw new InvalidOperationException("Account service status");
@@ -128,6 +139,8 @@ try
     Console.WriteLine("PASS diagnostics: scoped event summaries, offline dependencies, single Markdown ZIP");
 
     var file = new RuntimeFile(RuntimeProfile.Primary, directory.FullName, false);
+    known.ManagerFile(file);
+    if (!known.Markdown().Contains("XiaomiPCManager.dll：缺失")) throw new InvalidDataException("Missing DLL");
     if (file.ReadDigest() != RuntimeFile.Missing || file.Changed(RuntimeFile.Missing) ||
         file.Changed(file.Profile.ManagerSha256) || RuntimeFile.Parse("malformed") != null)
         throw new InvalidOperationException("An unavailable or original DLL must not be classified as modified");
@@ -137,6 +150,11 @@ try
         throw new InvalidOperationException("Fingerprint scope collision");
     File.WriteAllText(file.FilePath, "abc");
     string digest = file.ReadDigest();
+    known.ManagerFile(file);
+    known.ManagerFile(file with { Profile = file.Profile with { ManagerSha256 = digest } });
+    if (!known.Markdown().Contains("与同版原包不同") || !known.Markdown().Contains("与同版原包一致") ||
+        known.Markdown().Contains(digest) || known.Markdown().Contains(directory.FullName))
+        throw new InvalidDataException("Unsafe DLL summary");
     if (!file.Changed(digest)) throw new InvalidOperationException("Changed DLL not detected");
     string? saved = null;
     file.ConfirmFingerprint(digest, value => saved = value);

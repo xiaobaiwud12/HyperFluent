@@ -538,8 +538,9 @@
                             </Grid>
                             <Grid Style="{StaticResource Panel}" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
                                 <TextBlock Text="诊断与反馈" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                <TextBlock Grid.Row="1" Style="{StaticResource Detail}" Text="在本机核对组件、服务和驱动状态。预览后可复制报告，不会自动上传。"/>
+                                <TextBlock Grid.Row="1" Style="{StaticResource Detail}" Text="可复制脱敏报告或导出 ZIP 附到 GitHub 问题中。仅在本机生成，不会自动上传。"/>
                                 <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ExportDiagnosticsButton" Click="ExportDiagnostics" Content="导出诊断 ZIP"/>
                                     <Button x:Name="DiagnosticsButton" Click="PreviewDiagnostics" Content="预览诊断报告"/>
                                     <HyperlinkButton Content="提交问题" NavigateUri="https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=01-bug.yml"/>
                                 </StackPanel>

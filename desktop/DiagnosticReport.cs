@@ -21,11 +21,30 @@ internal sealed class DiagnosticReport
             (false, true) => "原版",
             _ => "未检测到安装"
         };
-        text.AppendLine($"- 版本：{app} · {(installed ? "MSI" : "ZIP / 非安装目录")}")
+        text.AppendLine($"- 版本：{DiagnosticSnapshot.AppVersion(app)} · {(installed ? "MSI" : "ZIP / 非安装目录")}")
             .AppendLine($"- Windows：{windows} · {(elevated ? "管理员" : "普通权限")}")
             .AppendLine($"- 运行方式：{deployment} · 互联事件监听：{(listening ? "HyperFluent" : deployment == "与原版共存" ? "由原版管家负责" : "否")}")
             .AppendLine($"- 目标运行时：{RuntimeProfile.For(runtime).Version} · {origin}")
             .AppendLine($"- 机型：{machine}");
+    }
+
+    internal void Window(bool dark, double scale, bool profileRead, bool profileFailed)
+    {
+        string account = profileFailed ? "查询失败" : profileRead ? "已读取" : "未读取";
+        text.AppendLine($"- 窗口：{(dark ? "深色" : "浅色")} · 缩放 {scale * 100:0}%")
+            .AppendLine($"- 小米账号状态查询：{account}");
+    }
+
+    internal void ManagerFile(RuntimeFile target)
+    {
+        string state;
+        try
+        {
+            string digest = target.ReadDigest();
+            state = digest == RuntimeFile.Missing ? "缺失" : target.Changed(digest) ? "与同版原包不同" : "与同版原包一致";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { state = "无法读取"; }
+        text.AppendLine($"- {target.Source} XiaomiPCManager.dll：{state}");
     }
 
     internal void Plugin(bool bundled, string version, bool enabled, bool failed, int index)

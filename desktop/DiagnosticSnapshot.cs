@@ -82,7 +82,12 @@ namespace HyperFluent.Desktop
             }
             if (provider == ".NET Runtime" && (id == 1023 || id == 1026) && fields.Length > 0 &&
                 Regex.IsMatch(fields[0], @"\A(?:Description: A \.NET application failed\.\r?\n)?(?:Application|应用程序)[:：][ \t]*HyperFluent\.Desktop\.exe[ \t]*(?:\r?\n|\z)", RegexOptions.IgnoreCase))
-                return id == 1023 ? ".NET 启动失败 · 事件 1023" : ".NET 未处理异常 · 事件 1026";
+            {
+                if (id == 1026) return ".NET 未处理异常 · 事件 1026";
+                const string startup = ".NET 启动失败 · 事件 1023";
+                return Regex.IsMatch(fields[0], @"(?<![\w.-])hostpolicy\.dll(?![\w.-])", RegexOptions.IgnoreCase)
+                    ? startup + " · 涉及 hostpolicy.dll" : startup;
+            }
             if (provider == "Application Error" && id == 1000 && fields.Length >= 7 &&
                 string.Equals(fields[0], Desktop, StringComparison.OrdinalIgnoreCase))
             {
@@ -92,39 +97,43 @@ namespace HyperFluent.Desktop
             return "";
         }
 
-        private static string RecentEvents()
+        private static IEnumerable<string> EventLines()
         {
             const string filter = "*[System[(Provider[@Name='MsiInstaller'] and (EventID=1033 or EventID=1034 or EventID=1035))" +
                 " or (Provider[@Name='.NET Runtime'] and (EventID=1023 or EventID=1026))" +
                 " or (Provider[@Name='Application Error'] and EventID=1000)]]";
             var query = new EventLogQuery("Application", PathType.LogName, filter) { ReverseDirection = true };
-            var lines = new List<string>();
-            try
+            using (var reader = new EventLogReader(query))
             {
-                using (var reader = new EventLogReader(query))
+                for (int index = 0; index < 128; index++)
                 {
-                    for (int index = 0; index < 128 && lines.Count < 8; index++)
+                    using (var entry = reader.ReadEvent())
                     {
-                        using (var entry = reader.ReadEvent())
-                        {
-                            if (entry == null) break;
-                            var fields = entry.Properties.Select(p => Convert.ToString(p.Value) ?? "").ToArray();
-                            string summary = EventSummary(entry.ProviderName ?? "", entry.Id, fields);
-                            if (summary.Length > 0)
-                                lines.Add(string.Format("- {0:yyyy-MM-dd HH:mm} · {1}", entry.TimeCreated, summary));
-                        }
+                        if (entry == null) yield break;
+                        var fields = entry.Properties.Select(p => Convert.ToString(p.Value) ?? "").ToArray();
+                        string summary = EventSummary(entry.ProviderName ?? "", entry.Id, fields);
+                        if (summary.Length > 0)
+                            yield return string.Format("- {0:yyyy-MM-dd HH:mm} · {1}", entry.TimeCreated, summary);
                     }
                 }
             }
+        }
+
+        internal static string RecentEvents(IEnumerable<string> lines)
+        {
+            try
+            {
+                string events = string.Join("\n", lines.Take(24));
+                return events.Length == 0 ? "- 未找到相关记录" : events;
+            }
             catch (EventLogException) { return "- 无法读取应用程序事件"; }
             catch (UnauthorizedAccessException) { return "- 无权读取应用程序事件"; }
-            return lines.Count == 0 ? "- 未找到相关记录" : string.Join("\n", lines);
         }
 
         internal static string Collect(string folder)
         {
             return "- MSI 登记版本：" + Registrations() + "\n- 关键随包文件：" + Files(folder) +
-                "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents();
+                "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines());
         }
 
         internal static void Reveal(string path)
