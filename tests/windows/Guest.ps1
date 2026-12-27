@@ -173,6 +173,7 @@ if ($scenario -eq 'interrupt') {
     $window = App-Window $process
     $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
     Require ($draft.Step -in 0,1) 'setup interruption left a recoverable step'
+    Write-Stage "reopened setup draft step=$($draft.Step) pid=$($process.Id)"
     if ($draft.Step -eq 1) { Invoke-Control $window SetupBack }
     Configure-Local $window
     Install-Msi Candidate /x

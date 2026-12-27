@@ -101,6 +101,13 @@ function Find-Control($Parent, [string]$Key, [switch]$ByName) {
 
 function Invoke-Control($Parent, [string]$Key, [switch]$ByName) {
     if ($build -eq 19044 -and $Key -in 'SetupNext','SetupBack') {
+        # A restored draft and the top-level HWND can both precede the live wizard buttons.
+        $view = Deployment-View $Parent
+        Wait-For "visible and enabled $Key" {
+            $button = Find-Control $view $Key
+            $button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen
+        } | Out-Null
+        Write-Stage "ready $Key pid=$($view.Current.ProcessId)"
         $left = if ($Key -eq 'SetupNext') { -88 } else { -206 }
         Click-Setup $Parent $left -43
         return
