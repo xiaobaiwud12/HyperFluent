@@ -9,7 +9,7 @@ internal sealed class DiagnosticReport
     private bool pending;
     private bool incomplete;
 
-    internal DiagnosticReport(Version app, bool installed, Version windows, bool elevated, string? mode,
+    internal DiagnosticReport(string app, bool installed, Version windows, bool elevated, string? mode,
         string runtime, bool managed, bool official, bool listening, string? model)
     {
         string deployment = mode is "独立部署" or "接管互联" or "与原版共存" or "仅本地功能" ? mode : "未配置或未知";
@@ -21,7 +21,7 @@ internal sealed class DiagnosticReport
             (false, true) => "原版",
             _ => "未检测到安装"
         };
-        text.AppendLine($"- 版本：{app.ToString(3)} · {(installed ? "MSI" : "ZIP / 非安装目录")}")
+        text.AppendLine($"- 版本：{app} · {(installed ? "MSI" : "ZIP / 非安装目录")}")
             .AppendLine($"- Windows：{windows} · {(elevated ? "管理员" : "普通权限")}")
             .AppendLine($"- 运行方式：{deployment} · 互联事件监听：{(listening ? "HyperFluent" : deployment == "与原版共存" ? "由原版管家负责" : "否")}")
             .AppendLine($"- 目标运行时：{RuntimeProfile.For(runtime).Version} · {origin}")

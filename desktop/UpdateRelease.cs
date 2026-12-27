@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -9,7 +10,15 @@ internal sealed record UpdateRelease(Version Version, string Notes, UpdateAsset?
 {
     internal const string ReleaseApi = "https://api.github.com/repos/xiaobaiwud12/HyperFluent/releases/";
 
-    internal bool IsNewerThan(Version current) => Version > current;
+    internal static string CurrentVersion { get; } = typeof(UpdateRelease).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    internal bool IsNewerThan(string current)
+    {
+        var parts = current.Split("-rc.");
+        var installed = Version.Parse(parts[0]);
+        return Version > installed || (Version == installed && parts.Length == 2);
+    }
 
     internal static UpdateRelease Parse(JsonElement root, bool installed)
     {

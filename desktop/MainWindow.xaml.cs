@@ -397,7 +397,7 @@ public sealed partial class MainWindow : Window
         RemoveRuntime.Visibility = manager.ManagedRuntime ? Visibility.Visible : Visibility.Collapsed;
         DirectPanel.Visibility = RemoveRuntime.Visibility;
         PadDriversPanel.Visibility = CastDriversPanel.Visibility = CameraDriversPanel.Visibility = RemoveRuntime.Visibility;
-        Versions.Text = $"HyperFluent  {typeof(App).Assembly.GetName().Version!.ToString(3)}\n小米电脑管家  {(manager.Ready ? ManagerRuntime.Version : "未连接")}\n适配层  {(manager.Ready ? manager.Adapter : "未加载")}";
+        Versions.Text = $"HyperFluent  {UpdateRelease.CurrentVersion}\n小米电脑管家  {(manager.Ready ? ManagerRuntime.Version : "未连接")}\n适配层  {(manager.Ready ? manager.Adapter : "未加载")}";
         ProcessRows.Children.Clear();
         var processes = new[] { ("主客户端", "XiaomiPCManager"), ("业务宿主", "XiaomiHost"),
             ("互联宿主", @"MiSmartShare\MiSmartShareHost"), ("剪贴板", "XiaomiClipboard") };

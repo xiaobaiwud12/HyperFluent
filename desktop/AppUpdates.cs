@@ -32,7 +32,7 @@ public sealed partial class MainWindow
             using var release = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var update = UpdateRelease.Parse(release.RootElement, InstalledApp);
             string tag = $"v{update.Version}";
-            if (!update.IsNewerThan(DesktopVersion))
+            if (!update.IsNewerThan(UpdateRelease.CurrentVersion))
             {
                 UpdateStatus.Text = $"暂无可用更新。GitHub 最新正式版为 {tag}。";
                 return;

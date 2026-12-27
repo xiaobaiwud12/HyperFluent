@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     private async void PreviewDiagnostics(object sender, RoutedEventArgs args) => await Execute(async () =>
     {
         using var identity = WindowsIdentity.GetCurrent();
-        var report = new DiagnosticReport(DesktopVersion, InstalledApp, Environment.OSVersion.Version,
+        var report = new DiagnosticReport(UpdateRelease.CurrentVersion, InstalledApp, Environment.OSVersion.Version,
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ConfiguredMode, ManagerRuntime.Version,
             Directory.Exists(ManagerRuntime.Managed), ManagerRuntime.HasOfficialClient, manager.Listening, XiaomiModes.DetectHardwareModel());
         int index = 0;

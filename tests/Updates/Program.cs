@@ -55,8 +55,8 @@ JsonElement Manifest(string tag = "v2.1.0", string? digest = null) => JsonSerial
         { name = $"HyperFluent-2.1.0-win-x64.{suffix}", id = index + 10, size = bytes.Length, digest = digest ?? hash })
 });
 var newer = UpdateRelease.Parse(Manifest(), true);
-Require(newer.IsNewerThan(new Version(2, 0, 9, 0)) && !newer.IsNewerThan(new Version(2, 1, 0, 0)) &&
-    !newer.IsNewerThan(new Version(2, 1, 1, 0)), "upgrade only");
+Require(newer.IsNewerThan("2.0.9") && !newer.IsNewerThan("2.1.0") && !newer.IsNewerThan("2.1.1"), "upgrade only");
+Require(newer.IsNewerThan("2.1.0-rc.2") && !newer.IsNewerThan("2.1.1-rc.1"), "local RC can upgrade to its stable release");
 Require(newer.Notes == "notes" && newer.Asset?.Id == 10 && UpdateRelease.Parse(Manifest(), false).Asset?.Id == 11,
     "release notes and edition selection");
 await Reject<JsonException>(() => Task.FromResult(UpdateRelease.Parse(Manifest("v2.1.0-rc.1"), false)), "no preview in stable updater");

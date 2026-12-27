@@ -3,7 +3,7 @@ using HyperFluent.Desktop;
 var sensitive = new[] { @"C:\Users\private-user\secret", "private@example.test", "10.1.2.3",
     "fe80::a", "serial-xyz", "PRIVATE-PC", "clipboard.example", "TM2420\nprivate", "![a](https://bad.example)" };
 DiagnosticReport New(string? mode, string? model) =>
-    new(new Version(1, 2, 3), true, new Version(10, 0, 26100), false, mode,
+    new("1.2.3-rc.2", true, new Version(10, 0, 26100), false, mode,
         RuntimeProfile.Primary.Version, true, false, false, model);
 foreach (string secret in sensitive)
 {
@@ -29,7 +29,7 @@ foreach (string secret in sensitive)
     if (!launch.Message.Contains(secret)) throw new InvalidOperationException("Missing local failure detail");
     report.Error("账号", DiagnosticReport.Describe(launch));
     if (!report.Markdown().Contains("提取并验证小米账号组件 · 退出码 1")) throw new InvalidOperationException("Missing account stage");
-    foreach (var expected in new[] { RuntimeProfile.Primary.Version, "未配置或未知", "未识别小米机型", "未知版本", "未能完整检查" })
+    foreach (var expected in new[] { "1.2.3-rc.2", RuntimeProfile.Primary.Version, "未配置或未知", "未识别小米机型", "未知版本", "未能完整检查" })
         if (!report.Markdown().Contains(expected)) throw new InvalidDataException($"Missing {expected}");
     if (report.Markdown().Contains(secret))
         throw new InvalidDataException("Unsafe diagnostic output");
@@ -74,7 +74,7 @@ if (!DriverState.InstallationVerified("camera-drivers", "external-camera") ||
     DriverState.InstallationVerified("pad-drivers", "external-no-bus") ||
     DriverState.Unmanaged("installed") || DriverState.Unmanaged("partial") || DriverState.Unmanaged("changed"))
     throw new InvalidOperationException("Driver verification or removal guard");
-var coexist = new DiagnosticReport(new Version(1, 2, 3), true, new Version(10, 0, 26100), false, "与原版共存",
+var coexist = new DiagnosticReport("1.2.3", true, new Version(10, 0, 26100), false, "与原版共存",
     RuntimeProfile.Primary.Version, false, true, false, null).Markdown();
 if (!coexist.Contains("与原版共存 · 互联事件监听：由原版管家负责") || !coexist.Contains(" · 原版") || coexist.Contains("托管目录"))
     throw new InvalidDataException("Coexistence must not imply a managed installation or listener");
