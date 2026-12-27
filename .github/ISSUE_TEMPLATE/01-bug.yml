@@ -9,7 +9,9 @@ body:
     id: diagnostics
     attributes:
       label: 脱敏诊断（可选）
-      description: 在「设置 → 关于 → 预览诊断报告」核对后复制 Markdown 粘贴于此。不要上传完整日志或包含个人信息的截图。
+      description: |
+        在「设置 → 关于」导出诊断 ZIP，拖到这里即可。也可以预览后复制 Markdown。无法启动时请参阅[故障排查](https://github.com/xiaobaiwud12/HyperFluent/blob/main/docs/guide.md#启动与故障排查)。
+        附件拖入即上传，任何人可访问。如需核对，请先解压查看。不要上传应用安装包、原始日志或转储。
   - type: input
     id: environment
     attributes:

@@ -135,7 +135,11 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 - **「启用并登录」失败**：先看「组件 → 系统服务」中的 `MiService`。未安装账号组件时可选择与当前运行时同版的「已下载」或本地安装包，无需先重装管家。若显示「已有其他安装记录」或「已由其他程序登记」，重新下载不能解决登记冲突。请核对原版是否仍在，不要手动删除注册表、服务或账号目录。旧版的「退出码 1」不能单独判定原因。
 
-- **向项目反馈**：复现后在同一次运行中打开「设置 → 关于 → 预览诊断报告」，核对后点「复制 Markdown」。报告仅包含系统、版本、模式、服务/驱动归属、插件状态及最近失败阶段和错误码等字段，不包含原始日志，不自动上传。请在故障反馈中补充点击的按钮、哪一步失败和已遮挡个人信息的报错。登录二维码、账号、个人路径、设备名称、序列号、网络地址及剪贴板内容请勿公开。
+- **向项目反馈**：遇到问题后尽量不要重启应用。在「设置 → 关于」点「导出诊断 ZIP」。应用会在「下载」文件夹中选中 `HyperFluent-Diagnostics-*.zip`。将它拖入[故障反馈](https://github.com/xiaobaiwud12/HyperFluent/issues/new?template=01-bug.yml)或已有 Issue 的评论框，补充复现步骤。也可以点「预览诊断报告 → 复制 Markdown」粘贴文本。两种方式任选其一。
+
+- **应用无法启动**：双击应用目录中的 `Diagnostics\HyperFluent.Diagnostics.exe`（MSI 默认在 `C:\Program Files\HyperFluent\App` 下，解压版在解压目录下）。独立工具不依赖主程序随包的 .NET，会检查关键文件、MSI 登记版本以及 Windows 中与 HyperFluent 相关的安装和异常记录。报告保存在桌面，不会修复或卸载应用。若安装目录中的工具也缺失，可解压新版应用 ZIP，在解压后的应用目录打开 PowerShell，运行 `.\Diagnostics\HyperFluent.Diagnostics.exe --installed` 检查已安装版本。
+
+- **隐私**：导出只在本机生成脱敏摘要，不包含原始日志，不自动上传。如需核对，先解压查看唯一的 `diagnostics.md`。[GitHub 附件](https://docs.github.com/zh/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)拖入即上传，本仓库的附件公开可见。请勿附上应用发行 ZIP、日志目录、转储、登录二维码或含个人信息的截图。
 
 - 「设置 → 通用 → 启动与后台」分别管理 HyperFluent 登录启动、关闭后驻留与小米电脑管家开机自启动。展开时读取原版业务宿主，独立部署时可能启动该宿主，不切换主客户端。更换安装目录后，可点击「更新启动项」接替旧目录的标准登录命令；遇到同名非标准命令请自行核对。手动修改原版开关后，如需还原，请在卸载前切回。
 
