@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         foreach (var failure in padFailures.Values.ToArray()) DismissToast(failure);
     }
 
-    private void ReceiveContinuityNotice(DispatcherQueue queue, string method, JsonElement data)
+    private void ReceiveContinuityNotice(ListenerQueue queue, string method, JsonElement data)
     {
         void Dispatch(Action action) => queue.TryEnqueue(() =>
         {

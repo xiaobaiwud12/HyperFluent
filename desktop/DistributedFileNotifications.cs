@@ -1,4 +1,4 @@
-using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Controls;
 using System.Text.Json;
 
 namespace HyperFluent.Desktop;
@@ -19,17 +19,19 @@ public sealed partial class MainWindow
     private ToastCard? fileNotice;
     private ToastCard? trustNotice;
     private ToastCard? conflictNotice;
+    private readonly FileServiceSessions fileSessions = new();
     private bool FileAccessPending => fileRequest is { Type: 1, Closed: false } || trustRequest is { Type: VerifyPin, Closed: false };
 
     private void ClearFileNotices()
     {
+        fileSessions.Clear();
         fileRequest = trustRequest = null;
         DismissToast(fileNotice);
         DismissToast(trustNotice);
         DismissToast(conflictNotice);
     }
 
-    private void ReceiveFileNotice(DispatcherQueue queue, string method, JsonElement data)
+    private void ReceiveFileNotice(ListenerQueue queue, string method, JsonElement data)
     {
         var source = new DeviceEntry(data);
         int Number(string field) => int.TryParse(source.Find(field), out int value) ? value :
@@ -41,6 +43,11 @@ public sealed partial class MainWindow
 
         switch (method)
         {
+            case "server.openClose":
+                if (EventFlag(data, "subscribed")) return;
+                var change = FileServiceSessions.Read(data);
+                Dispatch(() => fileSessions.Update(change));
+                break;
             case "distFile.showToast":
                 int id = Number("id");
                 string title = source.Find("title") ?? string.Empty;
@@ -89,15 +96,57 @@ public sealed partial class MainWindow
         }
     }
 
+    private int noticeResponses;
+
+    private async void AnswerNotice(ToastCard toast, string command, object parameters, Func<bool> current,
+        Action complete, Action? recover = null, bool expired = false)
+    {
+        if (!current() || !toast.Enabled) return;
+        var response = new NoticeResponse(toast.Remaining, Environment.TickCount64);
+        toast.Enabled = toast.Close.IsEnabled = false;
+        if (toast.Option != null) toast.Option.IsEnabled = false;
+        toast.Remaining = 0;
+        noticeResponses++;
+        try
+        {
+            await manager.InvokeSessionAsync(command, parameters, current, response.BeforeWrite);
+            if (current()) complete();
+        }
+        catch (Exception error) when (IsOperationError(error))
+        {
+            if (!current()) return;
+            string message;
+            if (!expired && response.CanResume(Environment.TickCount64, out int remaining))
+            {
+                toast.Remaining = remaining;
+                toast.Enabled = toast.Close.IsEnabled = true;
+                if (toast.Option != null) toast.Option.IsEnabled = true;
+                message = "应答未发送，可重新选择。";
+            }
+            else
+            {
+                complete();
+                recover?.Invoke();
+                message = expired ? "请求已过期，请重新发起。" : "应答结果未确认，请核对对端状态。";
+            }
+            Show(message + error.Message, InfoBarSeverity.Warning);
+            if (!AppWindow.IsVisible) ShowToast(null, "warning", message, error.Message, 8, null);
+        }
+        finally
+        {
+            noticeResponses--;
+        }
+    }
+
     private void ShowFileRequest(FileRequest request, string icon, string title, string content)
     {
         bool Current() => !quitting && manager.Listening && fileRequest == request;
         void Respond(FileResponse response)
         {
-            if (!Current() || request.Closed) return;
-            DismissToast(fileNotice);
-            RunNoticeAction("跨设备文件响应失败", Current, () => manager.InvokeSessionAsync(
-                "distributedFile.distFile.toastResponse", new { id = request.Type, @event = (int)response, deviceId = request.Device }, Current));
+            if (!Current() || request.Closed || fileNotice is not { } toast) return;
+            AnswerNotice(toast, "distributedFile.distFile.toastResponse",
+                new { id = request.Type, @event = (int)response, deviceId = request.Device },
+                Current, () => DismissToast(toast), expired: response == FileResponse.Timeout);
         }
 
         bool confirm = request.Type == 1;
@@ -139,11 +188,9 @@ public sealed partial class MainWindow
         bool Current() => !quitting && manager.Listening && trustRequest == request;
         void Verify(bool start)
         {
-            if (!Current() || request.Closed) return;
-            DismissToast(trustNotice);
+            if (!Current() || request.Closed || trustNotice is not { } toast) return;
             string command = start ? "startAccessAuthentication" : "cancelAuthentication";
-            RunNoticeAction(start ? "启动跨设备身份认证失败" : "取消跨设备身份认证失败", Current,
-                () => manager.InvokeSessionAsync("distributedFile.miTrust." + command, new { }, Current));
+            AnswerNotice(toast, "distributedFile.miTrust." + command, new { }, Current, () => DismissToast(toast));
         }
 
         if (request.Type == VerifyPin)

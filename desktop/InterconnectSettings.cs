@@ -23,6 +23,8 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("请先结束通话，再关闭相关功能。");
         if (FileAccessPending && feature is "remoteFileManagement" or "connection")
             throw new InvalidOperationException("请先处理跨设备文件访问请求，再关闭相关功能。");
+        if (fileSessions.Count != 0 && feature is "remoteFileManagement" or "connection")
+            throw new InvalidOperationException("请先在手机或平板上结束对这台电脑的文件访问。");
         if (padDrag != null && feature is "padShare" or "padMirrorClone" or "padMirrorExtend" or "connection")
             throw new InvalidOperationException("请先结束平板拖拽传输，再关闭相关功能。");
         if (touchPrompt != null && feature is "nfcShareOpenDesktop" or "connection")
@@ -105,6 +107,7 @@ public sealed partial class MainWindow
         changed?.Invoke(initial);
         return SwitchRow(title, detail, initial, async requested =>
         {
+            if (!requested && write == "appSetting.setRemoteFileManagement") CheckModuleDisable("remoteFileManagement");
             await manager.InvokeAsync(write, new Dictionary<string, bool> { [field] = requested ^ inverted });
             bool actual = await Read();
             changed?.Invoke(actual);
@@ -317,6 +320,22 @@ public sealed partial class MainWindow
                     "appSetting.getShowNotification", "appSetting.setShowNotification", "show");
                 await AddToggle(options, page, "文件服务", "允许手机和平板管理这台电脑上的文件。",
                     "appSetting.getRemoteFileManagement", "appSetting.setRemoteFileManagement", "enabled");
+                var activity = new TextBlock();
+                void UpdateActivity()
+                {
+                    activity.Visibility = fileSessions.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    activity.Text = $"文件服务已连接 {fileSessions.Count} 台设备";
+                }
+                activity.Loaded += (_, _) =>
+                {
+                    fileSessions.Changed += UpdateActivity;
+                    UpdateActivity();
+                };
+                activity.Unloaded += (_, _) => fileSessions.Changed -= UpdateActivity;
+                options.Children.Add(activity);
+                var refreshFiles = Compact.Tool("\uE72C", "刷新手机文件访问状态");
+                options.Children.Add(Row("访问手机文件", manager.FileClientStatus(), refreshFiles, out var clientStatus, "remoteFileManagement"));
+                refreshFiles.Click += (_, _) => clientStatus.Text = manager.FileClientStatus();
                 if (rows == SettingRows && modules.TryGetValue("netCollab", out var network))
                 {
                     Section("热点共享");

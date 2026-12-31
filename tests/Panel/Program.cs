@@ -19,15 +19,121 @@ internal static class Program
             return 37;
         }
         await HostStartupChecks();
+        ListenerChecks();
+        ResponseChecks();
+        FileSessionChecks();
         ComputerDetailsChecks();
         PlacementChecks();
         PadConnectionChecks();
         DeviceSessionChecks();
         PadEventChecks();
+        PadReadChecks();
+        CameraChecks();
         await PadReplyChecks();
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void ListenerChecks()
+    {
+        var pending = new Queue<Action>();
+        var first = new ListenerQueue(pending.Enqueue);
+        var second = new ListenerQueue(pending.Enqueue);
+        int applied = 0;
+        first.Receive(() => first.TryEnqueue(() => applied = 1));
+        first.Close();
+        first.Receive(() => throw new Exception("retired listener parsed a new request"));
+        second.Receive(() => second.TryEnqueue(() => applied = 2));
+        pending.Dequeue()();
+        Check("queued event from retired listener ignored", applied == 0);
+        pending.Dequeue()();
+        Check("new listener still delivers events", applied == 2);
+    }
+
+    private static void PadReadChecks()
+    {
+        var state = new CollaborationState();
+        const string pad = "pad";
+        object Begin() => state.BeginCastRead(pad)!;
+        bool Apply(int mode) => state.ApplyCastMode(pad, mode, Begin());
+        Check("live mirror read", Apply(0) && state.Screens[pad] == "屏幕镜像");
+        Check("live extend read", Apply(1) && state.Screens[pad] == "屏幕扩展");
+        object stale = Begin();
+        Check("deduplicate concurrent read", state.BeginCastRead(pad) == null);
+        state.InvalidateCast(pad);
+        object latest = Begin();
+        state.EndCastRead(pad, stale);
+        Check("newer cast wins", !state.ApplyCastMode(pad, 2, stale) && state.ReadingCast(pad, latest));
+        state.EndCastRead(pad, latest);
+        Check("failed read retains screen", state.Screens[pad] == "屏幕扩展");
+        state.SharedMouse.Add(pad);
+        Check("OneMonitor leaves mouse alone", Apply(2) && !state.Screens.ContainsKey(pad) && state.SharedMouse.Contains(pad));
+        state.Screens[pad] = "妙享桌面";
+        Check("OneMonitor leaves desktop alone", !Apply(2) && state.Screens[pad] == "妙享桌面");
+        state.Clear();
+        Check("previous listener cannot restore an old screen", !state.ApplyCastMode(pad, 1, latest));
+        Check("invalid pad reply remains unknown", !CollaborationState.TryParsePadMode(JsonSerializer.SerializeToElement(new { mode = 3 }), out _) &&
+            !CollaborationState.TryParsePadMode(JsonSerializer.SerializeToElement(new { }), out _));
+    }
+
+    private static void CameraChecks()
+    {
+        var front = new CameraSource("phone_front", "Phone", "front");
+        var back = new CameraSource("phone_back", "Phone", "back");
+        var other = new CameraSource("other_front", "Phone", "front");
+        Check("front and back belong to one phone", front.MatchesError(7, "Phone", [front, back]));
+        Check("duplicate name is ambiguous", !front.MatchesError(7, "Phone", [front, other]));
+        Check("other source cannot end selection", !front.MatchesError(7, "TV", [front]));
+        Check("anonymous remote failure", !front.MatchesError(7, null, [front]));
+        Check("local initialization failure", front.MatchesError(2, null, [front]));
+    }
+
+    private static void FileSessionChecks()
+    {
+        const string local = @"C:\Runtime\MiSmartShare\distfile.exe";
+        const string external = @"C:\External\MiSmartShare\distfile.exe";
+        Check("file client ignores another installation", FileClient.Inspect(local, [external]) == FileClientState.Released);
+        Check("file client detects current runtime among other copies",
+            FileClient.Inspect(local, [external, local.ToUpperInvariant()]) == FileClientState.Running);
+        Check("unreadable file client path cannot prove release", FileClient.Inspect(local, [null]) == FileClientState.Unknown);
+        Check("file client exited", FileClient.Inspect(local, []) == FileClientState.Released);
+        var sessions = new FileServiceSessions();
+        int changes = 0;
+        sessions.Changed += () => changes++;
+        static (string, bool) Read(object data) => FileServiceSessions.Read(JsonSerializer.SerializeToElement(data));
+        var phone = Read(new { deviceId = "phone", open = true });
+        sessions.Update(phone);
+        sessions.Update(phone);
+        sessions.Update(Read(new { deviceId = "pad", open = true }));
+        Check("file service deduplicates opens per device", sessions.Count == 2 && changes == 2);
+        sessions.Update(Read(new { deviceId = "phone", open = false }));
+        sessions.Update(Read(new { deviceId = "other", open = false }));
+        Check("closing phone preserves tablet", sessions.Count == 1 && changes == 3);
+        sessions.Update(Read(new { deviceId = "pad" }));
+        Check("missing open follows server default", sessions.Count == 0);
+        var pending = new Queue<Action>();
+        var listener = new ListenerQueue(pending.Enqueue);
+        sessions.Update(phone);
+        listener.TryEnqueue(() => sessions.Update(phone));
+        listener.Close();
+        sessions.Clear();
+        pending.Dequeue()();
+        Check("retired listener cannot reopen file service", sessions.Count == 0 && changes == 6);
+    }
+
+    private static void ResponseChecks()
+    {
+        var file = new NoticeResponse(30, 1000);
+        Check("unsent file reply retains original deadline", file.CanResume(22000, out int left) && left == 9);
+        Check("expired file reply cannot be retried", !file.CanResume(31000, out _));
+        var trust = new NoticeResponse(60, 0);
+        trust.BeforeWrite();
+        Check("lost authentication reply cannot repeat", !trust.CanResume(10, out _));
+        var hotspot = new NoticeResponse(0, 0);
+        Check("unsent hotspot reply has no local timer", hotspot.CanResume(31000, out left) && left == 0);
+        hotspot.BeforeWrite();
+        Check("lost hotspot reply must query pending", !hotspot.CanResume(31001, out _));
     }
 
     private static void ComputerDetailsChecks()

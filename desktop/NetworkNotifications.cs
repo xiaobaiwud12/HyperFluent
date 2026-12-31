@@ -71,8 +71,8 @@ public sealed partial class MainWindow
 
         void Answer(bool connect)
         {
-            if (hotspotRequest != request) return;
-            ClearHotspotRequest();
+            bool Current() => manager.Listening && !quitting && hotspotRequest == request;
+            if (!Current() || request.Prompt == null) return;
             var parameters = new Dictionary<string, object> { ["devId"] = request.Device };
             if (request.RequestId > 0) parameters["requestId"] = request.RequestId;
             if (connect)
@@ -80,12 +80,13 @@ public sealed partial class MainWindow
                 parameters["mode"] = 2;
                 parameters["phoneAutoConn"] = !phone ? 0 : automatic!.IsChecked == true ? 1 : 2;
             }
-            SendHotspotResponse(connect ? "connectWithMode" : "setLastNetCollabTime", parameters);
+            AnswerNotice(request.Prompt, connect ? "netcollab.connectWithMode" : "netcollab.setLastNetCollabTime",
+                parameters, Current, ClearHotspotRequest, RestoreHotspotRequest);
         }
 
         request.Prompt = BuildToast(null, phone ? "phone" : "wifi", phone ? "连接手机热点" : "连接汽车热点",
             HotspotQuestion(request.Name, phone), null, null, automatic, ("确认", () => Answer(true)), ("取消", () => Answer(false)));
-        request.Prompt.Dismissed = () => Answer(false);
+        request.Prompt.CloseRequested = () => Answer(false);
     }
 
     private static string HotspotQuestion(string name, bool phone) => phone
@@ -96,8 +97,12 @@ public sealed partial class MainWindow
     {
         long revision = hotspotRevision;
         bool Current() => manager.Listening && !quitting && revision == hotspotRevision;
-        RunNoticeAction("热点请求处理失败", Current,
-            () => manager.InvokeSessionAsync("netcollab." + command, parameters, Current));
+        RunNoticeAction("热点请求处理失败", Current, async () =>
+        {
+            noticeResponses++;
+            try { await manager.InvokeSessionAsync("netcollab." + command, parameters, Current); }
+            finally { noticeResponses--; }
+        });
     }
 
     private void ReceiveNetworkNotice(string method, JsonElement data)
@@ -109,7 +114,10 @@ public sealed partial class MainWindow
                 StartHotspotRequest(data, false);
                 break;
             case "smartshare.netcollab.event.terminateConnect":
-                bool visible = hotspotRequest?.Prompt is { } prompt && toasts.Take(MaxVisibleToasts).Contains(prompt);
+                if (source.Find("devId") is { } device && hotspotRequest?.Device != device) return;
+                if (long.TryParse(source.Find("requestId"), out long number) && number > 0 &&
+                    hotspotRequest is { RequestId: > 0 } current && current.RequestId != number) return;
+                bool visible = hotspotRequest?.Prompt is { Enabled: true } prompt && toasts.Take(MaxVisibleToasts).Contains(prompt);
                 ClearHotspotRequest();
                 if (visible && data.TryGetProperty("setTime", out var setTime) && setTime.ValueKind == JsonValueKind.True)
                     SendHotspotResponse("setLastNetCollabTime", new { });
@@ -136,7 +144,8 @@ public sealed partial class MainWindow
                 break;
             case "smartshare.netcollab.event.status":
                 string? state = source.Find("status");
-                if (state == "6" || state is "5" or "8" && hotspotRequest?.Device == source.Find("devId"))
+                if (state is "5" or "6" or "8" && (source.Find("devId") == hotspotRequest?.Device ||
+                    state == "6" && source.Find("devId") == null))
                     ClearHotspotRequest();
                 UpdateCollaboration(method, data);
                 break;

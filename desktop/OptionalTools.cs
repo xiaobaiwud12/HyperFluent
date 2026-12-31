@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         private CancellationTokenSource? watching;
         private Task operation = Task.CompletedTask;
         internal bool Downloading => watching != null;
+        private bool Closing => owner.closingTools || owner.quitting;
 
         internal OptionalTool(MainWindow owner, string key, string title, string icon)
         {
@@ -79,13 +80,14 @@ public sealed partial class MainWindow
 
         private async Task RunAsync(bool clicked)
         {
-            if (busy || owner.closingTools) return;
+            if (busy || Closing) return;
             busy = true;
             action.IsEnabled = false;
             try
             {
                 var current = await ReadAsync();
-                if (!clicked || current != state || owner.closingTools)
+                if (Closing) return;
+                if (!clicked || current != state)
                 {
                     Display(current);
                     return;
@@ -103,19 +105,20 @@ public sealed partial class MainWindow
                         bool download = current == State.NotInstalled;
                         string verb = download ? "下载并安装" : "安装";
                         if (!await owner.Confirm(verb + title, $"将通过小米电脑管家{verb}「{title}」，可能需要管理员权限。",
-                            verb, owner.Root.XamlRoot)) return;
+                            verb, owner.Root.XamlRoot) || Closing) return;
                         var latest = await ReadAsync();
-                        if (latest != current || owner.closingTools)
+                        if (Closing) return;
+                        if (latest != current)
                         {
                             Display(latest);
                             return;
                         }
                         if (download && !await DownloadAsync())
                         {
-                            if (!owner.closingTools) await CancelAsync();
+                            if (!Closing) await CancelAsync();
                             return;
                         }
-                        await InstallAsync();
+                        if (!Closing) await InstallAsync();
                         break;
                     default:
                         Display(current);
@@ -124,12 +127,12 @@ public sealed partial class MainWindow
             }
             catch (Exception error) when (IsToolError(error))
             {
-                if (!owner.closingTools) Failed(error);
+                if (!Closing) Failed(error);
             }
             finally
             {
                 busy = false;
-                action.IsEnabled = true;
+                if (!Closing) action.IsEnabled = true;
             }
         }
 
@@ -149,13 +152,16 @@ public sealed partial class MainWindow
         private async Task OpenAsync()
         {
             var data = await owner.manager.BusinessAsync("open_" + key, new { });
+            if (Closing) return;
             int result = data.GetProperty("state").GetInt32();
             if (result == (Replacement ? 0 : 1))
             {
                 Display(State.Installed);
                 return;
             }
-            Display(await ReadAsync());
+            var current = await ReadAsync();
+            if (Closing) return;
+            Display(current);
             description.Text = (Replacement, result) switch
             {
                 (false, -1) or (true, 1) => "未找到已安装的应用。",
@@ -174,7 +180,7 @@ public sealed partial class MainWindow
             SetAction(Replacement ? "取消下载" : "下载中", Replacement);
             var progress = new Progress<int>(value =>
             {
-                if (watching == source && !source.IsCancellationRequested) description.Text = $"正在下载 {value}%";
+                if (!Closing && watching == source && !source.IsCancellationRequested) description.Text = $"正在下载 {value}%";
             });
             try
             {
@@ -200,8 +206,11 @@ public sealed partial class MainWindow
 
         private async Task CancelAsync()
         {
-            await owner.manager.BusinessReplyAsync("cancel_download_replacement_assistant", new { });
-            Display(await ReadAsync());
+            await owner.manager.BusinessReplyAsync("cancel_download_" + key, new { });
+            if (Closing) return;
+            var current = await ReadAsync();
+            if (Closing) return;
+            Display(current);
         }
 
         private async Task InstallAsync()
@@ -218,12 +227,15 @@ public sealed partial class MainWindow
             {
                 failure = error is OperationCanceledException or TimeoutException ? "等待安装响应超时。" : error.Message;
             }
+            if (Closing) return;
             var current = await ReadAsync();
-            for (int retry = 0; !Replacement && retry < 4 && current == State.Installing; retry++)
+            for (int retry = 0; !Closing && !Replacement && retry < 4 && current == State.Installing; retry++)
             {
                 await Task.Delay(1000);
+                if (Closing) return;
                 current = await ReadAsync();
             }
+            if (Closing) return;
             Display(current);
             if (current is State.NotInstalled or State.Downloaded)
                 description.Text = failure ?? "安装未完成，请重试。";

@@ -39,7 +39,11 @@ internal sealed class ManagerRuntime
     private readonly SemaphoreSlim clipboardRequests = new(1, 1);
     internal bool ClipboardBusy => clipboardRequests.CurrentCount == 0;
     private ShareEvents? events;
-    internal event Action<JsonElement>? Received;
+    private ListenerQueue? listenerQueue;
+    internal string? ListenerId => events?.Endpoint;
+    internal Action<Action> PostEvent { private get; set; } = null!;
+    internal event Action<ListenerQueue, JsonElement>? Received;
+    internal event Action? ListeningStopped;
     internal event Action? ListeningStarted;
     internal event Action<string>? EventError;
     internal event Action<int, bool>? HostExited;
@@ -188,6 +192,7 @@ internal sealed class ManagerRuntime
         await ConnectAsync();
         if (!ManagedRuntime || Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出小米电脑管家、互联宿主和剪贴板，再重新卸载。");
+        CheckFileClientReleased();
     }
 
     internal async Task<bool> RemoveManagedAsync(string package)
@@ -243,6 +248,39 @@ internal sealed class ManagerRuntime
                 throw new InvalidOperationException("请先在「组件」中检查并移除托管的摄像头、投屏和键鼠驱动。");
         if (Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiHost") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出管家、独立互联和业务宿主。");
+        CheckFileClientReleased();
+    }
+
+    internal string FileClientStatus()
+    {
+        if (!Ready) return "互联运行时尚未就绪。";
+        if (!File.Exists(Executable(FileClient.Name))) return "缺少文件访问组件 distfile.exe。";
+        if (!File.Exists(Path.Combine(DirectoryPath, @"MiSmartShare\dokan2.dll"))) return "缺少挂载组件 dokan2.dll。";
+        return FileClientProcess() switch
+        {
+            FileClientState.Running => "原厂文件访问进程正在运行。",
+            FileClientState.Released => "当前运行时的文件访问进程未运行。",
+            _ => "无法核对文件访问进程的路径。"
+        };
+    }
+
+    private FileClientState FileClientProcess()
+    {
+        var paths = new List<string?>();
+        foreach (var process in Process.GetProcessesByName(Path.GetFileName(FileClient.Name)))
+        {
+            using (process) paths.Add(ProcessPath(process.Id));
+        }
+        return FileClient.Inspect(Executable(FileClient.Name), paths);
+    }
+
+    private void CheckFileClientReleased()
+    {
+        var state = FileClientProcess();
+        if (state == FileClientState.Unknown)
+            throw new InvalidOperationException("无法核对 distfile.exe 的路径，请确认跨设备文件访问已结束后再试。");
+        if (state == FileClientState.Running)
+            throw new InvalidOperationException("请结束跨设备文件访问，等待托管的 distfile.exe 退出后再试。");
     }
 
     internal static async Task<string> DirectStatusAsync() =>
@@ -634,7 +672,10 @@ internal sealed class ManagerRuntime
         {
             int hostId = ownedHost!.Id;
             bool Verify(int id) => id == hostId && string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase);
-            var listener = new ShareEvents(Verify, method => Received?.Invoke(method), error => EventError?.Invoke(error));
+            var callbacks = new ListenerQueue(PostEvent);
+            var listener = new ShareEvents(Verify,
+                message => callbacks.Receive(() => Received?.Invoke(callbacks, message)),
+                error => callbacks.Receive(() => EventError?.Invoke(error)));
             try
             {
                 CheckResult("callback.register", await SmartShare.InvokeAsync("smartshare.callback.register", new
@@ -653,12 +694,17 @@ internal sealed class ManagerRuntime
                         "smartshare.power.event.powerSaveModeChanged", "smartshare.hwRadio.event.*" }
                 }, Verify));
                 events = listener;
+                listenerQueue = callbacks;
                 await InitializeTelephoneAsync();
                 if (events == listener) ListeningStarted?.Invoke();
             }
             finally
             {
-                if (events == null) listener.Dispose();
+                if (events != listener)
+                {
+                    callbacks.Close();
+                    listener.Dispose();
+                }
             }
         }
     }
@@ -702,6 +748,8 @@ internal sealed class ManagerRuntime
 
     internal void CloseEvents()
     {
+        listenerQueue?.Close();
+        listenerQueue = null;
         if (Listening && TelephoneReady)
         {
             try { Task.Run(UninitializeTelephoneAsync).WaitAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult(); }
@@ -712,8 +760,12 @@ internal sealed class ManagerRuntime
             }
         }
         TelephoneSession = Task.FromResult(false);
-        events?.Dispose();
-        events = null;
+        if (events != null)
+        {
+            events.Dispose();
+            events = null;
+            ListeningStopped?.Invoke();
+        }
     }
 
     internal async Task StopShareAsync()
@@ -758,13 +810,20 @@ internal sealed class ManagerRuntime
         return true;
     }
 
-    internal async Task<JsonElement> InvokeSessionAsync(string command, object parameters, Func<bool> current)
+    internal async Task<JsonElement> InvokeSessionAsync(string command, object parameters, Func<bool> current,
+        Action? beforeWrite = null)
     {
         if (!Listening) throw new InvalidOperationException("独立互联已停止。");
         var host = ownedHost!;
-        var result = await SmartShare.InvokeAsync("smartshare." + command, parameters,
-            id => Listening && host == ownedHost && id == host.Id && current()
-                && string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase));
+        var listener = events;
+        bool Verify(int id)
+        {
+            if (!Listening || listener != events || host != ownedHost || id != host.Id || !current() ||
+                !string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase)) return false;
+            beforeWrite?.Invoke();
+            return true;
+        }
+        var result = await SmartShare.InvokeAsync("smartshare." + command, parameters, Verify);
         return CheckResult(command, result);
     }
 
