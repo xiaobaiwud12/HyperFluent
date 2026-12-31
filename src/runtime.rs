@@ -151,7 +151,7 @@ pub(crate) fn device_task(profile: Profile, root: &Path, apply: bool) -> Result<
     Ok(())
 }
 
-fn client_records(
+pub(crate) fn client_records(
     profile: Profile,
     root: &Path,
     action: &str,

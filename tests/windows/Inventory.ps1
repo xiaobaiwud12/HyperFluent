@@ -572,6 +572,36 @@ function Write-NetFilterEvidence($Inventory, [string]$Stage) {
         $same = (Get-FileHash -LiteralPath $system).Hash -ceq [IO.File]::ReadAllText($reference)
     }
     Write-Stage "lifecycle $Stage netfilter2 baseline=[$([IO.File]::ReadAllText($state))] binding=$binding file=$present packageMatch=$same"
+    if ($scenario -eq 'device' -and $runtime -eq '6.0.2.47' -and
+        $Stage -in 'baseline','device-before-account','after-uninstall','after-uninstall-restart') {
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2'
+        $current = [ordered]@{
+            registered = $registered
+            key = Test-Path -LiteralPath $key
+            image = if ($registered) { $image } else { '' }
+            driver = @($Inventory.KernelServices | Where-Object Name -eq 'netfilter2' | Select-Object State,StartMode)
+            file = if ($present) { (Get-FileHash -LiteralPath $system).Hash } else { '' }
+            packages = @($Inventory.Packages | Where-Object Inf -eq 'netfilter2.inf' | ForEach-Object Identity)
+        }
+        $before = "$lab\netfilter2-device.json"
+        $claim = Test-Path -LiteralPath "$managed\.hf-netfilter2.json" -PathType Leaf
+        Write-Stage "device netfilter2 $Stage key=$($current.key) claim=$claim packages=$($current.packages.Count)"
+        if ($Stage -eq 'baseline') {
+            [IO.File]::WriteAllText($before, ($current | ConvertTo-Json -Compress))
+            return
+        }
+        $saved = [IO.File]::ReadAllText($before)
+        $old = $saved | ConvertFrom-Json
+        if ($old.registered -or $old.key -or $old.file -or $old.packages.Count) {
+            Require (!$claim -and $saved -ceq ($current | ConvertTo-Json -Compress)) 'pre-existing netfilter2 preserved'
+        } elseif ($Stage -eq 'device-before-account') {
+            Require ($claim -and $current.key -and $current.driver.State -eq 'Running' -and
+                $binding -eq 'system' -and $same -eq $true) 'owned device netfilter2 running'
+        } else {
+            Require (!$registered -and !$current.key -and !$claim -and !$current.packages.Count -and
+                $present -and $same -eq $true) 'netfilter2 unregistered and system image retained'
+        }
+    }
     if ($scenario -eq 'oem-netfilter') {
         $key = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2'
         $plugin = Test-Path -LiteralPath "$official\Plugins\PluginNetProtect.dll" -PathType Leaf

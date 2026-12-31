@@ -13,6 +13,7 @@ use windows_sys::Win32::System::Services::*;
 
 mod handoff;
 pub mod lan;
+pub(crate) mod netfilter;
 
 const MICONT: (&str, &str) = ("micont_service", r"MiSmartShare\micont_service.exe");
 const HANDOFF: (&str, &str) = ("handoff_service", r"MiSmartShare\handoff\handoff_svc.exe");

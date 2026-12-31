@@ -714,7 +714,12 @@ pub fn uninstall(
     let mut matched = Vec::new();
     let mut kept = Vec::new();
     let mut folders = Vec::new();
+    let mut netfilter = None;
     let result = deploy(profile, input, installer, &reference).and_then(|()| {
+        if full && device_owned {
+            netfilter =
+                crate::services::netfilter::Removal::prepare(profile, &root, &reference, renamed)?;
+        }
         let services = root.join("MiService");
         if services.is_dir() {
             let device = services.join("MiDeviceService").is_dir();
@@ -801,6 +806,11 @@ pub fn uninstall(
             // The task still targets the original path even after a partial cleanup renamed it.
             crate::runtime::device_task(profile, &original, true)
                 .context("无法核对或移除托管设备服务的 XiaomiPCHostTask 登录任务")?;
+        }
+        if let Some(filter) = netfilter {
+            pending |= filter.apply(profile, &root)?;
+            kept.retain(|path| path != Path::new(crate::services::netfilter::RECORD));
+            matched.push(PathBuf::from(crate::services::netfilter::RECORD));
         }
         let working = if renamed {
             &retained
