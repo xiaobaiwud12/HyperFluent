@@ -157,6 +157,7 @@ try
     DiagnosticHistoryTests.SystemEvents();
     string operations = DiagnosticHistoryTests.Operations(directory.FullName, privateText);
     string packages = DiagnosticHistoryTests.Drivers(directory, privateText);
+    DiagnosticHistoryTests.CastBindings();
     File.WriteAllText(Path.Combine(directory.FullName, "diagnostics.md"), sensitive[0]);
     string markdown = string.Join("\n", known.Markdown(), missing, operations, packages, string.Join("\n", events), ManagerLogs());
     string path = DiagnosticSnapshot.Export(directory.FullName, markdown);

@@ -1,6 +1,6 @@
 use crate::{adapter::Profile, installer, runtime, stage, trust};
 use anyhow::{Context, Result, ensure};
-use std::{fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 pub fn unmanaged(state: &str) -> bool {
     matches!(
@@ -129,6 +129,111 @@ pub fn install_from(
     stage::finish_staging(&staging, result)
 }
 
+pub fn diagnose(profile: Profile) -> Result<String> {
+    let output = run(profile, "cast-drivers", "diagnose", None)?;
+    validate_cast_diagnostic(&output)
+}
+
+fn validate_cast_diagnostic(output: &str) -> Result<String> {
+    let lines: Vec<&str> = output.lines().collect();
+    ensure!(lines.first() == Some(&"schema=1"), "驱动诊断格式无效");
+    let mut fields = BTreeMap::new();
+    for line in lines.iter().skip(1) {
+        let (key, value) = line.split_once('=').context("驱动诊断格式无效")?;
+        ensure!(fields.insert(key, value).is_none(), "驱动诊断格式无效");
+    }
+    let keys = [
+        "display.state",
+        "display.parent",
+        "display.inf",
+        "display.repository",
+        "display.service",
+        "display.problem",
+        "display.protected",
+        "audio.state",
+        "audio.parent",
+        "audio.inf",
+        "audio.repository",
+        "audio.service",
+        "audio.problem",
+        "audio.protected",
+    ];
+    ensure!(
+        fields.len() == keys.len() && keys.iter().all(|key| fields.contains_key(key)),
+        "驱动诊断格式无效"
+    );
+    let states = ["not-enumerated", "in-use", "external", "error", "unknown"];
+    let parents = ["managed", "external", "other", "none", "unknown", "mixed"];
+    let infs = [
+        "managed", "external", "mismatch", "none", "unknown", "mixed",
+    ];
+    let repositories = ["managed", "external", "mismatch", "none", "unknown"];
+    let display_services = [
+        "VirtualDisplayDriver",
+        "WUDFRd",
+        "other",
+        "none",
+        "unknown",
+        "mixed",
+    ];
+    let audio_services = ["VirtualAudio", "other", "none", "unknown", "mixed"];
+    let protected = ["yes", "no", "unknown"];
+    for (prefix, allowed_services) in [
+        ("display", &display_services[..]),
+        ("audio", &audio_services[..]),
+    ] {
+        let state = field(&fields, &format!("{prefix}.state"))?;
+        let parent = field(&fields, &format!("{prefix}.parent"))?;
+        let inf = field(&fields, &format!("{prefix}.inf"))?;
+        let repository = field(&fields, &format!("{prefix}.repository"))?;
+        let service = field(&fields, &format!("{prefix}.service"))?;
+        let problem = field(&fields, &format!("{prefix}.problem"))?;
+        let guard = field(&fields, &format!("{prefix}.protected"))?;
+        ensure!(states.contains(&state), "驱动诊断格式无效");
+        ensure!(parents.contains(&parent), "驱动诊断格式无效");
+        ensure!(infs.contains(&inf), "驱动诊断格式无效");
+        ensure!(repositories.contains(&repository), "驱动诊断格式无效");
+        ensure!(allowed_services.contains(&service), "驱动诊断格式无效");
+        ensure!(valid_problem(problem), "驱动诊断格式无效");
+        ensure!(protected.contains(&guard), "驱动诊断格式无效");
+        match state {
+            "not-enumerated" => ensure!(
+                guard == "no"
+                    && parent == "none"
+                    && inf == "none"
+                    && service == "none"
+                    && problem == "none",
+                "驱动诊断格式无效"
+            ),
+            "in-use" | "external" | "error" => ensure!(guard == "yes", "驱动诊断格式无效"),
+            "unknown" => ensure!(guard == "yes" || guard == "unknown", "驱动诊断格式无效"),
+            _ => {}
+        }
+    }
+    let mut canonical = String::from("schema=1\n");
+    for key in keys {
+        canonical.push_str(key);
+        canonical.push('=');
+        canonical.push_str(fields[key]);
+        canonical.push('\n');
+    }
+    Ok(canonical)
+}
+
+fn field<'a>(fields: &BTreeMap<&str, &'a str>, key: &str) -> Result<&'a str> {
+    fields.get(key).copied().context("驱动诊断格式无效")
+}
+
+fn valid_problem(value: &str) -> bool {
+    if matches!(value, "none" | "unknown" | "mixed") {
+        return true;
+    }
+    match value.parse::<u32>() {
+        Ok(code) => code.to_string() == value,
+        Err(_) => false,
+    }
+}
+
 pub fn run(profile: Profile, group: &str, action: &str, source: Option<&Path>) -> Result<String> {
     let system = stage::system_directory()?;
     let mut command = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
@@ -158,4 +263,49 @@ pub fn run(profile: Profile, group: &str, action: &str, source: Option<&Path>) -
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_cast_diagnostic;
+
+    const VALID: &str = "schema=1
+display.state=in-use
+display.parent=managed
+display.inf=managed
+display.repository=managed
+display.service=WUDFRd
+display.problem=0
+display.protected=yes
+audio.state=not-enumerated
+audio.parent=none
+audio.inf=none
+audio.repository=external
+audio.service=none
+audio.problem=none
+audio.protected=no
+";
+
+    #[test]
+    fn accepts_expected_bindings() {
+        assert_eq!(validate_cast_diagnostic(VALID).unwrap(), VALID);
+    }
+
+    #[test]
+    fn rejects_untrusted_or_inconsistent_bindings() {
+        let invalid = [
+            VALID.replace("display.parent=managed", "display.parent=private-device"),
+            VALID.replace("audio.service=none", "audio.service=WUDFRd"),
+            VALID.replace("display.problem=0", "display.problem=021"),
+            VALID.replace("display.problem=0", "display.problem=4294967296"),
+            VALID.replace("display.protected=yes", "display.protected=no"),
+            VALID.replace(
+                "audio.repository=external",
+                "audio.repository=external\naudio.extra=1",
+            ),
+        ];
+        for output in invalid {
+            assert!(validate_cast_diagnostic(&output).is_err());
+        }
+    }
 }

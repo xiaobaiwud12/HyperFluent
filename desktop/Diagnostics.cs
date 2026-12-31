@@ -43,7 +43,7 @@ public sealed partial class MainWindow
             }
             report.Driver(driver.Group, state);
         }
-        string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory));
+        string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory, ManagerRuntime.Version));
         return report.Markdown() + "\n" + snapshot;
     }
 

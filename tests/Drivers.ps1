@@ -28,7 +28,7 @@ $configEnd = Get-StatementIndex '^\$pnp = Join-Path'
 $configText = (@($statements[$configStart..$configEnd]) | ForEach-Object { $_.Extent.Text }) -join "`n"
 
 $requiredFunctions = @('Get-PadPackages', 'Get-PadDevices', 'Get-PadState', 'Get-PadBinding', 'Get-PadIdentity',
-    'Get-PadSelection', 'Test-PadSource', 'Invoke-PadTool')
+    'Get-PadSelection', 'Test-PadSource', 'Get-PadCastDiagnostic', 'Invoke-PadTool')
 $functionTexts = foreach ($functionName in $requiredFunctions) {
     $matches = @($statements |
         Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $functionName })
@@ -39,12 +39,14 @@ $functionTexts = foreach ($functionName in $requiredFunctions) {
 }
 
 $installIndex = Get-StatementIndex '^if \(\$action -eq ''install''\)'
+$diagnoseIndex = Get-StatementIndex '^if \(\$action -eq ''diagnose''\)'
 $removeIndex = Get-StatementIndex '^if \(\$action -ne ''remove'' -or \$state -notin ''installed'',''partial''\)'
 $restartText = $statements[(Get-StatementIndex '^\$script:restartRequired = \$false\s*$')].Extent.Text
 
 $configBlock = [scriptblock]::Create($configText)
 $functionBlock = [scriptblock]::Create(($functionTexts -join "`n"))
 $installBlock = [scriptblock]::Create($statements[$installIndex].Extent.Text)
+$diagnoseBlock = [scriptblock]::Create($statements[$diagnoseIndex].Extent.Text)
 $removeBlock = [scriptblock]::Create(((@($statements[$removeIndex..($statements.Count - 1)]) |
     ForEach-Object { $_.Extent.Text }) -join "`n"))
 $restartBlock = [scriptblock]::Create($restartText)
@@ -328,6 +330,56 @@ function Invoke-Test {
     } catch {
         $script:failures.Add("$Name`: $($_.Exception.Message)")
         Write-Host "FAIL $Name" -ForegroundColor Red
+    }
+}
+
+function Set-CastDiagnosticMocks {
+    param(
+        [string]$OwnerPath,
+        [object[]]$Packages = @(),
+        [hashtable]$OwnerValues = @{},
+        [bool]$OwnerExists = $true,
+        [object[]]$ActiveDevices = @(),
+        [hashtable]$Properties = @{},
+        [hashtable]$BusValues
+    )
+    $script:diagnosticOwnerPath = $OwnerPath
+    $script:diagnosticPackages = @($Packages)
+    $script:diagnosticOwnerExists = $OwnerExists
+    $script:diagnosticOwner = if ($OwnerExists) { New-OwnerRecord $OwnerValues } else { $null }
+    $script:diagnosticActive = @($ActiveDevices)
+    $script:diagnosticProperties = $Properties
+    $script:diagnosticPadKey = "HKLM:\SOFTWARE\HyperFluent\PadDrivers-$env:HF_RUNTIME_VERSION"
+    $script:diagnosticBus = if ($PSBoundParameters.ContainsKey('BusValues')) { New-OwnerRecord $BusValues } else { $null }
+    $script:diagnosticPresentOnly = $false
+    function Get-PadPackages { $script:diagnosticPackages }
+    function Test-Path {
+        param([string]$LiteralPath)
+        if ($LiteralPath -eq $script:diagnosticOwnerPath) { return $script:diagnosticOwnerExists }
+        if ($LiteralPath -eq $script:diagnosticPadKey) { return $null -ne $script:diagnosticBus }
+        throw "Unexpected Test-Path: $LiteralPath"
+    }
+    function Get-Item {
+        param([string]$LiteralPath)
+        if ($LiteralPath -eq $script:diagnosticOwnerPath) { return $script:diagnosticOwner }
+        if ($LiteralPath -eq $script:diagnosticPadKey) { return $script:diagnosticBus }
+        throw "Unexpected Get-Item: $LiteralPath"
+    }
+    function Get-PnpDevice {
+        param([switch]$PresentOnly)
+        $script:diagnosticPresentOnly = $PresentOnly
+        @($script:diagnosticActive)
+    }
+    function Get-PnpDeviceProperty {
+        param(
+            [string]$InstanceId,
+            [string]$KeyName
+        )
+        $key = "$InstanceId|$KeyName"
+        if (!$script:diagnosticProperties.ContainsKey($key)) { throw "Property unavailable: $key" }
+        $value = $script:diagnosticProperties[$key]
+        if ($value -is [hashtable] -and $value.ContainsKey('Throw')) { throw 'Property query failed.' }
+        [pscustomobject]@{ Data = $value }
     }
 }
 
@@ -776,6 +828,218 @@ Invoke-Test 'matching cast pair stays external without writes' {
         Assert-Equal (& $script:installBlock) 'external-cast'
         Assert-Equal $script:pnpCalls.Count 0
         Assert-Equal $script:ownerExists $false
+    }
+}
+
+Invoke-Test 'diagnose active WUDFRd display with managed bus and external staged audio' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = New-CastOwnerValues @($displayPackage)
+        $ownerValues['PriorPackages'] = Get-PadIdentity $audioPackage
+        $ownerValues['ReuseVirtualAudio'] = Get-PadIdentity $audioPackage
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage, $audioPackage) `
+            -OwnerValues $ownerValues `
+            -ActiveDevices @([pscustomobject]@{
+                InstanceId = 'DISPLAY-ACTIVE'
+                HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                Service = 'WUDFRd'
+            }) `
+            -Properties @{
+                'DISPLAY-ACTIVE|DEVPKEY_Device_Parent' = 'ROOT-BUS'
+                'DISPLAY-ACTIVE|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-ACTIVE|DEVPKEY_Device_ProblemCode' = [uint32]0
+            } `
+            -BusValues @{ Managed = '1'; Instance = 'ROOT-BUS' }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal $lines.Count 15 'line count'
+        Assert-Equal ($lines -contains 'schema=1') $true 'schema'
+        Assert-Equal ($lines -contains 'display.state=in-use') $true 'display state'
+        Assert-Equal ($lines -contains 'display.parent=managed') $true 'display parent'
+        Assert-Equal ($lines -contains 'display.inf=managed') $true 'display inf'
+        Assert-Equal ($lines -contains 'display.repository=managed') $true 'display repository'
+        Assert-Equal ($lines -contains 'display.service=WUDFRd') $true 'display service'
+        Assert-Equal ($lines -contains 'display.problem=0') $true 'display problem'
+        Assert-Equal ($lines -contains 'display.protected=yes') $true 'display protection'
+        Assert-Equal ($lines -contains 'audio.state=not-enumerated') $true 'audio state'
+        Assert-Equal ($lines -contains 'audio.repository=external') $true 'audio repository'
+        Assert-Equal ($lines -contains 'audio.protected=no') $true 'audio protection'
+        Assert-Equal $script:diagnosticPresentOnly $true 'present only'
+        $joined = $lines -join "`n"
+        Assert-True (!$joined.Contains('DISPLAY-ACTIVE') -and !$joined.Contains('ROOT-BUS') -and
+            !$joined.Contains('oem10.inf') -and !$joined.Contains('offline-driver-store')) 'Device identifier leaked'
+    }
+}
+
+Invoke-Test 'diagnose accepts WUDFRd only for display and reports audio problem code' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = New-CastOwnerValues @($displayPackage, $audioPackage)
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage, $audioPackage) `
+            -OwnerValues $ownerValues `
+            -ActiveDevices @(
+                [pscustomobject]@{
+                    InstanceId = 'DISPLAY-ACTIVE'
+                    HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                    Service = 'WUDFRd'
+                },
+                [pscustomobject]@{
+                    InstanceId = 'AUDIO-ACTIVE'
+                    HardwareID = @('Xiaomi\VirtualAudio')
+                    Service = 'WUDFRd'
+                }
+            ) `
+            -Properties @{
+                'DISPLAY-ACTIVE|DEVPKEY_Device_Parent' = 'ROOT-BUS'
+                'DISPLAY-ACTIVE|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-ACTIVE|DEVPKEY_Device_ProblemCode' = [uint32]0
+                'AUDIO-ACTIVE|DEVPKEY_Device_Parent' = 'ROOT-BUS'
+                'AUDIO-ACTIVE|DEVPKEY_Device_DriverInfPath' = $audioPackage.Name
+                'AUDIO-ACTIVE|DEVPKEY_Device_ProblemCode' = [uint32]10
+            } `
+            -BusValues @{ Managed = '1'; Instance = 'ROOT-BUS' }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.state=in-use') $true 'display WUDFRd'
+        Assert-Equal ($lines -contains 'audio.state=error') $true 'audio error'
+        Assert-Equal ($lines -contains 'audio.service=other') $true 'audio service'
+        Assert-Equal ($lines -contains 'audio.problem=10') $true 'audio problem'
+        Assert-Equal ($lines -contains 'audio.protected=yes') $true 'audio protection'
+    }
+}
+
+Invoke-Test 'diagnose reports external active endpoint and preserves protection' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        . Set-CastDiagnosticMocks -OwnerPath $owner -OwnerExists $false -Packages @($displayPackage, $audioPackage) `
+            -ActiveDevices @(
+                [pscustomobject]@{
+                    InstanceId = 'DISPLAY-EXTERNAL'
+                    HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                    Service = 'VirtualDisplayDriver'
+                },
+                [pscustomobject]@{
+                    InstanceId = 'BUS-EXTERNAL'
+                    HardwareID = @('Root\XiaomiBusEnumerator')
+                    Service = 'XiaomiBusEnumerator'
+                }
+            ) `
+            -Properties @{
+                'DISPLAY-EXTERNAL|DEVPKEY_Device_Parent' = 'BUS-EXTERNAL'
+                'DISPLAY-EXTERNAL|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-EXTERNAL|DEVPKEY_Device_ProblemCode' = [uint32]0
+            }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.state=external') $true 'display external'
+        Assert-Equal ($lines -contains 'display.parent=external') $true 'external bus'
+        Assert-Equal ($lines -contains 'display.inf=external') $true 'external inf'
+        Assert-Equal ($lines -contains 'display.repository=external') $true 'external repository'
+        Assert-Equal ($lines -contains 'display.protected=yes') $true 'external protection'
+        Assert-Equal ($lines -contains 'audio.state=not-enumerated') $true 'audio state'
+        Assert-Equal ($lines -contains 'audio.repository=external') $true 'audio repository'
+        Assert-Equal ($lines -contains 'audio.protected=no') $true 'audio protection'
+        $joined = $lines -join "`n"
+        Assert-True (!$joined.Contains('DISPLAY-EXTERNAL') -and !$joined.Contains('BUS-EXTERNAL') -and
+            !$joined.Contains('oem10.inf')) 'External identifier leaked'
+    }
+}
+
+Invoke-Test 'diagnose reports repository and INF mismatch as abnormal binding' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = @{
+            Managed = '1'
+            VirtualDisplayDriver = 'oem99.inf|virtualdisplaydriver.inf_amd64_stale'
+        }
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage) -OwnerValues $ownerValues `
+            -ActiveDevices @([pscustomobject]@{
+                InstanceId = 'DISPLAY-ACTIVE'
+                HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                Service = 'VirtualDisplayDriver'
+            }) `
+            -Properties @{
+                'DISPLAY-ACTIVE|DEVPKEY_Device_Parent' = 'ROOT-BUS'
+                'DISPLAY-ACTIVE|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-ACTIVE|DEVPKEY_Device_ProblemCode' = [uint32]0
+            } `
+            -BusValues @{ Managed = '1'; Instance = 'ROOT-BUS' }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.state=error') $true 'display error'
+        Assert-Equal ($lines -contains 'display.inf=mismatch') $true 'inf mismatch'
+        Assert-Equal ($lines -contains 'display.repository=mismatch') $true 'repository mismatch'
+        Assert-Equal ($lines -contains 'display.protected=yes') $true 'protected'
+    }
+}
+
+Invoke-Test 'diagnose reports other parent and property query failure without hiding occupancy' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = New-CastOwnerValues @($displayPackage)
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage) -OwnerValues $ownerValues `
+            -ActiveDevices @(
+                [pscustomobject]@{
+                    InstanceId = 'DISPLAY-ACTIVE'
+                    HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                    Service = 'VirtualDisplayDriver'
+                },
+                [pscustomobject]@{
+                    InstanceId = 'OTHER-PARENT'
+                    HardwareID = @('USB\VID_FFFF')
+                    Service = 'OtherService'
+                }
+            ) `
+            -Properties @{
+                'DISPLAY-ACTIVE|DEVPKEY_Device_Parent' = 'OTHER-PARENT'
+                'DISPLAY-ACTIVE|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-ACTIVE|DEVPKEY_Device_ProblemCode' = @{ Throw = $true }
+            }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.parent=other') $true 'other parent'
+        Assert-Equal ($lines -contains 'display.problem=unknown') $true 'unknown problem'
+        Assert-Equal ($lines -contains 'display.state=error') $true 'error state'
+        Assert-Equal ($lines -contains 'display.protected=yes') $true 'protected'
+        Assert-True (!(($lines -join "`n").Contains('Property query failed'))) 'Query exception leaked'
+    }
+}
+
+Invoke-Test 'diagnose reports unknown parent property as unknown occupancy' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = New-CastOwnerValues @($displayPackage)
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage) -OwnerValues $ownerValues `
+            -ActiveDevices @([pscustomobject]@{
+                InstanceId = 'DISPLAY-ACTIVE'
+                HardwareID = @('Xiaomi\VirtualDisplayDriver')
+                Service = 'VirtualDisplayDriver'
+            }) `
+            -Properties @{
+                'DISPLAY-ACTIVE|DEVPKEY_Device_DriverInfPath' = $displayPackage.Name
+                'DISPLAY-ACTIVE|DEVPKEY_Device_ProblemCode' = [uint32]0
+            }
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.parent=unknown') $true 'unknown parent'
+        Assert-Equal ($lines -contains 'display.state=unknown') $true 'unknown state'
+        Assert-Equal ($lines -contains 'display.protected=yes') $true 'protected'
+    }
+}
+
+Invoke-Test 'diagnose separates staged packages from unenumerated endpoints' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        $ownerValues = New-CastOwnerValues @($displayPackage, $audioPackage)
+        . Set-CastDiagnosticMocks -OwnerPath $owner -Packages @($displayPackage, $audioPackage) `
+            -OwnerValues $ownerValues -ActiveDevices @()
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.state=not-enumerated') $true 'display state'
+        Assert-Equal ($lines -contains 'display.repository=managed') $true 'display repository'
+        Assert-Equal ($lines -contains 'display.protected=no') $true 'display protection'
+        Assert-Equal ($lines -contains 'audio.state=not-enumerated') $true 'audio state'
+        Assert-Equal ($lines -contains 'audio.repository=managed') $true 'audio repository'
+        Assert-Equal ($lines -contains 'audio.protected=no') $true 'audio protection'
+    }
+}
+
+Invoke-Test 'diagnose reports missing packages and refuses non-cast groups' {
+    Invoke-Isolated 'cast-drivers' 'diagnose' {
+        . Set-CastDiagnosticMocks -OwnerPath $owner -OwnerExists $false -Packages @() -ActiveDevices @()
+        $lines = @(& $script:diagnoseBlock)
+        Assert-Equal ($lines -contains 'display.state=not-enumerated') $true 'display state'
+        Assert-Equal ($lines -contains 'display.repository=none') $true 'display repository'
+        Assert-Equal ($lines -contains 'audio.repository=none') $true 'audio repository'
+    }
+    Invoke-Isolated 'pad-drivers' 'diagnose' {
+        Assert-Throws { & $script:diagnoseBlock } 'Unsupported diagnostic group.'
     }
 }
 

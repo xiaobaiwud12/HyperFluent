@@ -60,6 +60,10 @@ fn run() -> Result<()> {
         )
     {
         let state = match (action.as_str(), rest) {
+            ("diagnose", []) if command == "cast-drivers" => {
+                print!("{}", drivers::diagnose(profile)?);
+                return Ok(());
+            }
             ("status" | "remove", []) => drivers::run(profile, command, action, None)?,
             ("install", [path]) => drivers::install(profile, command, Path::new(path))?,
             _ => bail!("{command} status | install <原始安装包> | remove"),

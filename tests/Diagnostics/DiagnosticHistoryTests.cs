@@ -102,6 +102,87 @@ internal static class DiagnosticHistoryTests
             throw new InvalidDataException("Component or MSI result filtering");
     }
 
+    internal static void CastBindings()
+    {
+        string[] valid =
+        [
+            "schema=1",
+            "display.state=in-use",
+            "display.parent=managed",
+            "display.inf=managed",
+            "display.repository=managed",
+            "display.service=WUDFRd",
+            "display.problem=0",
+            "display.protected=yes",
+            "audio.state=not-enumerated",
+            "audio.parent=none",
+            "audio.inf=none",
+            "audio.repository=external",
+            "audio.service=none",
+            "audio.problem=none",
+            "audio.protected=no"
+        ];
+        string source = string.Join("\n", valid);
+        string report = DiagnosticSnapshot.CastBindings(source);
+        foreach (string expected in new[] { "显示：使用中（绑定正常，占用保护）", "总线父项：托管虚拟总线",
+            "服务：WUDFRd（显示框架）", "问题码：0", "占用保护：是", "音频：未枚举（外部包）", "占用保护：否" })
+            if (!report.Contains(expected)) throw new InvalidDataException("Missing cast binding detail: " + expected);
+        string boundary = DiagnosticSnapshot.CastBindings(source.Replace("display.problem=0", "display.problem=4294967295"));
+        if (!boundary.Contains("问题码：4294967295")) throw new InvalidDataException("Problem code boundary lost");
+        string unknown = string.Join("\n", new[]
+        {
+            "schema=1",
+            "display.state=unknown",
+            "display.parent=unknown",
+            "display.inf=unknown",
+            "display.repository=unknown",
+            "display.service=unknown",
+            "display.problem=unknown",
+            "display.protected=unknown",
+            "audio.state=not-enumerated",
+            "audio.parent=none",
+            "audio.inf=none",
+            "audio.repository=none",
+            "audio.service=none",
+            "audio.problem=none",
+            "audio.protected=no"
+        });
+        string unknownReport = DiagnosticSnapshot.CastBindings(unknown);
+        if (!unknownReport.Contains("无法确认") || !unknownReport.Contains("未枚举（未入库）") ||
+            !unknownReport.Contains("占用保护：未知"))
+            throw new InvalidDataException("Unknown binding state was treated as healthy");
+        foreach (string secret in new[] { @"C:\private\device", "device-id-private", "secret@example.test", "fe80::a" })
+        {
+            string invalid = DiagnosticSnapshot.CastBindings(source.Replace("display.parent=managed", "display.parent=" + secret));
+            if (!invalid.Contains("无法检查") || invalid.Contains(secret))
+                throw new InvalidDataException("Untrusted binding token leaked");
+        }
+        foreach (string invalid in new[]
+        {
+            source.Replace("audio.service=none", "audio.service=WUDFRd"),
+            source.Replace("display.problem=0", "display.problem=021"),
+            source.Replace("display.problem=0", "display.problem=4294967296"),
+            source.Replace("display.state=in-use", "display.state=not-enumerated"),
+            source.Replace("display.protected=yes", "display.protected=no"),
+            source + "\ndisplay.extra=managed",
+            source.Replace("audio.problem=none\n", "")
+        })
+        {
+            string invalidReport = DiagnosticSnapshot.CastBindings(invalid);
+            if (!invalidReport.Contains("无法检查") || invalidReport.Contains("private"))
+                throw new InvalidDataException("Invalid binding payload accepted");
+        }
+        var directory = Directory.CreateTempSubdirectory("hf-cast-");
+        try
+        {
+            string unavailable = DiagnosticSnapshot.CastBindingOutput(directory.FullName, "");
+            if (!unavailable.Contains("缺少核心程序") || unavailable.Contains(directory.FullName))
+                throw new InvalidDataException("Missing diagnostic core not reported safely");
+        }
+        finally { directory.Delete(true); }
+        Console.WriteLine("PASS cast bindings: WUDFRd, ownership, problem code, occupancy guard, redaction and invalid payloads");
+    }
+
     internal static void Vendor(string path, Func<string> report, string privateText)
     {
         const string failure = "EnsureDisplaySetting.Extend.SetDisplayConfig failed:";
