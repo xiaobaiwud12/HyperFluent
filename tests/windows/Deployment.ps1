@@ -230,7 +230,9 @@ function Test-DeploymentUpgrade {
                 Stop-OriginalAutoRun
             } else {
                 $source = Core @('inspect',$cache)
-                Require ($source.core -ceq $version -and $source.runtime -ceq $runtime) 'upgraded core and retained installer'
+                # The Rust core reports CARGO_PKG_VERSION. The local RC suffix belongs to the desktop and MSI.
+                $coreVersion = $version -creplace '-rc\.[1-9][0-9]?$', ''
+                Require ($source.core -ceq $coreVersion -and $source.runtime -ceq $runtime) 'upgraded core and retained installer'
                 Assert-ManagedDeployment
             }
             $desktop = Start-DeploymentDesktop $mode $root $version
