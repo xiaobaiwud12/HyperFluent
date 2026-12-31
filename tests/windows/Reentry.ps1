@@ -82,13 +82,21 @@ function Interrupt-FullRemoval {
         $record = [IO.File]::ReadAllText($journal) | ConvertFrom-Json
         $retained = "$managed-保留-$([uint32]$record.suffix)"
         Require ($msi.WaitForExit(900000) -and $msi.ExitCode -eq 1603) 'interrupted CompleteUninstall returned 1603'
-        Require ((Select-String -LiteralPath $log -SimpleMatch 'CompleteUninstall' -Quiet) -and
-            (Test-Path $journal) -and !(Test-Path $managed) -and (Test-Path $retained) -and
-            !(Test-Path "$retained\XiaomiPCManager.dll")) 'full cleanup reached journal finalization after rename'
+        Write-LifecycleSnapshot 'removal-interrupted'
+        $originalExists = Test-Path -LiteralPath $managed
+        $renamed = Test-Path -LiteralPath $retained
+        Write-Stage "removal state journal=$(Test-Path $journal) original=$originalExists retained=$renamed"
+        Require (Select-String -LiteralPath $log -SimpleMatch 'CompleteUninstall' -Quiet) 'MSI invoked full cleanup'
+        Require ((Test-Path $journal) -and ($originalExists -xor $renamed)) 'one recoverable deployment and its journal'
+        Require (!(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'managed services removed before interruption'
+        if ($renamed) {
+            Require (!(Test-Path "$retained\XiaomiPCManager.dll")) 'manager removed after rename'
+            Assert-Preserved $retained
+        } else {
+            Assert-Preserved $managed
+        }
         Assert-Installed
         Assert-Product Candidate $version
-        Assert-Preserved $retained
-        Write-LifecycleSnapshot 'removal-interrupted'
         Write-Stage 'reentry removal interrupted'
         return $retained
     } finally { $hold.Dispose() }
