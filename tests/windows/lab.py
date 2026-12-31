@@ -164,7 +164,9 @@ def launch(settings, target, discs):
                             raise RuntimeError("Guest rejected the run")
                     if settings.action == "prepare" and 2 < elapsed < 12:
                         send("send-key", keys=[dict(type="qcode", data="spc")])
-                    if elapsed >= next_snapshot and "HF PASS " not in messages and "HF BASE READY " not in messages:
+                    if elapsed >= next_snapshot and not any(
+                        marker in messages for marker in ("HF PASS ", "HF DIAGNOSTIC PASS ", "HF BASE READY ")
+                    ):
                         send("screendump", filename="screen.png", format="png")
                         next_snapshot = elapsed + 15
                     time.sleep(0.7)
@@ -244,9 +246,12 @@ def check_base(settings):
     return base
 
 
-def run_checks(settings, target):
+def run_checks(settings, target, startup_recovery=False):
     base = check_base(settings)
     diagnostic = target.name.startswith("diag-")
+    if startup_recovery and (not diagnostic or settings.scenario not in ("managed", "takeover")
+                             or settings.tier != "primary" or settings.os != "11" or "-rc." not in settings.version):
+        raise ValueError("Startup recovery requires a diagnostic-only Win11 managed/takeover local RC")
     build = settings.build
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
@@ -267,7 +272,10 @@ def run_checks(settings, target):
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
     if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
         files["Previous.msi"] = Path(settings.previous)
-    if diagnostic:
+    if startup_recovery:
+        files["Source.txt"] = f"local startup recovery {settings.version}, diagnostic only".encode("ascii")
+        files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
+    elif diagnostic:
         manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
         script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
         source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
@@ -299,14 +307,21 @@ def run_checks(settings, target):
                     str(base / "disk.qcow2"), str(target / "disk.qcow2")], check=True)
     shutil.copyfile(base / "vars.fd", target / "vars.fd")
     messages = launch(settings, target, [target / "test.iso"])
-    marker = "HF DIAGNOSTIC PASS" if diagnostic else "HF PASS"
-    if "HF FAIL" in messages or messages.splitlines()[-1:] != [f"{marker} {settings.scenario} {settings.version} {build}"]:
-        raise RuntimeError("Missing complete guest result")
+    check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery)
     if not diagnostic:
         write_receipt(target, settings, build, packages, messages)
     if settings.discard:
         (target / "test.iso").unlink()
         (target / "disk.qcow2").unlink()
+
+
+def check_result(messages, scenario, version, build, diagnostic, startup_recovery):
+    lines = messages.splitlines()
+    if startup_recovery and lines.count(f"HF startup recovery verified {scenario}") != 1:
+        raise RuntimeError("Missing startup recovery evidence")
+    marker = "HF DIAGNOSTIC PASS" if diagnostic else "HF PASS"
+    if "HF FAIL" in messages or lines[-1:] != [f"{marker} {scenario} {version} {build}"]:
+        raise RuntimeError("Missing complete guest result")
 
 
 def main():
@@ -327,6 +342,7 @@ def main():
     parser.add_argument("--installer")
     parser.add_argument("--tier", choices=["primary", "compatible"], default="primary")
     parser.add_argument("--discard", action="store_true")
+    parser.add_argument("--startup-recovery", action="store_true")
     parser.add_argument("--redist")
     parser.add_argument("--webview")
     parser.add_argument("--version")
@@ -383,7 +399,7 @@ def main():
             raise RuntimeError(f"Expected Windows setup receipt: {settings.ready}")
         (target / "ready").write_text(json.dumps(base_record(settings)), encoding="ascii")
     else:
-        run_checks(settings, target)
+        run_checks(settings, target, settings.startup_recovery)
 
 
 if __name__ == "__main__":

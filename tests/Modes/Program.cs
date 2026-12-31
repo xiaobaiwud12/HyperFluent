@@ -80,6 +80,27 @@ internal static partial class Program
             Require(XiaomiModes.ModelFrom(["TIMI", "A7R"]) == null,
                 "a third-party machine without a TM code must remain unidentified");
         });
+        Run("launch waits for automatic or starting services only", () =>
+        {
+            string[] names = ["micont_service", "handoff_service"];
+            var states = new Dictionary<string, string> { [names[0]] = "running", [names[1]] = "stopped" };
+            var modes = new Dictionary<string, int> { [names[0]] = 2, [names[1]] = 2 };
+            bool Waiting() => DesktopLaunch.WaitForServices(names, states, modes);
+            Require(Waiting(), "delayed automatic start");
+            states[names[1]] = "starting";
+            Require(Waiting(), "start pending");
+            states[names[1]] = "running";
+            Require(!Waiting(), "all running");
+            states[names[0]] = "starting";
+            modes[names[1]] = 3;
+            foreach (string state in new[] { "stopped", "missing", "external", "paused", "stopping" })
+            {
+                states[names[1]] = state;
+                Require(!Waiting(), $"cannot wait for {state}");
+            }
+            states[names[1]] = "starting";
+            Require(Waiting(), "manual service already starting");
+        });
         await DeviceServiceTests();
         Run("P58 tier keeps its choices on battery", () =>
         {

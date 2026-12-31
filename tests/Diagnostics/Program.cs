@@ -92,6 +92,7 @@ foreach (var (group, state, hint, install, ready) in new[]
     ("pad-drivers", "external-hid", "未检测到活动 HID", true, true),
     ("pad-drivers", "external-ready", "外部虚拟总线绑定正常", false, true),
     ("camera-drivers", "external-camera", "已有外部摄像头包", true, false),
+    ("cast-drivers", "external-cast", "已有外部显示或音频驱动包", true, false),
     ("camera-drivers", "external-ready", "外部虚拟摄像头已绑定", false, false),
     ("pad-drivers", "external", "状态无法确认", false, false),
     ("pad-drivers", "pending", "待重启", false, false)
@@ -104,6 +105,8 @@ foreach (var (group, state, hint, install, ready) in new[]
         throw new InvalidOperationException($"Driver decision: {group}, {state}");
 }
 if (!DriverState.InstallationVerified("camera-drivers", "external-camera") ||
+    !DriverState.InstallationVerified("cast-drivers", "external-cast") ||
+    DriverState.InstallationVerified("camera-drivers", "external-cast") ||
     !DriverState.InstallationVerified("pad-drivers", "external-hid") ||
     DriverState.InstallationVerified("camera-drivers", "external-hid") ||
     DriverState.CanInstall("binding-error") || DriverState.BusReady("binding-error") ||

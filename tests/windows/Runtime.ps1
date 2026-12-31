@@ -403,6 +403,7 @@ if ($scenario -in 'managed','account','device') {
     }
     if ($scenario -eq 'managed' -and $runtime -eq '6.0.2.47') {
         Configure-Deployment '独立部署' $managed
+        if (Test-Path "$PSScriptRoot\StartupRecovery.ps1") { & "$PSScriptRoot\StartupRecovery.ps1" }
         if ($build -eq 19044) { Wait-ManagedServicesAfterExit }
         $app = Start-DeploymentDesktop '独立部署' $managed $version
         Close-DeploymentDesktop $app
@@ -426,6 +427,7 @@ else {
     else {
         $packages = Official-DriverPackages
         Configure-Deployment '接管互联' $official
+        if (Test-Path "$PSScriptRoot\StartupRecovery.ps1") { & "$PSScriptRoot\StartupRecovery.ps1" }
         $app = Start-DeploymentDesktop '接管互联' $official $version
         Close-DeploymentDesktop $app
         # VirtualHID can be unplugged when the original host exits. Compare the driver store

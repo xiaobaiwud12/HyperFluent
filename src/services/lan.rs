@@ -207,18 +207,8 @@ fn store(path: &Path, saved: &Saved) -> Result<()> {
     result
 }
 
-fn running_pid(handle: &Handle) -> Result<u32> {
-    let mut status = SERVICE_STATUS_PROCESS::default();
-    let mut needed = 0;
-    check(unsafe {
-        QueryServiceStatusEx(
-            handle.0,
-            SC_STATUS_PROCESS_INFO,
-            (&raw mut status).cast(),
-            size_of_val(&status) as u32,
-            &mut needed,
-        )
-    })?;
+pub(super) fn running_pid(handle: &Handle) -> Result<u32> {
+    let status = handle.process_status()?;
     ensure!(
         status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0,
         "服务未在运行"
@@ -226,14 +216,19 @@ fn running_pid(handle: &Handle) -> Result<u32> {
     Ok(status.dwProcessId)
 }
 
-pub fn recover(profile: Profile, expected_pid: u32) -> Result<()> {
-    let root = runtime::managed(profile)?;
-    let _lock = lock(&root)?;
-    require_no_mipc_record(&root)?;
+pub(super) fn require_recoverable(root: &Path) -> Result<()> {
+    require_no_mipc_record(root)?;
     ensure!(
         !root.join(PENDING).try_exists()?,
         "请先处理未完成的局域网修复"
     );
+    Ok(())
+}
+
+pub fn recover(profile: Profile, expected_pid: u32) -> Result<()> {
+    let root = runtime::managed(profile)?;
+    let _lock = lock(&root)?;
+    require_recoverable(&root)?;
     runtime::verify(profile, &root)?;
     let manager = connect()?;
     let mut members = Vec::new();

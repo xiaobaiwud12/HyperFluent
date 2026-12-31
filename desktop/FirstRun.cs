@@ -325,6 +325,8 @@ public sealed partial class MainWindow
                         {
                             var pending = ManagerRuntime.Interconnect.Where(name => manager.Services[name] != "running").ToArray();
                             Card("services", pending.Length == 0 ? "复用已运行的服务" : "注册或启动互联服务", pending.Length == 0 ? "无需更改服务。" : $"需要管理员权限：{string.Join("、", pending)}");
+                            if (manager.ManagedRuntime && manager.PendingHandoffPid is uint pid)
+                                Action("修复应用接力", () => RepairHandoff(pid));
                             if (!RuntimePresent && manager.Services["MiService"] == "missing")
                             {
                                 var account = new CheckBox { Content = "安装小米账号服务（MiService）", IsChecked = InstallAccount };
@@ -502,7 +504,7 @@ public sealed partial class MainWindow
                             throw new InvalidOperationException($"{driver.Name}未安装完整。请重新检查，或稍后在组件页处理。");
                     }
                 }
-                catch when (drivers.Length != 0 && setup.Step == SetupStep.Plan)
+                catch when ((drivers.Length != 0 || manager.PendingHandoffPid != null) && setup.Step == SetupStep.Plan)
                 {
                     await DrawSetup(SetupStep.Plan);
                     throw;

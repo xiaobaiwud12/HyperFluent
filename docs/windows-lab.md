@@ -269,6 +269,27 @@ target.mkdir()
 
 接管升级重启后按原厂设置可能自动启动管家。仅在临时来宾、当前会话、原厂路径和唯一进程匹配、参数为 --AutoRun=1、无主窗和互联宿主时结束这个后台进程，随后仍检查完全没有竞争进程。保留原厂启动设置、登记、服务和驱动。
 
+### 可选诊断：Win11 登录启动与应用接力
+
+从实验室根目录运行，`$runner` 指向检出中的 `tests/windows/lab.py`，`$packages` 指向本地 RC 包目录，`$version` 为包内版本。每次使用新的 `diag-` 目录。确认适用的原厂条款后执行。
+
+```powershell
+$inputs = Get-Content ./inputs.json -Raw | ConvertFrom-Json
+foreach ($case in 'takeover','managed') {
+    $base = if ($case -eq 'takeover') { $inputs.bases.'11-oem' } else { $inputs.bases.'11' }
+    .\py\Scripts\python.exe $runner run 11 --name "diag-$version-$case-01" --base $base `
+        --scenario $case --startup-recovery --packages $packages --version $version `
+        --installer $inputs.installers.'6.0.2.47' --accept-xiaomi-terms --discard
+    if ($LASTEXITCODE) { throw "启动模拟失败 $case" }
+}
+```
+
+- `takeover` 在接管配置完成后运行 `--background`，在管道就绪前结束本次新建的互联宿主。核对单次重试、替代宿主归属和监听、重复后台命令保持隐藏、显式前台请求打开同一实例。
+- `managed` 先从已安装的投屏驱动中导出显示包，移除托管的显示和音频包，再单独用 Windows 加入显示包。调用 `setup-drivers` 核对仅补装音频、移除后保留外部显示包的 INF 和仓库路径，随后清理来宾夹具。
+- 同一 `managed` 来宾使用局域网启动配置，在 Windows 服务报告启动检查点后暂停托管应用接力进程。核对过早修复被拒、主窗口等待满 180 秒、用户确认后替换挂起进程、六服务运行、互联宿主监听以及 `micont_service` 进程和配置保留。测试期间对小米应用的 Windows 防火墙提示选择取消。此操作模拟服务挂起，Lyra 内部绑定故障仍需原厂日志定位。
+
+每格检查 `HF startup recovery verified`、`HF DIAGNOSTIC PASS` 和 QMP 正常关机。该模式仅供本地排障，不生成发行收据。
+
 ### 可选诊断：Win11 已部署运行时直升
 
 `managed-upgrade` 的独立诊断入口使用 Win11 26100 普通盘，与正式用例共用真实向导，诊断结果单列。发行负责人在冻结主工作树复核 CI 来源，沿用上文的 `$Lab`、`$packages`、`$baseline`、`$runId`、`$attempt`。`$DiagRoot` 指向单独审阅过的干净诊断检出绝对路径。

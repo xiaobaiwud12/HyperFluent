@@ -83,6 +83,8 @@ public sealed partial class MainWindow : Window
         var launch = new DesktopLaunch(arguments, mode, pinned, configure);
         bool startup = launch.Background;
         bool quick = launch.Quick;
+        DiagnosticHistory.Record(startup ? DiagnosticStep.BackgroundLaunch :
+            quick ? DiagnosticStep.QuickLaunch : DiagnosticStep.MainLaunch, DiagnosticResult.Started);
         if (startup && (configure || mode == LocalMode))
         {
             Close();
@@ -138,15 +140,15 @@ public sealed partial class MainWindow : Window
                 if (pinned == null || mode == null) CompleteDeviceGuide();
                 if (pinned == null) Registry.SetValue(Preferences, "RuntimeVersion", ManagerRuntime.Version);
                 if (mode == null) Registry.SetValue(Preferences, "SetupMode", manager.ManagedRuntime ? StandaloneMode : TakeoverMode);
-                await StartLoginShare();
-                if (!ExitPending) _ = LoadRunningProfile();
             }
-            else if (manager.AwaitingAutomaticServices())
+            if (manager.AwaitingAutomaticServices())
             {
+                DiagnosticHistory.Record(DiagnosticStep.ServiceWait, DiagnosticResult.Started);
                 loginDeadline = Environment.TickCount64 + 180_000;
                 loginWait.Start();
             }
-            else await StartLoginShare();
+            else await StartLoginShare(retryHost: startup);
+            if (!startup && !ExitPending) _ = LoadRunningProfile();
         });
         if (ExitPending) return;
         if (quick && !configure)
@@ -409,7 +411,9 @@ public sealed partial class MainWindow : Window
         bool needsServices = manager.ManagedRuntime && ManagerRuntime.Interconnect.Any(name => manager.Services[name] != "running");
         bool setup = !manager.Ready || needsServices;
         SetupAction.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
-        SetupAction.Content = recovery ? "检查与修复" : manager.Ready ? "启用互联服务" : "导入小米电脑管家";
+        SetupAction.Content = recovery ? "检查与修复" : loginWait.IsEnabled ? "查看服务状态" :
+            manager.ManagedRuntime && manager.PendingHandoffPid != null ? "修复应用接力" :
+            manager.Ready ? "启用互联服务" : "导入小米电脑管家";
         HomeActions.Visibility = setup ? Visibility.Collapsed : Visibility.Visible;
         HomeDrop.AllowDrop = !setup;
         DropHint.Visibility = HomeActions.Visibility;
@@ -425,6 +429,7 @@ public sealed partial class MainWindow : Window
         Summary.Text = recovery ? "请在「检查与修复」中核对运行时文件。若修改过 XiaomiPCManager.dll，可在这里确认或还原。" :
             !manager.Ready ? "先导入小米电脑管家运行时，再与附近设备互传文件。" :
             loginWait.IsEnabled ? "正在等待 Windows 启动互联服务，最长 3 分钟。" :
+            manager.ManagedRuntime && manager.PendingHandoffPid != null ? "应用接力正在启动。如果持续超过 3 分钟，可检查并修复。" :
             needsServices ? $"互联服务已运行 {ManagedInterconnect("running").Length} / {ManagerRuntime.Interconnect.Length} 项。启用其余服务需要管理员权限。" :
             manager.Listening ? "独立互联已启动，正在监听设备和传输请求。" :
             toolClient != null ? "原版管家正在管理互联。请从小米电脑管家托盘退出以恢复独立互联。" :
@@ -492,6 +497,12 @@ public sealed partial class MainWindow : Window
             }
             else if (!protectedService && manager.ManagedRuntime && state is "stopped" or "missing")
                 AddAction(state == "missing" ? "启用" : "启动", "start");
+            else if (service == "handoff_service" && manager.ManagedRuntime && manager.PendingHandoffPid is uint pid)
+            {
+                var repair = new Button { Content = "修复应用接力" };
+                repair.Click += async (_, _) => await Execute(() => RepairHandoff(pid));
+                controls.Children.Add(repair);
+            }
             if (state is "running" && !protectedService)
                 AddAction("停止", "stop");
             if ((!deviceService || device.CanRemove) && state is "running" or "stopped" && !manager.LanServices.Contains(service)
@@ -517,6 +528,26 @@ public sealed partial class MainWindow : Window
             ServiceStartup.Children.Add(LoginCheckRow());
         }
         if (manager.ManagedRuntime) AddServiceStartup(ServiceStartup);
+    }
+
+    private async Task RepairHandoff(uint pid)
+    {
+        if (manager.MipcLanRecord != null) throw new InvalidOperationException(ManagerRuntime.MipcLanHint);
+        if (!await Confirm("修复应用接力？",
+            "将请求管理员权限检查 handoff_service。仅当进程已启动至少 3 分钟、仍无法正常停止且启动进度持续不变时，才强制结束该托管进程并重启服务。其他互联服务已就绪时，会继续启动独立互联。",
+            "检查并修复")) return;
+        try { await manager.RepairHandoffAsync(pid); }
+        finally
+        {
+            if (Configuring && !ExitPending) await DrawSetup(SetupStep.Plan);
+        }
+        ThrowIfExiting();
+        if (!Configuring && ServicesReady)
+        {
+            loginWait.Stop();
+            await StartLoginShare(retryHost: true);
+        }
+        Show(ServicesReady || Configuring ? "应用接力已恢复。" : "应用接力已恢复，请启用其余互联服务。", InfoBarSeverity.Success);
     }
 
     private async Task ChangeServices(string label, string action, string[] services) => await Execute(async () =>
@@ -702,6 +733,8 @@ public sealed partial class MainWindow : Window
         };
         if (install == true && state == "external-camera")
             hint.Text = "已核对，外部摄像头包与所选原包一致。保留原有归属。";
+        if (install == true && state == "external-cast")
+            hint.Text = "已核对，外部显示和音频驱动包都与所选原包一致。请核对虚拟总线，再验证投屏。";
         if (install == true && state == "external-hid")
             hint.Text = "已核对，外部 HID 包与所选原包一致。保留原有归属，请连接设备验证键鼠共享。";
         if (install == true && !DriverState.InstallationVerified(group, state) ||
@@ -709,9 +742,12 @@ public sealed partial class MainWindow : Window
             throw new InvalidOperationException("驱动状态与请求不符，请检查当前安装。");
     }
 
-    private void SetupShare(object sender, RoutedEventArgs args)
+    private async void SetupShare(object sender, RoutedEventArgs args)
     {
         if (NeedsRecovery) RecoverRuntime(sender, args);
+        else if (loginWait.IsEnabled) ViewComponents();
+        else if (manager.ManagedRuntime && manager.PendingHandoffPid is uint pid)
+            await Execute(() => RepairHandoff(pid));
         else if (manager.Ready) StartServices(sender, args);
         else Install(sender, args);
     }

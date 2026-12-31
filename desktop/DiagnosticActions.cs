@@ -114,6 +114,7 @@ internal static partial class DiagnosticHistory
         ["deploy-account", _] => DiagnosticStep.AccountDeploy,
         ["deploy-device", ..] => DiagnosticStep.DeviceDeploy,
         ["services", "start", "MiService"] => DiagnosticStep.AccountStart,
+        ["services", "repair-handoff", ..] => DiagnosticStep.RepairHandoff,
         ["services", ..] => DiagnosticStep.ServiceChange,
         ["clients", "register"] => DiagnosticStep.Clients,
         ["lan", "recover", ..] => DiagnosticStep.RecoverLogin,

@@ -12,6 +12,7 @@ pub fn unmanaged(state: &str) -> bool {
             | "external-no-hid"
             | "external-hid"
             | "external-camera"
+            | "external-cast"
             | "pending"
     )
 }
@@ -21,6 +22,7 @@ fn can_install(group: &str, state: &str) -> bool {
         "missing" => true,
         "external-no-bus" | "external-no-hid" | "external-hid" => group == "pad-drivers",
         "external-camera" => group == "camera-drivers",
+        "external-cast" => group == "cast-drivers",
         _ => false,
     }
 }

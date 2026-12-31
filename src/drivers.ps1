@@ -107,6 +107,8 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
                     return 'external-no-hid'
                 }
             }
+        } elseif ($env:HF_PAD_GROUP -eq 'cast-drivers' -and $packages.Count -and !$devices.Count) {
+            return 'external-cast'
         } elseif ($env:HF_PAD_GROUP -eq 'camera-drivers' -and $packages.Count) {
             # A staged camera normally has no live device until collaboration starts.
             if (!$devices.Count) { return 'external-camera' }
@@ -119,6 +121,7 @@ function Get-PadState([object[]]$packages = @(Get-PadPackages), [object[]]$devic
     }
     $record = Get-Item -LiteralPath $owner
     $allowed = @('Managed','PriorPackages') + $folders.Keys
+    if ($env:HF_PAD_GROUP -eq 'cast-drivers') { $allowed += 'ReuseVirtualDisplayDriver','ReuseVirtualAudio' }
     if (!$packageOnly) { $allowed += 'Instance','ReuseInstance','ReuseXiaomiBusEnumerator','ReuseVirtualHID' }
     if ($record.GetValue('Managed') -ne '1' -or $record.SubKeyCount -or
         ($record.GetValueNames() | Where-Object { $_ -notin $allowed })) { return 'changed' }
@@ -190,7 +193,7 @@ if (Test-Path -Path "$env:ProgramFiles\MI\XiaomiPCManager\*\XiaomiPCManager.exe"
     throw 'An official installation is present.'
 }
 if ($action -eq 'install') {
-    if ($state -notin 'missing','external-no-bus','external-no-hid','external-hid','external-camera') { throw "Existing driver state: $state" }
+    if ($state -notin 'missing','external-no-bus','external-no-hid','external-hid','external-camera','external-cast') { throw "Existing driver state: $state" }
     foreach ($service in $folders.Keys) {
         $catalog = "$($folders[$service])\$service.cat"
         $signature = Get-AuthenticodeSignature -LiteralPath "$source\Drivers\$catalog"
@@ -211,7 +214,7 @@ if ($action -eq 'install') {
         if ($reuse.ContainsKey($service)) { throw "Ambiguous driver package: $service" }
         $reuse[$service] = Get-PadIdentity $package
     }
-    if ($state -eq 'external-camera' -and $reuse.VirtualCamera) { $state; return }
+    if ($packageOnly -and $reuse.Count -eq $folders.Count) { $state; return }
     if ($state -in 'external-no-hid','external-hid' -and !$reuse.XiaomiBusEnumerator) { throw 'Bus binding changed.' }
     if ($state -eq 'external-hid' -and $reuse.VirtualHID) { $state; return }
     if (!$packageOnly -and !$devices.Count) {
@@ -229,6 +232,7 @@ if ($action -eq 'install') {
     try {
         if ($packageOnly) {
             foreach ($service in $folders.Keys) {
+                if ($reuse.ContainsKey($service)) { continue }
                 $attempted += $service
                 Invoke-PadTool $pnp @('/add-driver',"$source\Drivers\$($folders[$service])\$service.inf")
             }

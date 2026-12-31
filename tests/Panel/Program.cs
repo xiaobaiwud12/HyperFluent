@@ -92,6 +92,7 @@ internal static class Program
         {
             Check("existing host retains 20 s bound without cleanup", error.Message.Contains("20 秒") &&
                 !error.Message.Contains("清理") && !host.HasExited);
+            await CheckLoginRetry(error, false);
         }
 
         using var stalled = StartFixture();
@@ -110,6 +111,7 @@ internal static class Program
             Check("30 s timeout cleans up only the launched process", stalled.HasExited && !host.HasExited &&
                 error.Message.Contains("30 秒") && error.Message.Contains("已清理本次启动的宿主"));
             Check("timeout exit resets state without a competing notice", await NextExit() == (stalled.ExitCode, false));
+            await CheckLoginRetry(error, true);
         }
 
         using var cancelled = StartFixture();
@@ -123,9 +125,10 @@ internal static class Program
             }, clock).WaitForLaunchAsync(cancelled, OnExit);
             Check("desktop exit cancels pending startup", false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error)
         {
             Check("desktop exit interrupts startup before timeout", checksForExit == 2 && !cancelled.HasExited);
+            await CheckLoginRetry(error, false);
         }
         cancelledInput.Close();
         Check("cancelled startup has no session exit notice", await NextExit() == (37, false));
@@ -142,10 +145,38 @@ internal static class Program
         catch (InvalidOperationException error)
         {
             Check("early exit preserves child status", early.ExitCode == 37 && error.Message.Contains("0x00000025"));
+            await CheckLoginRetry(error, true);
         }
         Check("early exit resets state without a competing notice", await NextExit() == (37, false));
         input.Close();
         Check("ready host still reports genuine exit", await NextExit() == (37, true));
+    }
+
+    private static async Task CheckLoginRetry(Exception failure, bool retry)
+    {
+        int attempts = 0, preparations = 0;
+        Task Prepare() { preparations++; return Task.CompletedTask; }
+        Task Start() => ++attempts == 1 ? Task.FromException(failure) : Task.CompletedTask;
+        try
+        {
+            await ShareHostStartup.StartOnLoginAsync(Start, Prepare);
+            Check("login retries only a failed new child", retry && attempts == 2 && preparations == 1);
+        }
+        catch (Exception error) when (error == failure)
+        {
+            Check("existing host or cancellation propagates directly", !retry && attempts == 1 && preparations == 0);
+        }
+        if (!retry) return;
+        preparations = 0;
+        try
+        {
+            await ShareHostStartup.StartOnLoginAsync(() => Task.FromException(failure), Prepare);
+            Check("second host failure must surface", false);
+        }
+        catch (Exception error) when (error == failure)
+        {
+            Check("no further attempts after second failure", preparations == 1);
+        }
     }
 
     private static void TransferChecks()

@@ -400,7 +400,9 @@ Invoke-Test 'external package without owner is preserved' {
             param([string]$LiteralPath)
             $false
         }
-        Assert-Equal (Get-PadState) 'external' 'state'
+        Assert-Equal (Get-PadState) 'external-cast' 'staged only'
+        $script:devices = @([pscustomobject]@{ HardwareID = @('Xiaomi\VirtualDisplayDriver') })
+        Assert-Equal (Get-PadState) 'external' 'present device'
     }
 }
 
@@ -544,6 +546,8 @@ function Set-InstallMocks {
     $script:busPackage = New-Package 'XiaomiBusEnumerator' 'oem20.inf' 'xiaomibusenumerator.inf_original'
     $script:hidPackage = New-Package 'VirtualHID' 'oem21.inf' 'virtualhid.inf_original'
     $script:cameraPackage = New-Package 'VirtualCamera' 'oem22.inf' 'virtualcamera.inf_original'
+    $script:castDisplay = New-Package 'VirtualDisplayDriver' 'oem23.inf' 'virtualdisplaydriver.inf_original'
+    $script:castAudio = New-Package 'VirtualAudio' 'oem24.inf' 'virtualaudio.inf_original'
     $script:oldHid = New-Package 'VirtualHID' 'oem4.inf' 'virtualhid.inf_amd64_1b69f7e3afddef6c'
     function Test-Path {
         param([string]$LiteralPath)
@@ -591,6 +595,8 @@ function Set-InstallMocks {
                 $script:packages += $script:hidPackage
             }
             elseif ($parameters[1] -like '*VirtualCamera.inf') { $script:packages += $script:cameraPackage }
+            elseif ($parameters[1] -like '*VirtualDisplayDriver.inf') { $script:packages += $script:castDisplay }
+            elseif ($parameters[1] -like '*VirtualAudio.inf') { $script:packages += $script:castAudio }
             else { throw 'Unexpected package' }
         } else { throw "Unexpected call: $program" }
     }
@@ -759,6 +765,41 @@ Invoke-Test 'pending deletion overrides a stale HID package' {
         function Test-Path { param([string]$LiteralPath) $LiteralPath.EndsWith('Services\VirtualHID') }
         function Get-Item { New-OwnerRecord @{DeleteFlag=1} }
         Assert-Equal (Get-PadState) 'pending'
+    }
+}
+
+Invoke-Test 'matching cast pair stays external without writes' {
+    Invoke-Isolated 'cast-drivers' 'install' {
+        . Set-InstallMocks
+        $script:packages = @($script:castDisplay, $script:castAudio)
+        $state = Get-PadState
+        Assert-Equal (& $script:installBlock) 'external-cast'
+        Assert-Equal $script:pnpCalls.Count 0
+        Assert-Equal $script:ownerExists $false
+    }
+}
+
+foreach ($existing in 'VirtualAudio','VirtualDisplayDriver') {
+    Invoke-Test "preserve $existing when supplementing and removing the other cast package" {
+        Invoke-Isolated 'cast-drivers' 'install' {
+            . Set-InstallMocks
+            $keep, $add = if ($existing -eq 'VirtualAudio') {
+                $script:castAudio, $script:castDisplay
+            } else {
+                $script:castDisplay, $script:castAudio
+            }
+            $script:packages = @($keep)
+            $state = Get-PadState
+            Assert-Equal (& $script:installBlock) 'installed'
+            Assert-Equal @(Get-Calls '/add-driver').Count 1
+            Assert-Equal $script:ownerRecord.Values["Reuse$existing"] (Get-PadIdentity $keep)
+            Assert-Equal $script:ownerRecord.Values[$add.Service] (Get-PadIdentity $add)
+            $action = 'remove'
+            Remove-Item -LiteralPath Function:Invoke-PadTool
+            . Set-RemovalMocks -Packages $script:packages -OwnerValues $script:ownerRecord.Values
+            Assert-Equal (& $script:removeBlock) 'external-cast'
+            Assert-Equal ($script:deletedPackages -join ',') $add.Name
+        }
     }
 }
 

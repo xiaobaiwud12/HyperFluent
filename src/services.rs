@@ -11,7 +11,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::Services::*;
 
+mod handoff;
 pub mod lan;
+
+const MICONT: (&str, &str) = ("micont_service", r"MiSmartShare\micont_service.exe");
+const HANDOFF: (&str, &str) = ("handoff_service", r"MiSmartShare\handoff\handoff_svc.exe");
 
 pub(crate) const SERVICES: &[(&str, &str)] = &[
     ("MiService", r"MiService\MiService.exe"),
@@ -21,9 +25,9 @@ pub(crate) const SERVICES: &[(&str, &str)] = &[
     ),
     ("XiaomiService", "XiaomiService.exe"),
     ("MAFSvr", r"MiSmartShare\MAFSvr.exe"),
-    ("micont_service", r"MiSmartShare\micont_service.exe"),
+    MICONT,
     ("DistributedService", r"MiSmartShare\DistributedService.exe"),
-    ("handoff_service", r"MiSmartShare\handoff\handoff_svc.exe"),
+    HANDOFF,
     ("dist_service", r"MiSmartShare\dist_service.exe"),
     ("MiPlayCastService", r"MiSmartShare\MiPlayCastService.exe"),
 ];
@@ -108,10 +112,23 @@ impl Handle {
         Ok(matches_path(&command, path).then_some(start))
     }
 
+    fn process_status(&self) -> Result<SERVICE_STATUS_PROCESS> {
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0;
+        check(unsafe {
+            QueryServiceStatusEx(
+                self.0,
+                SC_STATUS_PROCESS_INFO,
+                (&raw mut status).cast(),
+                size_of_val(&status) as u32,
+                &mut needed,
+            )
+        })?;
+        Ok(status)
+    }
+
     fn state(&self) -> Result<u32> {
-        let mut status = SERVICE_STATUS::default();
-        check(unsafe { QueryServiceStatus(self.0, &mut status) })?;
-        Ok(status.dwCurrentState)
+        Ok(self.process_status()?.dwCurrentState)
     }
 
     fn wait(&self, target: u32) -> Result<()> {
@@ -200,7 +217,13 @@ impl Handle {
             if state == SERVICE_STOPPED {
                 check(unsafe { StartServiceW(service.0, 0, null()) })?;
             }
-            service.wait(SERVICE_RUNNING)?;
+            if name == HANDOFF.0 {
+                service.wait(SERVICE_RUNNING).context(
+                    "应用接力未就绪。如持续显示「启动中」超过 3 分钟，请选择「修复应用接力」",
+                )?;
+            } else {
+                service.wait(SERVICE_RUNNING)?;
+            }
             if name == "MiDeviceService" {
                 ensure!(
                     service.owned_start_type(path)? == Some(SERVICE_AUTO_START),
@@ -371,6 +394,12 @@ pub fn run(
     targets: &[String],
     confirmed: Option<&str>,
 ) -> Result<()> {
+    if action == "repair-handoff" {
+        let [pid] = targets else {
+            bail!("需要检查时的应用接力进程号");
+        };
+        return handoff::repair(profile, pid.parse().context("应用接力进程号无效")?, confirmed);
+    }
     if confirmed.is_some() {
         ensure!(
             matches!(action, "start" | "automatic")
@@ -452,18 +481,28 @@ pub fn run(
             Some(handle) => handle.owned_start_type(&root.join(member))?,
             None => None,
         };
+        let mut pending_pid = None;
         let state = match service {
             None => "missing",
             Some(_) if start_type.is_none() => "external",
-            Some(handle) => match handle.state()? {
-                SERVICE_RUNNING => "running",
-                SERVICE_STOPPED => "stopped",
-                SERVICE_START_PENDING => "starting",
-                SERVICE_STOP_PENDING => "stopping",
-                _ => "paused",
-            },
+            Some(handle) => {
+                let status = handle.process_status()?;
+                match status.dwCurrentState {
+                    SERVICE_RUNNING => "running",
+                    SERVICE_STOPPED => "stopped",
+                    SERVICE_START_PENDING => {
+                        if name == HANDOFF.0 && handoff::pending(&status, status.dwProcessId) {
+                            pending_pid = Some(status.dwProcessId);
+                        }
+                        "starting"
+                    }
+                    SERVICE_STOP_PENDING => "stopping",
+                    _ => "paused",
+                }
+            }
         };
         results.push(json!({"name": name, "state": state, "startType":start_type,
+            "pendingHandoffPid":pending_pid,
             "lanManaged": managed_lan && lan::MEMBERS.contains(&name),
             "mipcLanRecord": mipc_record.as_ref().filter(|_| lan::MEMBERS.contains(&name))}));
     }

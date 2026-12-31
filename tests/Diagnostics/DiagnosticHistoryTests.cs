@@ -34,6 +34,12 @@ internal static class DiagnosticHistoryTests
             history = DiagnosticHistory.Append(history, utc, step, result, code);
             utc = utc.AddSeconds(1);
         }
+        Write(DiagnosticStep.BackgroundLaunch, DiagnosticResult.Started);
+        Write(DiagnosticStep.ServiceWait, DiagnosticResult.Timeout);
+        Write(DiagnosticStep.RedirectMain, DiagnosticResult.Started);
+        Write(DiagnosticStep.BackgroundWindow, DiagnosticResult.Completed);
+        Write(DiagnosticStep.HostRetry, DiagnosticResult.Started);
+        Write(DiagnosticHistory.Command(["services", "repair-handoff", "--confirmed-manager", privateText, "22016"]), DiagnosticResult.Completed);
         Write(DiagnosticHistory.Command(["deploy-account", privateText]), DiagnosticResult.Completed);
         Write(DiagnosticHistory.Progress("注册并启动服务 · MiService"), DiagnosticResult.Started);
         Write(DiagnosticHistory.Command(["services", "start", "MiService"]), DiagnosticResult.Failed, 5);
@@ -49,7 +55,9 @@ internal static class DiagnosticHistoryTests
         string file = Path.Combine(directory, "history.bin");
         File.WriteAllBytes(file, history);
         string report = DiagnosticHistory.Describe(File.ReadAllBytes(file), utc);
-        foreach (string expected in new[] { "提取并验证小米账号组件 · 完成", "登记并启动小米账号服务 · 失败 · 代码 5",
+        foreach (string expected in new[] { "后台登录启动 · 开始", "等待互联服务 · 超时", "收到二次启动主窗口请求 · 开始",
+            "后台实例显示主窗口 · 完成", "重试启动互联宿主 · 开始", "修复应用接力 · 完成",
+            "提取并验证小米账号组件 · 完成", "登记并启动小米账号服务 · 失败 · 代码 5",
             "互联登录自检 · 初始化异常信号", "XiaomiPCManager.dll 比对 · 与原包不同", "还原小米电脑管家 DLL · 失败 · 代码 1",
             "完整运行时校验 · 完成", "摄像头驱动 · 复用已有驱动", "总线和 HID 驱动 · 活动设备或绑定异常", "硬件详细参数查询 · 开始" })
             if (!report.Contains(expected)) throw new InvalidDataException("Missing recorded operation: " + expected);

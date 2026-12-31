@@ -219,6 +219,11 @@ public sealed partial class MainWindow
         };
         toastTimer.Tick += TickToasts;
         osdTimer.Tick += CheckLockKeys;
+        AppWindow.Changed += (window, args) =>
+        {
+            if (args.DidVisibilityChange && window.IsVisible && loginSession)
+                DiagnosticHistory.Record(DiagnosticStep.BackgroundWindow, DiagnosticResult.Completed);
+        };
         AppWindow.Closing += async (_, args) =>
         {
             if (!Configuring && !quitting && background && (manager.Listening || loginWait.IsEnabled || toolClient != null))
@@ -585,19 +590,34 @@ public sealed partial class MainWindow
         bool waiting = false;
         await Execute(async () =>
         {
-            waiting = Environment.TickCount64 < loginDeadline && manager.AwaitingAutomaticServices()
-                && !manager.AutomaticServicesReady();
-            if (waiting) return;
+            if (Environment.TickCount64 < loginDeadline && manager.AwaitingAutomaticServices()
+                && !manager.AutomaticServicesChanged())
+            {
+                waiting = true;
+                return;
+            }
             await manager.RefreshServicesAsync();
             if (ExitPending) return;
             if (manager.AwaitingAutomaticServices())
-                throw new InvalidOperationException("等待互联服务启动超时，请在「组件」中检查服务状态。");
-            await StartLoginShare();
+            {
+                if (Environment.TickCount64 < loginDeadline)
+                {
+                    UpdateDashboard();
+                    waiting = true;
+                    return;
+                }
+                DiagnosticHistory.Record(DiagnosticStep.ServiceWait, DiagnosticResult.Timeout);
+                throw new TimeoutException(manager.PendingHandoffPid != null
+                    ? "应用接力仍在启动，请在「组件 → 系统服务」中选择「修复应用接力」。"
+                    : "等待互联服务启动超时，请在「组件」中检查服务状态。");
+            }
+            DiagnosticHistory.Record(DiagnosticStep.ServiceWait, ServicesReady ? DiagnosticResult.Completed : DiagnosticResult.NotReady);
+            await StartLoginShare(retryHost: loginSession);
         }, passive: true);
         if (waiting || ExitPending) return;
         loginWait.Stop();
         UpdateDashboard();
-        FinishLogin();
+        if (loginSession) FinishLogin();
     }
 
     private void FinishLogin()

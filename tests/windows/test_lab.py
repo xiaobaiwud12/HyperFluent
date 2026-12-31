@@ -163,6 +163,51 @@ class LabRoles(unittest.TestCase):
                     self.assertEqual(files[title + ext], directory / ("HyperFluent-0.6.4-win-x64" + ext))
             receipt.assert_not_called()
 
+    def test_no_snapshot_after_diagnostic_pass_during_shutdown(self):
+        settings = guest("11", "takeover")
+        settings.timeout = 60
+        messages = "HF BOOT 26100\nHF DIAGNOSTIC PASS takeover 0.6.7-rc.4 26100\n"
+        (self.base / "serial.log").write_text(messages, encoding="ascii")
+        with (patch.object(lab.subprocess, "Popen") as popen,
+              patch.object(lab.time, "monotonic", side_effect=[0, 15]),
+              patch.object(lab.time, "sleep") as sleep):
+            process = popen.return_value.__enter__.return_value
+            process.poll.side_effect = [None, 0, 0]
+            process.returncode = 0
+            shutdown = {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}}
+            def finish(_):
+                popen.call_args.kwargs["stdout"].write(json.dumps(shutdown).encode())
+            sleep.side_effect = finish
+            self.assertEqual(lab.launch(settings, self.base, []), messages)
+            commands = [json.loads(call.args[0])["execute"] for call in process.stdin.write.call_args_list]
+            self.assertEqual(commands, ["qmp_capabilities"])
+
+    def test_startup_recovery_needs_fault_evidence_and_never_writes_a_receipt(self):
+        settings = guest("11", "managed")
+        self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+        settings.base = settings.packages = self.base
+        settings.tier, settings.installer, settings.redist = "primary", "original.exe", None
+        settings.img, settings.discard = "qemu-img", False
+        target = self.base / "diag-startup"
+        target.mkdir()
+        with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+              patch.object(lab, "write_receipt") as receipt, patch.object(lab.subprocess, "run")):
+            settings.version = "0.6.7"
+            with self.assertRaisesRegex(ValueError, "diagnostic-only"):
+                lab.run_checks(settings, target, startup_recovery=True)
+            settings.version = "0.6.7-rc.2"
+            with self.assertRaisesRegex(ValueError, "diagnostic-only"):
+                lab.run_checks(settings, self.base / "candidate", startup_recovery=True)
+            disc.assert_not_called()
+            result = "HF DIAGNOSTIC PASS managed 0.6.7-rc.2 26100\n"
+            launch.return_value = result
+            with self.assertRaisesRegex(RuntimeError, "Missing startup recovery evidence"):
+                lab.run_checks(settings, target, startup_recovery=True)
+            launch.return_value = "HF startup recovery verified managed\n" + result
+            lab.run_checks(settings, target, startup_recovery=True)
+            self.assertIn("StartupRecovery.ps1", disc.call_args.args[2])
+            receipt.assert_not_called()
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

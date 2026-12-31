@@ -84,6 +84,13 @@ public partial class App : Application
         var primary = AppInstance.FindOrRegisterForKey("HyperFluent.Desktop");
         if (!primary.IsCurrent)
         {
+            // A second login command has no UI work. Avoid redirecting it as
+            // a launch activation, where an empty argument list opens main.
+            if (command is ["--background"])
+            {
+                Exit();
+                return;
+            }
             if (command is ["--send", ..] or ["--control-center"]) AllowSetForegroundWindow(primary.ProcessId);
             await primary.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
             Exit();
@@ -97,7 +104,11 @@ public partial class App : Application
             queue.TryEnqueue(() =>
             {
                 if (arguments is ["--msi-uninstall", "2" or "3" or "4" or "5"] or ["--msi-prepare-install"]) window.ExitForMaintenance();
-                else window.Reopen(arguments);
+                else
+                {
+                    if (arguments.Length == 0) DiagnosticHistory.Record(DiagnosticStep.RedirectMain, DiagnosticResult.Started);
+                    window.Reopen(arguments);
+                }
             });
         };
         await window.Start(command);

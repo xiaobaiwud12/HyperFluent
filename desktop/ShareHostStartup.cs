@@ -4,6 +4,21 @@ namespace HyperFluent.Desktop;
 
 internal sealed class ShareHostStartup(Func<bool> ready, Action checkExit, TimeProvider clock)
 {
+    private sealed class LaunchExited(string message) : InvalidOperationException(message);
+    private sealed class LaunchTimedOut(string message) : TimeoutException(message);
+
+    internal static async Task StartOnLoginAsync(Func<Task> start, Func<Task> prepareRetry)
+    {
+        try { await start(); }
+        catch (Exception error) when (error is LaunchExited or LaunchTimedOut)
+        {
+            // Only a new, confirmed-exited child can be replaced. Existing hosts
+            // and callbacks on a live session must never be replayed here.
+            await prepareRetry();
+            await start();
+        }
+    }
+
     internal async Task WaitForLaunchAsync(Process host, Action<int, bool> onExit)
     {
         // Snapshot this launch's phase before dispatching the exit to the window.
@@ -27,7 +42,11 @@ internal sealed class ShareHostStartup(Func<bool> ready, Action checkExit, TimeP
             checkExit();
             bool available = ready();
             if (host is { HasExited: true })
-                throw new InvalidOperationException($"互联宿主提前退出，退出码 0x{host.ExitCode:X8}。");
+            {
+                string message = $"互联宿主提前退出，退出码 0x{host.ExitCode:X8}。";
+                if (launched) throw new LaunchExited(message);
+                throw new InvalidOperationException(message);
+            }
             if (available) return;
             if (clock.GetElapsedTime(start) >= TimeSpan.FromSeconds(seconds)) break;
             await Task.Delay(250);
@@ -43,6 +62,6 @@ internal sealed class ShareHostStartup(Func<bool> ready, Action checkExit, TimeP
         {
             throw new TimeoutException(timeout + "已请求结束本次启动的宿主，尚未确认退出。", error);
         }
-        throw new TimeoutException(timeout + "已清理本次启动的宿主。请重试或打开管家检查首次设置。");
+        throw new LaunchTimedOut(timeout + "已清理本次启动的宿主。请重试或打开管家检查首次设置。");
     }
 }

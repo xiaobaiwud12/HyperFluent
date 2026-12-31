@@ -20,9 +20,20 @@ public sealed partial class MainWindow
         if (ExitPending) throw new OperationCanceledException("正在退出 HyperFluent。");
     }
 
-    private async Task StartLoginShare()
+    private async Task StartLoginShare(bool retryHost = false)
     {
-        await manager.StartShareAsync();
+        if (retryHost)
+        {
+            await ShareHostStartup.StartOnLoginAsync(manager.StartShareAsync, async () =>
+            {
+                await Task.Delay(loginWait.Interval);
+                ThrowIfExiting();
+                await manager.ConnectAsync();
+                ThrowIfExiting();
+                DiagnosticHistory.Record(DiagnosticStep.HostRetry, DiagnosticResult.Started);
+            });
+        }
+        else await manager.StartShareAsync();
         if (ExitPending || !manager.Listening || !manager.ManagedRuntime || AccountServiceUnavailable) return;
         if (await CheckLogin() is not null)
             ShowToast(null, "account", "互联账号初始化异常", "点击打开组件，检查是否需要恢复。", 6, ViewComponents);

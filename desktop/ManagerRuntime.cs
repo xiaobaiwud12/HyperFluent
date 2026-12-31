@@ -49,6 +49,7 @@ internal sealed class ManagerRuntime
     internal bool OwnsHost => ownedHost is { HasExited: false };
     internal Dictionary<string, string> Services { get; private set; } = [];
     internal Dictionary<string, int> StartupModes { get; private set; } = [];
+    internal uint? PendingHandoffPid { get; private set; }
     internal HashSet<string> LanServices { get; private set; } = [];
     internal string? MipcLanRecord { get; private set; }
     internal const string MipcLanHint = "发现 MIPCPlus 局域网修复记录。请先在原工具中核对并还原，再更改相关服务。";
@@ -303,6 +304,8 @@ internal sealed class ManagerRuntime
             item => item.GetProperty("name").GetString()!, item => item.GetProperty("state").GetString()!);
         StartupModes = results.EnumerateArray().Where(item => item.GetProperty("startType").ValueKind == JsonValueKind.Number)
             .ToDictionary(item => item.GetProperty("name").GetString()!, item => item.GetProperty("startType").GetInt32());
+        var handoff = results.EnumerateArray().Single(item => item.GetProperty("name").ValueEquals("handoff_service"));
+        PendingHandoffPid = handoff.GetProperty("pendingHandoffPid").Deserialize<uint?>();
         ownsLanRepair = results.EnumerateArray().Any(item => item.GetProperty("lanManaged").GetBoolean());
         MipcLanRecord = results.EnumerateArray().Select(item => item.GetProperty("mipcLanRecord").GetString())
             .FirstOrDefault(path => path != null);
@@ -344,19 +347,33 @@ internal sealed class ManagerRuntime
             throw new InvalidOperationException("局域网服务配置与预期不符，请重新检查。");
     }
 
-    internal async Task ManageAsync(string action, params string[] services)
+    internal async Task RepairHandoffAsync(uint pid)
     {
-        string[] confirmation = ManagedRuntime && approvedManagerDigest is { } digest &&
-            action is "start" or "automatic" && services.All(Interconnect.Contains)
+        if (!ManagedRuntime || Running("XiaomiPCManager") || Running(ShareHost))
+            throw new InvalidOperationException("请先退出原版管家并停止独立互联。");
+        if (MipcLanRecord != null) throw new InvalidOperationException(MipcLanHint);
+        await RunServiceCommandAsync("repair-handoff", [pid.ToString()], true);
+        if (Services["handoff_service"] != "running")
+            throw new InvalidOperationException("应用接力尚未恢复，请刷新组件页核对。");
+    }
+
+    private async Task RunServiceCommandAsync(string action, string[] targets, bool allowConfirmedManager)
+    {
+        string[] confirmation = allowConfirmedManager && ManagedRuntime && approvedManagerDigest is { } digest
             ? ["--confirmed-manager", digest] : [];
         try
         {
-            await ElevateAsync(ReportStep, ["services", action, .. confirmation, .. services]);
+            await ElevateAsync(ReportStep, ["services", action, .. confirmation, .. targets]);
         }
         finally
         {
             await RefreshServicesAsync();
         }
+    }
+
+    internal async Task ManageAsync(string action, params string[] services)
+    {
+        await RunServiceCommandAsync(action, services, action is "start" or "automatic" && services.All(Interconnect.Contains));
         if (action is "automatic" or "manual")
         {
             if (services.Any(name => StartupModes[name] != (action == "automatic" ? 2 : 3)))
@@ -542,33 +559,41 @@ internal sealed class ManagerRuntime
     internal bool AwaitingAutomaticServices()
     {
         if (!ManagedRuntime || Running(ShareHost) || Running("XiaomiPCManager")) return false;
-        var pending = Interconnect.Where(name => Services[name] != "running").ToArray();
-        return pending.Length > 0 && pending.All(name => Services[name] == "starting"
-            || (Services[name] == "stopped" && StartupModes[name] == 2));
+        return DesktopLaunch.WaitForServices(Interconnect, Services, StartupModes);
     }
 
-    internal bool AutomaticServicesReady()
+    internal bool AutomaticServicesChanged()
     {
-        foreach (string name in Interconnect.Where(name => Services[name] != "running"))
+        foreach (string name in Interconnect)
         {
             using var service = new System.ServiceProcess.ServiceController(name);
-            if (service.Status != System.ServiceProcess.ServiceControllerStatus.Running) return false;
+            string state = service.Status switch
+            {
+                System.ServiceProcess.ServiceControllerStatus.Running => "running",
+                System.ServiceProcess.ServiceControllerStatus.StartPending => "starting",
+                System.ServiceProcess.ServiceControllerStatus.Stopped => "stopped",
+                _ => "unavailable"
+            };
+            if (state != Services[name] || state == "stopped" && (int)service.StartType != StartupModes[name])
+                return true;
         }
-        return true;
+        return false;
     }
 
     internal bool UseOfficialHost { get; set; }
 
     internal async Task StartShareAsync()
     {
-        DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Started);
+        // Every RPC goes through this method. Keep actual launches in the bounded history.
+        bool starting = !Listening;
+        if (starting) DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Started);
         try { await StartShareCoreAsync(); }
         catch (Exception error)
         {
             DiagnosticHistory.Failure(DiagnosticStep.HostStart, error);
             throw;
         }
-        DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Completed);
+        if (starting) DiagnosticHistory.Record(DiagnosticStep.HostStart, DiagnosticResult.Completed);
     }
 
     private async Task StartShareCoreAsync()
