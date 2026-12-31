@@ -342,6 +342,48 @@ class LabRoles(unittest.TestCase):
                     self.assertIn("Write-Stage '" + marker[3:] + "'", script)
             receipt.assert_not_called()
 
+    def test_oem_netfilter_is_an_isolated_original_only_control(self):
+        settings = guest("11", "oem-netfilter")
+        self.assertEqual(settings.base_key, "11-oem")
+        self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+        settings.base, settings.tier = self.base, "primary"
+        settings.installer, settings.accept_xiaomi_terms = "original.exe", True
+        settings.discard = settings.startup_recovery = False
+        settings.packages = settings.version = settings.previous = settings.old_builds = None
+        settings.fixture = settings.webview = settings.redist = None
+        target = self.base / "diag-netfilter"
+        trace = ["HF OEM control clean", "HF OEM control running", "HF OEM control uninstalled",
+                 "HF reboot before checking OEM removal", "HF OEM control retained",
+                 "HF DIAGNOSTIC PASS oem-netfilter 6.0.2.47 26100"]
+        with (patch.object(lab, "run_overlay") as overlay, patch.object(lab, "write_receipt") as receipt,
+              patch.object(lab.subprocess, "check_output", return_value="a" * 40)):
+            for key, bad in (("base_key", "11-device"), ("base_key", "10-oem"), ("tier", "compatible"),
+                             ("installer", None), ("accept_xiaomi_terms", False), ("packages", self.base),
+                             ("version", "0.6.7"), ("startup_recovery", True), ("previous", "previous.msi")):
+                with patch.object(settings, key, bad), self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            with self.assertRaises(ValueError):
+                lab.run_checks(settings, self.base / "formal")
+            overlay.assert_not_called()
+            for broken in (trace[::-1], trace[:1] + trace, trace[:-1] + ["HF PASS oem-netfilter 6.0.2.47 26100"],
+                           *(trace[:i] + trace[i+1:] for i in range(len(trace)))):
+                overlay.return_value = "\n".join(broken)
+                with self.assertRaises(RuntimeError):
+                    lab.run_checks(settings, target)
+            for result in ("retained", "removed"):
+                trace[-2] = f"HF OEM control {result}"
+                overlay.return_value = "\n".join(trace)
+                lab.run_checks(settings, target)
+            files = overlay.call_args.args[3]
+            self.assertEqual([name for name in files if name.endswith((".msi", ".zip", ".exe"))], ["Xiaomi.exe"])
+            self.assertEqual(files["Xiaomi.exe"], Path(settings.installer))
+            self.assertEqual(files["Version.txt"], files["Runtime.txt"])
+            self.assertEqual(files["Runtime.txt"], b"6.0.2.47")
+            self.assertIn("OemNetFilter.ps1", files["Guest.ps1"].decode("utf-8-sig"))
+            self.assertIn("OemNetFilter.ps1", files)
+            self.assertIn("Source.txt", files)
+            receipt.assert_not_called()
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

@@ -16,7 +16,8 @@ DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
 
 def configure_guest(settings):
     settings.build = "19044" if settings.os == "10" else "26100"
-    settings.role = {"takeover": "oem", "takeover-upgrade": "oem", "coexist": "oem", "device": "device"}.get(settings.scenario, "standard")
+    settings.role = {"takeover": "oem", "takeover-upgrade": "oem", "coexist": "oem",
+                     "oem-netfilter": "oem", "device": "device"}.get(settings.scenario, "standard")
     oem = settings.role != "standard"
     settings.base_key = f"{settings.os}-{settings.role}" if oem else settings.os
     # The device service needs the separator. Each boot task accepts exactly one ID.
@@ -249,8 +250,39 @@ def check_base(settings):
     return base
 
 
+def run_overlay(settings, target, base, files):
+    disc(target / "test.iso", "HFTEST", files)
+    subprocess.run([settings.img, "create", "-f", "qcow2", "-F", "qcow2", "-b",
+                    str(base / "disk.qcow2"), str(target / "disk.qcow2")], check=True)
+    shutil.copyfile(base / "vars.fd", target / "vars.fd")
+    return launch(settings, target, [target / "test.iso"])
+
+
+def run_netfilter(settings, target, base):
+    if (not target.name.startswith("diag-") or settings.base_key != "11-oem" or settings.tier != "primary"
+            or not settings.installer or not settings.accept_xiaomi_terms or settings.packages or settings.version
+            or settings.startup_recovery or settings.previous or settings.fixture or settings.old_builds
+            or settings.redist or settings.webview):
+        raise ValueError("OEM control requires diag-, Win11 OEM, primary installer and accepted terms only")
+    script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
+    files = {name: guest_script(name, settings) for name in
+             ("Guest.ps1", "Ui.ps1", "Inventory.ps1", "Runtime.ps1", "OemNetFilter.ps1")}
+    files.update({"Scenario.txt": b"oem-netfilter", "Version.txt": b"6.0.2.47", "Runtime.txt": b"6.0.2.47",
+                  "Source.txt": f"diagnostic scripts={script} OEM only".encode("ascii"),
+                  "Xiaomi.exe": Path(settings.installer)})
+    if settings.evaluation:
+        files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
+    messages = run_overlay(settings, target, base, files)
+    check_result(messages, settings.scenario, "6.0.2.47", settings.build, True, False)
+    if settings.discard:
+        (target / "test.iso").unlink()
+        (target / "disk.qcow2").unlink()
+
+
 def run_checks(settings, target, startup_recovery=False):
     base = check_base(settings)
+    if settings.scenario == "oem-netfilter":
+        return run_netfilter(settings, target, base)
     diagnostic = target.name.startswith("diag-")
     version = r"[0-9]+\.[0-9]+\.[0-9]+"
     local_rc = re.fullmatch(version + r"-rc\.[1-9][0-9]?", settings.version)
@@ -325,11 +357,7 @@ def run_checks(settings, target, startup_recovery=False):
         files["VcRedist.exe"] = Path(settings.redist)
     if settings.scenario == "coexist":
         files["WebView.zip"] = Path(settings.webview)
-    disc(target / "test.iso", "HFTEST", files)
-    subprocess.run([settings.img, "create", "-f", "qcow2", "-F", "qcow2", "-b",
-                    str(base / "disk.qcow2"), str(target / "disk.qcow2")], check=True)
-    shutil.copyfile(base / "vars.fd", target / "vars.fd")
-    messages = launch(settings, target, [target / "test.iso"])
+    messages = run_overlay(settings, target, base, files)
     check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery)
     if not diagnostic:
         write_receipt(target, settings, build, packages, messages, startup_recovery)
@@ -340,6 +368,13 @@ def run_checks(settings, target, startup_recovery=False):
 
 def check_result(messages, scenario, version, build, diagnostic, startup_recovery):
     lines = messages.splitlines()
+    if scenario == "oem-netfilter":
+        observed = [line for line in lines if line.startswith(("HF OEM control ", "HF reboot before "))]
+        expected = ["HF OEM control clean", "HF OEM control running", "HF OEM control uninstalled",
+                    "HF reboot before checking OEM removal"]
+        if (not diagnostic or observed[:-1] != expected
+                or observed[-1] not in ("HF OEM control removed", "HF OEM control retained")):
+            raise RuntimeError("Incomplete OEM netfilter2 control")
     if scenario == "reentry":
         expected = ["HF reentry deployment interrupted", "HF reentry deployment recovered",
                     "HF reentry repair protected", "HF reentry repair recovered",
@@ -403,10 +438,10 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=[
         "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
-        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry",
+        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry", "oem-netfilter",
     ], default="lifecycle")
     settings = parser.parse_args()
-    if settings.scenario in ("recovery-064", "reentry") and settings.action != "run":
+    if settings.scenario in ("recovery-064", "reentry", "oem-netfilter") and settings.action != "run":
         parser.error("Recovery is a run-only diagnostic")
     if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
         if settings.tier != "primary" or settings.fixture or (settings.version == "0.6.4" and not settings.redist):
@@ -420,7 +455,9 @@ def main():
     if not settings.name:
         parser.error("prepare and run require --name")
     if settings.action == "run":
-        required = {"--base": settings.base, "--packages": settings.packages, "--version": settings.version}
+        required = {"--base": settings.base}
+        if settings.scenario != "oem-netfilter":
+            required.update({"--packages": settings.packages, "--version": settings.version})
         if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
             required["--previous"] = settings.previous
         if settings.scenario == "recovery-064":
@@ -429,7 +466,7 @@ def main():
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
         if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade",
-                                 "takeover-upgrade", "reentry"):
+                                 "takeover-upgrade", "reentry", "oem-netfilter"):
             required["--installer"] = settings.installer
             required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
         if settings.scenario == "coexist":
