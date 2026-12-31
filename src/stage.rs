@@ -544,12 +544,21 @@ fn removal_preserves_modified_files_and_unknown_account_data() -> Result<()> {
     fs::write(installed.join("extra"), b"user")?;
     let mut matched = Vec::new();
     let mut kept = Vec::new();
-    compare_directory(&installed, &original, Path::new(""), &mut matched, &mut kept, &mut Vec::new())?;
+    compare_directory(
+        &installed,
+        &original,
+        Path::new(""),
+        &mut matched,
+        &mut kept,
+        &mut Vec::new(),
+    )?;
     finish_staging(&root, Ok(()))?;
     kept.sort();
     assert_eq!(matched, [PathBuf::from("same")]);
     assert_eq!(kept, [PathBuf::from("edited"), PathBuf::from("extra")]);
-    assert!(generated_data(Path::new(r"MiService\Icon\12345678-1234-1234-1234-123456789abc.jpg")));
+    assert!(generated_data(Path::new(
+        r"MiService\Icon\12345678-1234-1234-1234-123456789abc.jpg"
+    )));
     assert!(!generated_data(Path::new(r"MiService\Icon\other.jpg")));
     assert!(!generated_data(Path::new(r"MiService\Logs\user.txt")));
     Ok(())
@@ -647,54 +656,47 @@ pub fn uninstall(
     let full = action == "uninstall-full";
     crate::progress::next("验证托管运行时路径、版本和签名");
     let mut pending = false;
-    let root = crate::runtime::managed(profile)?;
+    let original = crate::runtime::managed(profile)?;
+    let base = original.parent().unwrap();
+    let previous = crate::removal::Removal::load(&original)?;
     ensure!(
-        fs::canonicalize(&root)?
-            == fs::canonicalize(crate::runtime::program_files()?)?
-                .join(r"HyperFluent\Runtime")
-                .join(profile.version),
-        "运行时目录已重定向"
+        previous.is_none() || !apply || full,
+        "请继续完成上次完整卸载"
     );
-    crate::runtime::verify(profile, &root)?;
+    let renamed = !original.try_exists()?;
+    let root = if renamed {
+        previous
+            .as_ref()
+            .context("运行时目录不存在")?
+            .retained(&original)
+    } else {
+        original.clone()
+    };
+    let expected = fs::canonicalize(crate::runtime::program_files()?)?
+        .join(r"HyperFluent\Runtime")
+        .join(root.file_name().unwrap());
+    ensure!(fs::canonicalize(&root)? == expected, "运行时目录已重定向");
+    let installed = root.metadata()?.creation_time();
+    if !renamed {
+        crate::runtime::verify(profile, &root)
+            .context("请先在「检查与修复」中恢复同版本原件，再卸载")?;
+        crate::services::check_removal(profile, &root)?;
+        crate::runtime::check_client_removal(profile)?;
+        crate::direct::run(profile, "status")?;
+        for group in ["camera-drivers", "cast-drivers", "pad-drivers"] {
+            let state = crate::drivers::run(profile, group, "status", None)?;
+            ensure!(
+                crate::drivers::unmanaged(&state)
+                    || matches!(state.as_str(), "installed" | "partial"),
+                "驱动组 {group} 无法安全移除：{state}"
+            );
+        }
+    }
     if apply && !full {
         crate::services::require_detached(&root)?;
     }
-    if full {
-        crate::progress::next("核对账号和设备服务归属并检查局域网配置还原");
-        let account = crate::services::owns(&root, "MiService")?
-            && crate::runtime::clients(profile, "status")? == "registered";
-        let device = crate::services::owns(&root, "MiDeviceService")?;
-        pending = crate::services::remove_owned(profile, &root)?;
-        crate::progress::next("移除托管直连规则");
-        crate::direct::run(profile, "remove")?;
-        crate::progress::next("清理本次部署生成的小米服务日志");
-        pending |= crate::logs::remove(root.metadata()?.created()?, account, device)?;
-    }
-    if apply {
-        for group in ["camera-drivers", "cast-drivers", "pad-drivers"] {
-            crate::progress::next(&format!(
-                "核对并卸载驱动 · {}",
-                crate::progress::driver(group)
-            ));
-            let mut state = crate::drivers::run(profile, group, "status", None)?;
-            if full && matches!(state.as_str(), "installed" | "partial") {
-                state = crate::drivers::run(profile, group, "remove", None)
-                    .with_context(|| format!("移除驱动失败：{group}"))?;
-            }
-            pending |= full && state == "pending";
-            ensure!(
-                crate::drivers::unmanaged(&state),
-                "请先检查并移除托管互联驱动：{group}"
-            );
-        }
-        crate::progress::next("确认直连规则已移除");
-        ensure!(
-            crate::direct::run(profile, "status")? == "missing",
-            "请先移除直连规则"
-        );
-    }
     let parent = if apply {
-        root.parent().unwrap().to_owned()
+        base.to_owned()
     } else {
         std::env::temp_dir()
     };
@@ -709,7 +711,7 @@ pub fn uninstall(
         let services = root.join("MiService");
         if services.is_dir() {
             let device = services.join("MiDeviceService").is_dir();
-            let account = !device || services.join("MiService.exe").is_file();
+            let account = renamed || !device || services.join("MiService.exe").is_file();
             deploy_services(profile, input, installer, &reference, account, device)?;
         }
         crate::progress::next("逐项比对运行时文件，保留用户修改");
@@ -737,19 +739,66 @@ pub fn uninstall(
         }
     }
     finish_staging(&staging, result)?;
-    let retained = parent.join(format!("{}-保留-{}", profile.version, std::process::id()));
-    if apply {
+    let record = if full && previous.is_none() {
+        let account = crate::services::owns(&root, "MiService")?
+            && crate::runtime::clients(profile, "status")? == "registered";
+        let device = crate::services::owns(&root, "MiDeviceService")?;
+        Some(crate::removal::Removal::begin(&root, account, device)?)
+    } else {
+        previous
+    };
+    let retained = match &record {
+        Some(entry) => entry.retained(&original),
+        None => parent.join(format!("{}-保留-{}", profile.version, std::process::id())),
+    };
+    if apply && !renamed {
         ensure!(!retained.try_exists()?, "保留目录已存在");
+        if let Some(entry) = &record {
+            crate::progress::next("核对账号和设备服务归属并检查局域网配置还原");
+            pending = crate::services::remove_owned(profile, &root)?;
+            crate::progress::next("移除托管直连规则");
+            crate::direct::run(profile, "remove")?;
+            crate::progress::next("清理本次部署生成的小米服务日志");
+            pending |=
+                crate::logs::remove(root.metadata()?.created()?, entry.account, entry.device)?;
+        }
+        for group in ["camera-drivers", "cast-drivers", "pad-drivers"] {
+            crate::progress::next(&format!(
+                "核对并卸载驱动 · {}",
+                crate::progress::driver(group)
+            ));
+            let mut state = crate::drivers::run(profile, group, "status", None)?;
+            if full && matches!(state.as_str(), "installed" | "partial") {
+                state = crate::drivers::run(profile, group, "remove", None)
+                    .with_context(|| format!("移除驱动失败：{group}"))?;
+            }
+            pending |= full && state == "pending";
+            ensure!(
+                crate::drivers::unmanaged(&state),
+                "请先检查并移除托管互联驱动：{group}"
+            );
+        }
+        crate::progress::next("确认直连规则已移除");
+        ensure!(
+            crate::direct::run(profile, "status")? == "missing",
+            "请先移除直连规则"
+        );
         crate::progress::next("移除托管的管家和账号组件登记");
         crate::runtime::clients(profile, "remove")?;
-        let working = match fs::rename(&root, &retained) {
-            Ok(()) => &retained,
-            Err(error) if full && error.raw_os_error() == Some(32) => {
-                move_on_restart(&root, Some(&retained))?;
-                pending = true;
-                &root
+    }
+    if apply {
+        let working = if renamed {
+            &retained
+        } else {
+            match fs::rename(&root, &retained) {
+                Ok(()) => &retained,
+                Err(error) if full && error.raw_os_error() == Some(32) => {
+                    move_on_restart(&root, Some(&retained))?;
+                    pending = true;
+                    &root
+                }
+                Err(error) => return Err(error).context("无法卸载，请先退出运行时"),
             }
-            Err(error) => return Err(error).context("无法卸载，请先退出运行时"),
         };
         let mut deferred = std::collections::HashSet::new();
         crate::progress::next(&format!(
@@ -758,6 +807,12 @@ pub fn uninstall(
         ));
         for path in &matched {
             let file = working.join(path);
+            if working == &original {
+                // A pending directory move must leave the signed tree usable until reboot.
+                move_on_restart(&retained.join(path), None)?;
+                deferred.insert(file);
+                continue;
+            }
             if let Err(error) = fs::remove_file(&file) {
                 if !full || !matches!(error.raw_os_error(), Some(5 | 32)) {
                     return Err(error).with_context(|| {
@@ -771,7 +826,14 @@ pub fn uninstall(
         }
         for path in folders.iter().map(Some).chain([None]) {
             let folder = path.map_or_else(|| working.clone(), |part| working.join(part));
-            if fs::read_dir(&folder)?.next().is_none() && folder != root {
+            if full
+                && path.is_none()
+                && working != &original
+                && fs::read_dir(&folder)?.next().is_none()
+            {
+                break;
+            }
+            if fs::read_dir(&folder)?.next().is_none() && working != &original {
                 fs::remove_dir(folder)?;
             } else if full
                 && fs::read_dir(&folder)?
@@ -780,6 +842,12 @@ pub fn uninstall(
                 let target = path.map_or_else(|| retained.clone(), |part| retained.join(part));
                 move_on_restart(&target, None)?;
                 deferred.insert(folder);
+            }
+        }
+        if full {
+            fs::remove_file(crate::removal::journal(&original))?;
+            if working != &original && fs::read_dir(working)?.next().is_none() {
+                fs::remove_dir(working)?;
             }
         }
         if full && fs::read_dir(&parent)?.next().is_none() {
@@ -793,7 +861,11 @@ pub fn uninstall(
     }
     println!(
         "{}",
-        serde_json::json!({"applied": apply, "matched":matched.len(), "preserved":kept,"retained":apply.then_some(retained)})
+        serde_json::json!({
+            "applied": apply, "matched": matched.len(), "preserved": kept,
+            "retained": apply.then_some(retained), "installed": installed,
+            "resuming": record.is_some(), "ownedAccount": record.is_some_and(|entry| entry.account)
+        })
     );
     Ok(pending)
 }

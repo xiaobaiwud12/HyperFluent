@@ -1,11 +1,14 @@
 mod adapter;
+mod digest;
 mod direct;
 mod drivers;
 mod installer;
 mod logs;
+mod osd;
 mod progress;
 #[cfg(test)]
 mod regression;
+mod removal;
 mod runtime;
 mod services;
 mod stage;
@@ -214,7 +217,9 @@ fn run() -> Result<()> {
             services::require_missing("MiService")?;
         }
         progress::next("解压小米电脑管家主程序和互联组件");
-        stage::deploy(profile, &mut file, &installer, &runtime::managed(profile)?)?;
+        let root = runtime::managed(profile)?;
+        ensure!(!removal::journal(&root).try_exists()?, "请先继续完成上次卸载");
+        stage::deploy(profile, &mut file, &installer, &root)?;
     }
     if with_account || with_device || args[0] == "deploy-account" {
         progress::next("提取并验证小米服务安装包 MiService2_Setup.exe");
@@ -280,5 +285,3 @@ fn run() -> Result<()> {
     println!("{report}");
     Ok(())
 }
-mod digest;
-mod osd;

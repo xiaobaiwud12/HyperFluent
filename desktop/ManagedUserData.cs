@@ -1,13 +1,11 @@
 using Microsoft.Win32;
-using System.Diagnostics;
 
 namespace HyperFluent.Desktop;
 
 internal static class ManagedUserData
 {
-    internal static void Remove(string runtime, string version, bool ownsAccount)
+    internal static void Remove(DateTime installed, string version, bool ownsAccount)
     {
-        var installed = new DirectoryInfo(runtime).CreationTimeUtc;
         var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         RemoveCache(Path.Combine(roaming, "MI"), installed);
         using var privacy = Registry.CurrentUser.OpenSubKey(@"Software\MI\Privacy", writable: true);
@@ -15,10 +13,7 @@ internal static class ManagedUserData
         RemoveConsent(privacy, "XiaomiPCManager", "35", version, installed);
         if (ownsAccount)
         {
-            var service = Path.Combine(runtime, "MiService", "MiService.exe");
-            var info = FileVersionInfo.GetVersionInfo(service);
-            var serviceVersion = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart).ToString();
-            RemoveConsent(privacy, "MiService", "2", serviceVersion, installed);
+            RemoveConsent(privacy, "MiService", "2", RuntimeProfile.For(version).Service, installed);
         }
     }
 

@@ -116,7 +116,10 @@ public sealed partial class MainWindow
         {
             if (silent && !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 return 1603;
-            var managed = ManagerRuntime.Versions.Where(version => Directory.Exists(ManagerRuntime.ManagedPath(version))).ToArray();
+            static bool Interrupted(string version) => File.Exists(
+                Path.Combine(Path.GetDirectoryName(ManagerRuntime.ManagedPath(version))!, ".removing-" + version));
+            var managed = ManagerRuntime.Versions.Where(version => Directory.Exists(ManagerRuntime.ManagedPath(version)) ||
+                Interrupted(version)).ToArray();
             StartupRestore? restore = null;
             if (HasStartupTransfer)
             {
@@ -127,12 +130,16 @@ public sealed partial class MainWindow
             if (!official && managed.Length > 1)
                 throw new InvalidOperationException("检测到多个托管运行时，请在组件页核对后再卸载。");
             bool removeRuntime = !official && managed.Length == 1;
+            if (managed.Any(Interrupted) && !removeRuntime)
+                throw new InvalidOperationException("存在未完成的运行时卸载，请先核对运行方式和原安装目录。");
             if (removeRuntime) manager.SelectVersion(managed[0]);
             progress.IsIndeterminate = false;
             status.Text = "请确认卸载范围。";
             string scope = removeRuntime
                 ? $"将退出托管的小米账号，可能影响本机同账号应用。清理本次部署的授权、缓存、日志和设置，移除小米 {ManagerRuntime.Version} 托管服务、驱动、直连规则和运行时。可能需要重启。"
                 : "保留原版管家及其服务和驱动。";
+            bool resume = removeRuntime && Interrupted(ManagerRuntime.Version);
+            if (resume) scope = "将核对上次卸载记录及同版本原包，继续移除托管组件并保留修改过的文件。";
             if (restore != null) scope += "\n" + restore.Changes;
             if (!removeRuntime && managed.Length != 0) scope += "\n当前使用原版，保留另存的托管运行时。";
             if (!removeRuntime) scope += "保留原版账号及其数据。";
@@ -143,7 +150,7 @@ public sealed partial class MainWindow
 
             applying = true;
             int stage = 0;
-            int count = removeRuntime ? 9 : 4;
+            int count = resume ? 8 : removeRuntime ? 9 : 4;
             progress.Maximum = count;
             void Step(string label)
             {
@@ -165,21 +172,32 @@ public sealed partial class MainWindow
                     }), CancellationToken.None)
                     : await ChooseInstaller();
                 if (source == null) return 1602;
-                Step("检查管家、剪贴板和互联宿主是否已退出");
-                await manager.PrepareManagedRemovalAsync();
-                Step("核对 MiService 归属并退出托管的小米账号");
-                if (manager.Services["MiService"] is not ("running" or "stopped" or "missing" or "external"))
-                    throw new InvalidOperationException("账号服务正在切换状态，请稍后重试。");
-                bool ownsAccount = manager.Services["MiService"] is "running" or "stopped";
-                if (ownsAccount)
+                Step("核对托管目录、原包、组件和驱动归属");
+                if (Directory.Exists(ManagerRuntime.Managed))
                 {
-                    if (!await ManagerRuntime.ClientsRegisteredAsync())
-                        throw new InvalidOperationException("无法确认小米账号服务的安装登记，请先在设置中补全账号组件。");
-                    if (manager.Services["MiService"] == "stopped") await manager.ManageAsync("start", "MiService");
-                    await SignOutManagedAccount();
+                    await manager.PrepareManagedRemovalAsync();
+                    if (manager.UsesModifiedManager)
+                        throw new InvalidOperationException("完整卸载需要小米签名原件，请先从「检查与修复」还原 XiaomiPCManager.dll。");
                 }
-                Step("清理本次部署的互联缓存和授权");
-                ManagedUserData.Remove(ManagerRuntime.Managed, ManagerRuntime.Version, ownsAccount);
+                var preview = await ManagerRuntime.PreviewRemovalAsync(source.FilePath);
+                if (resume != preview.GetProperty("resuming").GetBoolean())
+                    throw new InvalidOperationException("卸载记录已变化，请重新确认。");
+                var installed = DateTime.FromFileTimeUtc(preview.GetProperty("installed").GetInt64());
+                bool ownsAccount = preview.GetProperty("ownedAccount").GetBoolean();
+                if (!resume)
+                {
+                    Step("核对 MiService 归属并退出托管的小米账号");
+                    if (manager.Services["MiService"] is not ("running" or "stopped" or "missing" or "external"))
+                        throw new InvalidOperationException("账号服务正在切换状态，请稍后重试。");
+                    ownsAccount = manager.Services["MiService"] is "running" or "stopped";
+                    if (ownsAccount)
+                    {
+                        if (!await ManagerRuntime.ClientsRegisteredAsync())
+                            throw new InvalidOperationException("无法确认小米账号服务的安装登记，请先在设置中补全账号组件。");
+                        if (manager.Services["MiService"] == "stopped") await manager.ManageAsync("start", "MiService");
+                        await SignOutManagedAccount();
+                    }
+                }
                 Step("启动托管运行时清理程序");
                 manager.ReportStep = (current, total, label) =>
                 {
@@ -188,6 +206,8 @@ public sealed partial class MainWindow
                 };
                 restart = await manager.RemoveManagedAsync(source.FilePath);
                 manager.ReportStep = null;
+                Step("清理本次部署的互联缓存和授权");
+                ManagedUserData.Remove(installed, ManagerRuntime.Version, ownsAccount);
             }
             Step("恢复开机启动设置，移除互传右键扩展和「发送到」快捷方式");
             await RemoveIntegration(restore);

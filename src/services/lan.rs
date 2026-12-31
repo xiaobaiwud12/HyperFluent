@@ -311,15 +311,27 @@ pub fn recover(profile: Profile, expected_pid: u32) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn preflight(profile: Profile, root: &Path) -> Result<()> {
+    require_no_mipc_record(root)?;
+    if managed(root)? {
+        configure(profile, "preflight")?;
+    }
+    Ok(())
+}
+
 pub fn run(profile: Profile, action: &str) -> Result<()> {
     ensure!(
         matches!(action, "status" | "apply" | "restore"),
         "lan status/apply/restore"
     );
+    configure(profile, action)
+}
+
+fn configure(profile: Profile, action: &str) -> Result<()> {
     let root = runtime::managed(profile)?;
     let path = root.join(RECORD);
     let pending = root.join(PENDING);
-    let write = action != "status";
+    let write = matches!(action, "apply" | "restore");
     let _lock = if write { Some(lock(&root)?) } else { None };
     let interrupted = pending.try_exists()?;
     ensure!(!interrupted || !path.try_exists()?, "存在冲突的局域网记录");
@@ -409,7 +421,7 @@ pub fn run(profile: Profile, action: &str) -> Result<()> {
             saved.original.insert(name.to_owned(), current.clone());
             adjusted
         };
-        if write {
+        if write || action == "preflight" {
             verified.push(trust::open_verified(&executable)?);
         }
         services.push(Service {
@@ -433,6 +445,10 @@ pub fn run(profile: Profile, action: &str) -> Result<()> {
     } else {
         "ready"
     };
+    if action == "preflight" {
+        ensure!(restoring, "局域网记录已变化");
+        return Ok(());
+    }
     if !write {
         println!(
             "{}",
