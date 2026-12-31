@@ -17,6 +17,7 @@ try {
     pwsh -NoLogo -NoProfile -File ./tests/Clients.ps1
     pwsh -NoLogo -NoProfile -File ./tests/Drivers.ps1
     python -B ./tests/windows/test_lab.py
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tests/windows/Test-Lifecycle.ps1
     pwsh -NoLogo -NoProfile -File ./tests/Release.ps1
     if ($PackageDirectory) {
         & ./publish.ps1 -Destination $PackageDirectory -RcNumber $RcNumber

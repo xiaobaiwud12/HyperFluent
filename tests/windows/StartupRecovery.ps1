@@ -1,6 +1,6 @@
 # Executed after the real deployment wizard has exited.
 param(
-    [switch]$HelpersOnly,
+    [switch]$StartupHelpersOnly,
     [ValidateSet('Fault','LoginEnabled','LoginDisabled')][string]$Stage = 'Fault'
 )
 $ErrorActionPreference = 'Stop'
@@ -341,7 +341,7 @@ function Invoke-LoginStartupCase {
     Write-Stage "login enabled verified $Scenario"
 }
 
-if ($HelpersOnly) { return }
+if ($StartupHelpersOnly) { return }
 
 $diagnostic = Test-Path "$PSScriptRoot\Source.txt"
 $versionPattern = if ($diagnostic) { '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$' } else { '^[0-9]+\.[0-9]+\.[0-9]+$' }

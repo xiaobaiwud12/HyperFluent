@@ -1,6 +1,9 @@
 $ErrorActionPreference = 'Stop'
 # Exercise the actual stage ledger with synthetic inventory, without importing the guest entry point.
 $source = [IO.File]::ReadAllText("$PSScriptRoot\Runtime.ps1")
+$HelpersOnly = $false
+. ([scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot\StartupRecovery.ps1"))) -StartupHelpersOnly
+if ($HelpersOnly) { throw 'Startup helpers suppressed deployment' }
 $first = $source.IndexOf('function Get-StartupOwnershipSet')
 . ([scriptblock]::Create($source.Substring($first, $source.IndexOf('function Core(') - $first)))
 . ([scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot\Inventory.ps1")))
