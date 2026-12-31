@@ -145,6 +145,20 @@ function Install-VcRuntime {
 if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
     Install-VcRuntime
 }
+if ($scenario -eq 'reentry') {
+    . "$PSScriptRoot\Payload.ps1"
+    . "$PSScriptRoot\Deployment.ps1"
+    . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
+    . "$PSScriptRoot\Reentry.ps1"
+    if ($script:reentryReboot) {
+        Write-Stage 'reboot before reentry cleanup check'
+        shutdown.exe /r /t 0
+        return
+    }
+    Write-Stage "PASS $scenario $version $build"
+    shutdown.exe /s /t 0
+    return
+}
 if ($scenario -eq 'recovery-064') {
     . "$PSScriptRoot\Recovery064.ps1"
     Write-Stage "PASS $scenario $version $build"

@@ -259,6 +259,10 @@ def run_checks(settings, target, startup_recovery=False):
             raise ValueError("Local RC requires a diagnostic-only non-update scenario")
     elif not re.fullmatch(version, settings.version):
         raise ValueError("Invalid package version")
+    if settings.scenario == "reentry" and (
+            not local_rc or settings.base_key != "11" or settings.tier != "primary"
+            or not settings.installer or not settings.accept_xiaomi_terms):
+        raise ValueError("Reentry requires a diagnostic-only local Win11 RC with the primary installer and accepted terms")
     if startup_recovery:
         if not diagnostic and os.environ.get("HF_LAB_PHASE") != "candidate":
             raise ValueError("Startup recovery requires candidate or diagnostic-only local RC")
@@ -289,6 +293,8 @@ def run_checks(settings, target, startup_recovery=False):
         files["Previous.msi"] = Path(settings.previous)
     if startup_recovery:
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
+    if settings.scenario == "reentry":
+        files["Reentry.ps1"] = guest_script("Reentry.ps1", settings)
     if diagnostic:
         script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
         if local_rc:
@@ -334,6 +340,14 @@ def run_checks(settings, target, startup_recovery=False):
 
 def check_result(messages, scenario, version, build, diagnostic, startup_recovery):
     lines = messages.splitlines()
+    if scenario == "reentry":
+        expected = ["HF reentry deployment interrupted", "HF reentry deployment recovered",
+                    "HF reentry repair protected", "HF reentry repair recovered",
+                    "HF reentry removal interrupted", "HF reentry removal resumed",
+                    "HF reboot before reentry cleanup check", "HF reentry cleanup verified"]
+        observed = [line for line in lines if line.startswith(("HF reentry ", "HF reboot before reentry "))]
+        if not diagnostic or observed != expected:
+            raise RuntimeError("Incomplete reentry diagnostic")
     if startup_recovery:
         stages = ["baseline", "installed", "deployed"] if scenario == "managed" else [
             "baseline", "official-installed", "installed"]
@@ -389,10 +403,10 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=[
         "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
-        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064",
+        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry",
     ], default="lifecycle")
     settings = parser.parse_args()
-    if settings.scenario == "recovery-064" and settings.action != "run":
+    if settings.scenario in ("recovery-064", "reentry") and settings.action != "run":
         parser.error("Recovery is a run-only diagnostic")
     if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
         if settings.tier != "primary" or settings.fixture or (settings.version == "0.6.4" and not settings.redist):
@@ -415,7 +429,7 @@ def main():
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
         if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade",
-                                 "takeover-upgrade"):
+                                 "takeover-upgrade", "reentry"):
             required["--installer"] = settings.installer
             required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
         if settings.scenario == "coexist":

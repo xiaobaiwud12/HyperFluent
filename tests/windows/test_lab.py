@@ -300,6 +300,48 @@ class LabRoles(unittest.TestCase):
             disc.assert_not_called()
             receipt.assert_not_called()
 
+    def test_reentry_requires_local_primary_and_all_fault_boundaries(self):
+        settings = guest("11", "reentry")
+        self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+        settings.base = settings.packages = self.base
+        settings.version, settings.tier = "0.6.7-rc.5", "primary"
+        settings.installer, settings.accept_xiaomi_terms = "original.exe", True
+        settings.img, settings.discard, settings.redist = "qemu-img", False, None
+        target = self.base / "diag-reentry"
+        target.mkdir()
+        trace = ["HF reentry deployment interrupted", "HF reentry deployment recovered",
+                 "HF reentry repair protected", "HF reentry repair recovered",
+                 "HF reentry removal interrupted", "HF reentry removal resumed",
+                 "HF reboot before reentry cleanup check", "HF reentry cleanup verified",
+                 "HF DIAGNOSTIC PASS reentry 0.6.7-rc.5 26100"]
+        with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+              patch.object(lab, "write_receipt") as receipt, patch.object(lab.subprocess, "run"),
+              patch.object(lab.subprocess, "check_output", return_value="a" * 40)):
+            for key, bad in (("tier", "compatible"), ("version", "0.6.7"), ("base_key", "11-oem"),
+                             ("installer", None), ("accept_xiaomi_terms", False)):
+                with patch.object(settings, key, bad), self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            with self.assertRaises(ValueError):
+                lab.run_checks(settings, self.base / "formal")
+            disc.assert_not_called()
+            for broken in (trace[::-1], trace[:1] + trace, trace[:-1] + ["HF PASS reentry 0.6.7-rc.5 26100"],
+                           *(trace[:i] + trace[i+1:] for i in range(len(trace)))):
+                launch.return_value = "\n".join(broken)
+                with self.assertRaises(RuntimeError):
+                    lab.run_checks(settings, target)
+            launch.return_value = "\n".join(trace)
+            lab.run_checks(settings, target)
+            files = disc.call_args.args[2]
+            self.assertEqual(files["Runtime.txt"], b"6.0.2.47")
+            self.assertIn("Source.txt", files)
+            self.assertNotIn("StartupRecovery.ps1", files)
+            self.assertIn("Reentry.ps1", files["Guest.ps1"].decode("utf-8-sig"))
+            script = files["Reentry.ps1"].decode("utf-8-sig")
+            for marker in trace[:-1]:
+                if marker.startswith("HF reentry "):
+                    self.assertIn("Write-Stage '" + marker[3:] + "'", script)
+            receipt.assert_not_called()
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")
