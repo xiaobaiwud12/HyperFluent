@@ -246,6 +246,8 @@ function Invoke-LoginStartupCase {
         $item
     } ([Math]::Min($WaitSeconds, 90))
     $desktop = Get-Process -Id $desktopInfo.ProcessId
+    # Windows PowerShell needs an open handle to read ExitCode after an external process exits.
+    [void]$desktop.Handle
     Require ($desktop.Path -ieq $Executable -and $desktop.StartTime.ToUniversalTime().Ticks -gt $since) `
         "new login desktop pid=$($desktop.Id)"
     Write-Stage "login startup desktop pid=$($desktop.Id) parent=explorer session=$($desktop.SessionId)"
@@ -344,6 +346,7 @@ function Invoke-LoginStartupCase {
 
     $closed = $desktop.CloseMainWindow()
     $exited = $closed -and $desktop.WaitForExit(20000)
+    Write-Stage "login desktop close=$closed exited=$exited code=$($desktop.ExitCode)"
     Require ($exited -and $desktop.ExitCode -eq 0) 'login desktop clean exit'
     Wait-For 'login host released' { !(Get-Process -Id $hostPid -ErrorAction SilentlyContinue) } 20 | Out-Null
     Require (!(Get-Process HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'no desktop left after login cleanup'
