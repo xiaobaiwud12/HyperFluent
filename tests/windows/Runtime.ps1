@@ -136,7 +136,7 @@ function Get-StartupOwnershipLedgerPath {
 function Read-StartupOwnershipLedger {
     $path = Get-StartupOwnershipLedgerPath
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
-    $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $raw = [IO.File]::ReadAllText($path) | ConvertFrom-Json
     if ($null -eq $raw) { return @() }
     return @($raw)
 }

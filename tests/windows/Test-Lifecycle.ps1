@@ -25,6 +25,8 @@ try {
         $services = @($serviceNames | ForEach-Object { @{ Name = $_; Owner = $owner } })
         $packages = @(@{ Driver = 'oem1.inf'; Inf = 'VirtualHID.inf'; Package = 'original'; Owner = $owner })
         if ($scenario -eq 'takeover') {
+            $originalTask = @{ Owner = 'oem'; Kind = 'run'; Scope = 'machine'; Name = [string][char]0x5c0f + [char]0x7c73; Image = 'Launch.exe' }
+            $inventory.Tasks = @($originalTask)
             $inventory.Services = $services
             $inventory.Packages = $packages
             $inventory.Accounts = @('MiService','XiaomiPCManager' | ForEach-Object {
@@ -53,6 +55,8 @@ try {
         if ($scenario -eq 'managed') {
             Assert-StartupOwnership uninstall-missing-source
             $inventory = @{}
+        } else {
+            $inventory.Tasks = @($originalTask)
         }
         $last = if ($case -eq 'restart') { 'after-uninstall-restart' } else { 'after-uninstall' }
         try { Complete-StartupOwnership $last; throw 'Accepted incomplete ownership' }
