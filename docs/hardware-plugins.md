@@ -8,6 +8,7 @@
 - 本地开发时可以直接选择构建出的 DLL。若 DLL 旁边有 `plugin.json`，应用会一并复制；没有清单时会按 DLL 文件名生成本地清单。
 - 也可以把插件目录复制到 `%LOCALAPPDATA%\HyperFluent\Plugins\<插件目录>`。目录根部必须包含 `plugin.json` 和入口 DLL。
 - 在「机型插件」区域可以停用或重新启用插件，也可以打开用户插件目录。新插件和启停状态在下次启动 HyperFluent 后生效。
+- 导入先在独立暂存目录核对清单、入口路径和程序集元数据。失败时清理暂存，修正后可以同名重试。已有同名目标会保留。启动时用户目录覆盖同名随附目录，停用项跳过加载。类型加载不全、缺少无参构造或构造函数抛错时，插件记录显示错误，其他可构造的类型仍可使用。
 - 插件包应包含自己的依赖 DLL。入口程序集必须位于插件目录内，清单中的路径不能指向目录外的文件。
 
 清单最小示例：
@@ -106,7 +107,7 @@ return new HardwareState(mode, choices);
 
 - 显示狂暴不表示可切入。只有选项受额定供电影响的组才在接电读档时查询适配器；任何组切入狂暴前都要通过 `get_workLoad_mode_decepticon_enable` 预检。
 - 在界面手动选择省电时，`get_first_set_powersave` 返回 0 会先要求确认，取消或倒计时结束不切档。Fn+K 直接循环，不弹这个对话框。写入前读取状态，写入后核对实际档位。`get_workLoad_mode` 只接受 0、1、2、3、10、11，未知编码不用于切档或同步互联节能。
-- 独立部署和接管模式在管家性能插件匹配到型号、运行时就绪后，监听 `root\wmi` 的 `HID_EVENT20`。按键 `[01 28 01 ...]` 按当前档位列表循环，档位通知 `[01 16 ...]` 只刷新可见界面。供电变化和 Windows 恢复也会请求刷新。共存、仅本地、配置中或 WMI 不可用时不处理热键。原版客户端运行时由原版切档。
+- 独立部署和接管模式在管家性能插件匹配到型号、运行时就绪后，监听 `root\wmi` 的 `HID_EVENT20`。按键 `[01 28 01 ...]` 按当前档位列表循环，档位通知 `[01 16 ...]` 刷新可见硬件读数。独立互联在使用电池且关闭手动互联节能时，还会在后台读回档位，按是否为 11 同步互联节能。读取过程中到达的多次变更合并处理，较新的本机读回、切换供电或退出会话会使旧读数失效。供电变化和 Windows 恢复也会请求刷新。共存、仅本地、配置中或 WMI 不可用时不处理热键。原版客户端运行时由原版切档。
 
 **0.6.4 已验证的范围：**
 
@@ -117,14 +118,32 @@ return new HardwareState(mode, choices);
 
 真机反馈请注明原包版本、TM 型号、部署方式和设备服务状态；接电和电池下分别记录按一次前后的实际档位、OSD 和界面读数。再确认原版运行时不会双切、托盘退出原版后能继续切档。不要附序列号。
 
+## 原厂条件与只读诊断
+
+[XiaomiHardware.cs](../desktop/XiaomiHardware.cs) 按 BIOS 首个硬件码核对原包清单。混合字段保留硬件身份，管家性能提供者按前文规则另选。原厂实际匹配的 BIOS 字段顺序待混合机型验证。
+
+| 原厂动作 | 6.0.2.47 | 6.0.0.39 |
+| --- | --- | --- |
+| XiaomiEcIo | TM2409、TM2411、TM2422 至 TM2431 | 同组去掉 TM2431 |
+| P52_Hid_Driver.cmd | TM2424、TM2431 | TM2424 |
+| XiaomiIoTSvc | TM2424 至 TM2431，驱动另需 `ACPI\IOTD0000` | 原包缺少这条安装路径 |
+
+对应 TS 清单 `install.final.functions` 下标 1、3 及新版 7。P52 脚本安装 `Xiaomi\VirtualControlHID`。新版该设备与 `VHid` 的报告描述符均含消费控制集合，通用键鼠共享使用的 `VirtualHID` 则有键盘、鼠标、笔及触控集合。EC 日志接口、P52、IoT 对 Fn+K 的必要性尚未证实。
+
+两版 `MiSmartShare\Driver_Install.cmd` 第 13–22 行及四份无线 INF 内容一致。脚本由 PCI 0B48:7922、14C3:7961 或 10EC:B852 触发。WLAN 的 `mtkwl6ex.inf`、`netrtwlane601.inf` 还要求匹配 SUBSYS，分别有 31、21 个完整 ID。蓝牙的 `mtkbtfilter.inf`、`rtkfilter.inf` 独立匹配 18、2 个 USB ID。联发科要求 MI_00。只读采集区分设备枚举、WLAN 绑定服务、蓝牙 LowerFilters 配置、设备驱动版本、PnP 问题码和最近无线开关。开关缺少读数时显示未知。过滤器是否实际加载、厂商 BLE 分支选择、直连与重连结果还需实机验证。
+
 ## 原厂热键和屏幕提示
+
+两版主包的安装清单分别在 `install.final.functions[15]` 和 `[13]` 把 `res\Image\OSD_resource.7z` 展开到同目录。对两版 `OSDUtility.exe` 静态核对，选图函数 RVA 分别为 `0x21C40`、`0x21A20`。读取 `AppsUseLightTheme` 成功且值为 0 时用 Dark，其余用 Light。缩放百分比取窗口 DPI 除以 0.96 后四舍五入。100% 用 `CapsLock_Dark.png` 这样的文件名，其他缩放用 `CapsLock_Dark@150.png` 等精确百分比。候选属性查询失败时保留基础路径。两版均有 `TouchScreenOn_Dark@100.png` 这个例外，未发现对应无后缀暗色图。文件存在但解码失败时的实际画面待测。
+
+在离线目录使用 [VerifyOsdResources.ps1](../tests/Modes/VerifyOsdResources.ps1) 传入 `-Version` 和 `-Archive` 核对归档名及主题、缩放组合。另传 `-ImageDirectory` 可检查展开的全部文件及 PNG 文件头。6.0.2.47 为 56 组 1904 张，6.0.0.39 为 50 组 1700 张。签名和原包版本由部署层核对。
 
 在小米 TM 机型上，由原厂 Windows 服务 `MiDeviceService` 通过 `OSDLauncher.exe` 启动用户会话中的 `OSDUtility.exe`。窗口、图像和淡入淡出由 `OSDUtility` 绘制，它还处理部分热键操作。以 6.0.2.47 为例，刷新率切换也受原厂提示总开关影响，因此不能用关闭总开关的办法去重。
 
 - 独立部署只选设备服务时，先验证原厂服务、启动器和提示程序，登记管家路径，再启动服务。账号服务仍可稍后单独添加。接管与共存不重写原版登记。
 - HyperFluent 不拉起第二份提示程序，不改原厂 OSD 开关，也不在 TM 机型轮询 CapsLock / NumLock。未启用设备服务时不会改用自绘提示。
 - **Fn+K 是例外**：两版原包的 `MiDeviceServiceEntry.dll` 在 `HandleRegResult` 收到按键后会枚举进程。没有 `XiaomiPcManager.exe` 和 `XiaomiPcManager2.exe` 时，跳过 `HandleFnKSwitch`；仅有 `OSDUtility.exe` 不满足此条件。检测到原版客户端后，还要通过原厂授权判断才会进入切档分支。
-- HyperFluent [处理按键](../desktop/HardwareControls.cs)和[写档前](../desktop/XiaomiModes.cs)都要求两个原版客户端均未运行，进程路径无法核对时也让出切档。档位变化通知只刷新界面，不重复切档。350 毫秒防抖只约束 HyperFluent，自身与原版之间没有跨进程互斥锁，原版启动或退出瞬间的交接仍需真机验证。
+- HyperFluent [处理按键](../desktop/HardwareControls.cs)和[写档前](../desktop/XiaomiModes.cs)都要求两个原版客户端均未运行，进程路径无法核对时也让出切档。档位变化通知用于刷新和同步互联节能，不触发切档。350 毫秒防抖只约束 HyperFluent，自身与原版之间没有跨进程互斥锁，原版启动或退出瞬间的交接仍需真机验证。
 
 两版原包检查覆盖 `OSDLauncher.exe` 与 `OSDUtility.exe` 的签名、提示程序版本、刷新率配置和锁定键资源清单。真实按键、硬件动作和屏幕提示须分别按[真机验收 K1–K3](hardware-acceptance.md)记录。
 
