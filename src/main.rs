@@ -280,3 +280,5 @@ fn run() -> Result<()> {
     println!("{report}");
     Ok(())
 }
+mod digest;
+mod osd;

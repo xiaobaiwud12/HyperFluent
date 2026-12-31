@@ -311,6 +311,7 @@ pub fn deploy(
         }
         crate::progress::detail("验证解压后的核心组件签名和版本");
         crate::runtime::verify(profile, &pending)?;
+        crate::osd::expand(&pending, profile.version)?;
         fs::rename(&pending, root).context("无法启用新运行时")?;
         Ok(())
     })();
@@ -322,8 +323,6 @@ pub fn deploy(
 
 // Compare the file the user saw. Only repair accepts a confirmed absence.
 pub(crate) fn check_manager_file(target: &Path, expected: &str) -> Result<bool> {
-    use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-
     let metadata = match fs::symlink_metadata(target) {
         Err(error) if error.kind() == io::ErrorKind::NotFound && expected == "missing" => {
             return Ok(false);
@@ -342,20 +341,7 @@ pub(crate) fn check_manager_file(target: &Path, expected: &str) -> Result<bool> 
     const LIMIT: u64 = 128 * 1024 * 1024;
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= LIMIT, "管家 DLL 过大，无法核对");
-    let mut digest = [0u8; 32];
-    let status = unsafe {
-        BCryptHash(
-            BCRYPT_SHA256_ALG_HANDLE,
-            std::ptr::null(),
-            0,
-            bytes.as_ptr(),
-            bytes.len() as u32,
-            digest.as_mut_ptr(),
-            digest.len() as u32,
-        )
-    };
-    ensure!(status == 0, "无法核对管家 DLL 指纹");
-    let actual: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
+    let actual = crate::digest::sha256(&bytes)?;
     ensure!(expected == actual, "文件在确认后发生了变化，请重新检查");
     Ok(true)
 }

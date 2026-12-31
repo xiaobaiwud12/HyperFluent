@@ -89,3 +89,9 @@ finally {
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
 }
+            if ([version]($Version -split '-')[0] -ge [version]'0.6.7' -and
+                ($actions['SupplementOsd'].StringData(2) -cne 'WIX_UPGRADE_DETECTED AND NOT REMOVE' -or
+                $actions['SupplementOsd'].IntegerData(3) -le $actions['InstallFiles'].IntegerData(3) -or
+                $actions['SupplementOsd'].IntegerData(3) -ge $actions['InstallFinalize'].IntegerData(3))) {
+                throw '升级时须在安装文件后补齐 OSD 资源'
+            }

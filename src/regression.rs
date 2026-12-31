@@ -79,7 +79,9 @@ fn manifest_differences(manifest: &installer::Manifest, contract: &RuntimeContra
     for (name, expected) in &contract.package_files {
         match actual.get(name.as_str()) {
             Some(count) if count == expected => {}
-            Some(count) => differences.push(format!("组件包 {name} 文件数 {count}，合同 {expected}")),
+            Some(count) => {
+                differences.push(format!("组件包 {name} 文件数 {count}，合同 {expected}"))
+            }
             None => differences.push(format!("组件包 {name} 缺失（合同 {expected} 个文件）")),
         }
     }
@@ -215,7 +217,10 @@ fn upstream_rejects_same_count_replacements() {
         package_files: BTreeMap::from([("main".to_owned(), 2)]),
         components: BTreeMap::from([(
             "main".to_owned(),
-            vec!["XiaomiPCManager.exe".to_owned(), "XiaomiHost.exe".to_owned()],
+            vec![
+                "XiaomiPCManager.exe".to_owned(),
+                "XiaomiHost.exe".to_owned(),
+            ],
         )]),
         interfaces: vec!["get_workLoad_mode".to_owned()],
     };
@@ -292,10 +297,38 @@ fn upstream() -> Result<()> {
     std::fs::create_dir(&root)?;
     let result = (|| -> Result<()> {
         let script = "dist/static/js/main.js";
-        let files =
-            [script, "OSDLauncher.exe", "OSDUtility.exe", "MiDisFre.ini"].map(str::to_owned);
+        let files = [
+            script,
+            "OSDLauncher.exe",
+            "OSDUtility.exe",
+            "MiDisFre.ini",
+            "res/Image/OSD_resource.7z",
+        ]
+        .map(str::to_owned);
         stage::unpack(&mut input, &package, "main", &root, &files)?;
         crate::runtime::verify_osd(profile, &root)?;
+        let count = crate::osd::expand(&root, version)?;
+        ensure!(
+            count == if version == "6.0.2.47" { 1904 } else { 1700 },
+            "OSD 资源数变化"
+        );
+        let images = root.join("res/Image");
+        let custom = images.join("CapsLock_Dark.png");
+        let missing = images.join("WorkloadTurbo_Light@500.png");
+        std::fs::write(&custom, b"custom")?;
+        std::fs::remove_file(&missing)?;
+        ensure!(
+            crate::osd::expand(&root, version)? == 1
+                && missing.is_file()
+                && std::fs::read(custom)? == b"custom",
+            "OSD 补缺失败"
+        );
+        std::fs::write(images.join("OSD_resource.7z"), b"changed")?;
+        ensure!(
+            crate::osd::expand(&root, version).is_err(),
+            "错误 OSD 归档被接受"
+        );
+        println!("OSD images={count}, repaired=1, custom preserved, changed archive rejected");
         let code = std::fs::read_to_string(root.join(script))?;
         let missing = interface_missing(&code, &contract.interfaces);
         println!(

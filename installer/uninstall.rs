@@ -1,3 +1,7 @@
+#[path = "../src/digest.rs"]
+mod digest;
+#[path = "../src/osd.rs"]
+mod osd;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
@@ -13,6 +17,34 @@ use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
 };
 use windows_sys::Win32::UI::Shell::{CSIDL_PROGRAM_FILES, SHGetFolderPathW};
 use windows_sys::core::w;
+
+fn supplement_osd() -> anyhow::Result<()> {
+    let mut folder = [0u16; 260];
+    let hr = unsafe {
+        SHGetFolderPathW(null_mut(), CSIDL_PROGRAM_FILES as i32, null_mut(), 0, folder.as_mut_ptr())
+    };
+    anyhow::ensure!(hr == 0, "Program Files");
+    let end = folder.iter().position(|c| *c == 0).unwrap();
+    let program_files = PathBuf::from(OsString::from_wide(&folder[..end]));
+    let base = std::fs::canonicalize(program_files)?.join(r"HyperFluent\Runtime");
+    for profile in osd::profiles()? {
+        let root = base.join(profile.version);
+        let image = root.join(r"res\Image");
+        if image.join("OSD_resource.7z").try_exists()? {
+            anyhow::ensure!(std::fs::canonicalize(&image)? == image, "OSD path redirected");
+            osd::expand(&root, profile.version)?;
+        }
+    }
+    Ok(())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SupplementOsd(_session: MSIHANDLE) -> u32 {
+    match supplement_osd() {
+        Ok(()) => ERROR_SUCCESS,
+        Err(_) => ERROR_INSTALL_FAILURE,
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CompleteUninstall(session: MSIHANDLE) -> u32 {
