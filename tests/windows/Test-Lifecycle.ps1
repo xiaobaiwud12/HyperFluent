@@ -142,6 +142,29 @@ try {
         Require ((& $check $remaining after-uninstall-restart).Present) 'driver package retained'
         Require (!(& $check @{} after-uninstall-restart).Present) 'driver removed'
         'PASS OEM netfilter2 control observations'
+
+        $scenario = 'device'
+        $runtime = '6.0.2.47'
+        $claim = "$managed\.hf-netfilter2.json"
+        & $check @{} baseline
+        $initial = [IO.File]::ReadAllText("$lab\netfilter2-device.json") | ConvertFrom-Json
+        Require (!$initial.registered -and !$initial.key -and !$initial.file -and !$initial.packages.Count) "Unexpected device baseline: $($initial | ConvertTo-Json -Compress)"
+        [IO.File]::WriteAllText($image, 'original')
+        [IO.File]::WriteAllText("$lab\key", 'registered')
+        [IO.File]::WriteAllText($claim, 'claim')
+        & $check $devices device-before-account
+        [IO.File]::Delete($claim)
+        try { & $check $devices after-uninstall-restart; throw 'Accepted loaded netfilter2' }
+        catch { if ($_.Exception.Message -notlike 'netfilter2 unregistered*') { throw } }
+        [IO.File]::Delete("$lab\key")
+        & $check @{} after-uninstall-restart
+        [IO.File]::WriteAllText("$lab\key", 'registered')
+        & $check $devices baseline
+        & $check $devices device-before-account
+        & $check $devices after-uninstall-restart
+        try { & $check @{} after-uninstall; throw 'Accepted removal of external netfilter2' }
+        catch { if ($_.Exception.Message -notlike 'pre-existing netfilter2*') { throw } }
+        'PASS device netfilter2 removal and external preservation'
     }
 } finally {
     [IO.Directory]::Delete($lab, $true)
