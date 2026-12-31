@@ -82,5 +82,6 @@ $app = Start-Process "$env:ProgramFiles\HyperFluent\App\HyperFluent.Desktop.exe"
     Require ($desktop.CloseMainWindow() -and $desktop.WaitForExit(20000)) "$level clean exit"
     Unregister-ScheduledTask $taskName -Confirm:$false
 }
+Write-LifecycleSnapshot 'after-picker-exit'
 Install-Msi Candidate /x
 Assert-Clean

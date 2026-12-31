@@ -1,6 +1,7 @@
 // Shared with the standalone .NET Framework tool. Keep this file compatible with Windows csc (C# 5).
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
@@ -8,8 +9,11 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Microsoft.Win32;
 
 namespace HyperFluent.Desktop
 {
@@ -127,6 +131,179 @@ namespace HyperFluent.Desktop
                 }
             }
             return "版本未知";
+        }
+
+        internal static string CastBindingOutput(string folder, string runtime)
+        {
+            string executable = Path.Combine(folder, "hyperfluent-core.exe");
+            if (!File.Exists(executable)) return CastBindingFailure("缺少核心程序");
+            if (runtime.Length == 0)
+            {
+                try
+                {
+                    var pinned = Registry.GetValue(@"HKEY_CURRENT_USER\Software\HyperFluent", "RuntimeVersion", null);
+                    if (pinned != null) runtime = string.Format(CultureInfo.InvariantCulture, "{0}", pinned);
+                }
+                catch (SecurityException) { return CastBindingFailure("无法读取运行时配置"); }
+                catch (UnauthorizedAccessException) { return CastBindingFailure("无法读取运行时配置"); }
+                catch (IOException) { return CastBindingFailure("无法读取运行时配置"); }
+            }
+            if (runtime.Length > 0 && !Regex.IsMatch(runtime, @"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z"))
+                return CastBindingFailure("运行时配置无效");
+            var start = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                Arguments = (runtime.Length == 0 ? "" : "--runtime " + runtime + " ") + "cast-drivers diagnose"
+            };
+            try
+            {
+                using (var process = Process.Start(start))
+                {
+                    if (process == null) return CastBindingFailure("无法启动核心程序");
+                    Task<string> output = process.StandardOutput.ReadToEndAsync();
+                    Task<string> error = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(30000))
+                    {
+                        process.Kill();
+                        process.WaitForExit(5000);
+                        return CastBindingFailure("等待超时");
+                    }
+                    Task.WaitAll(output, error);
+                    if (process.ExitCode != 0)
+                        return CastBindingFailure("核心退出码 " + process.ExitCode.ToString(CultureInfo.InvariantCulture));
+                    return CastBindings(output.Result);
+                }
+            }
+            catch (Win32Exception) { return CastBindingFailure("无法启动核心程序"); }
+            catch (InvalidOperationException) { return CastBindingFailure("无法启动核心程序"); }
+            catch (IOException) { return CastBindingFailure("读取结果失败"); }
+            catch (UnauthorizedAccessException) { return CastBindingFailure("无权运行核心程序"); }
+            catch (AggregateException) { return CastBindingFailure("读取结果失败"); }
+        }
+
+        internal static string CastBindings(string output)
+        {
+            if (string.IsNullOrEmpty(output)) return CastBindingFailure("返回内容为空");
+            string normalized = output.Replace("\r\n", "\n").TrimEnd('\n');
+            string[] lines = normalized.Split('\n');
+            if (lines.Length != 15 || lines[0] != "schema=1") return CastBindingFailure("返回内容无效");
+            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (int index = 1; index < lines.Length; index++)
+            {
+                int split = lines[index].IndexOf('=');
+                if (split <= 0 || split == lines[index].Length - 1) return CastBindingFailure("返回内容无效");
+                string key = lines[index].Substring(0, split);
+                string value = lines[index].Substring(split + 1);
+                if (fields.ContainsKey(key)) return CastBindingFailure("返回内容无效");
+                fields[key] = value;
+            }
+            if (fields.Count != 14) return CastBindingFailure("返回内容无效");
+            string displayState, displayParent, displayInf, displayRepository, displayService, displayProblem, displayProtected;
+            string audioState, audioParent, audioInf, audioRepository, audioService, audioProblem, audioProtected;
+            if (!ReadCastComponent(fields, "display", out displayState, out displayParent, out displayInf,
+                    out displayRepository, out displayService, out displayProblem, out displayProtected) ||
+                !ReadCastComponent(fields, "audio", out audioState, out audioParent, out audioInf,
+                    out audioRepository, out audioService, out audioProblem, out audioProtected))
+                return CastBindingFailure("返回内容无效");
+            var text = new StringBuilder();
+            text.AppendLine("#### 活动显示与音频绑定（只读）").AppendLine();
+            text.AppendLine(CastComponentLine("显示", displayState, displayParent, displayInf, displayRepository,
+                displayService, displayProblem, displayProtected));
+            text.AppendLine(CastComponentLine("音频", audioState, audioParent, audioInf, audioRepository,
+                audioService, audioProblem, audioProtected));
+            text.Append("- 未枚举仅表示当前没有活动端点，不代表驱动未入库或连接失败。");
+            return text.ToString();
+        }
+
+        private static bool ReadCastComponent(Dictionary<string, string> fields, string prefix,
+            out string state, out string parent, out string inf, out string repository,
+            out string service, out string problem, out string guard)
+        {
+            state = ""; parent = ""; inf = ""; repository = ""; service = ""; problem = ""; guard = "";
+            string[] names = { "state", "parent", "inf", "repository", "service", "problem", "protected" };
+            for (int index = 0; index < names.Length; index++)
+                if (!fields.ContainsKey(prefix + "." + names[index])) return false;
+            state = fields[prefix + ".state"];
+            parent = fields[prefix + ".parent"];
+            inf = fields[prefix + ".inf"];
+            repository = fields[prefix + ".repository"];
+            service = fields[prefix + ".service"];
+            problem = fields[prefix + ".problem"];
+            guard = fields[prefix + ".protected"];
+            if (!CastToken(state, "not-enumerated", "in-use", "external", "error", "unknown") ||
+                !CastToken(parent, "managed", "external", "other", "none", "unknown", "mixed") ||
+                !CastToken(inf, "managed", "external", "mismatch", "none", "unknown", "mixed") ||
+                !CastToken(repository, "managed", "external", "mismatch", "none", "unknown") ||
+                !CastProblem(problem) || !CastToken(guard, "yes", "no", "unknown")) return false;
+            string[] services = prefix == "display"
+                ? new[] { "VirtualDisplayDriver", "WUDFRd", "other", "none", "unknown", "mixed" }
+                : new[] { "VirtualAudio", "other", "none", "unknown", "mixed" };
+            if (!CastToken(service, services)) return false;
+            if (state == "not-enumerated" &&
+                (guard != "no" || parent != "none" || inf != "none" || service != "none" || problem != "none")) return false;
+            if ((state == "in-use" || state == "external" || state == "error") && guard != "yes") return false;
+            if (state == "unknown" && guard != "yes" && guard != "unknown") return false;
+            return true;
+        }
+
+        private static bool CastToken(string value, params string[] allowed)
+        {
+            return Array.IndexOf(allowed, value) >= 0;
+        }
+
+        private static bool CastProblem(string value)
+        {
+            if (CastToken(value, "none", "unknown", "mixed")) return true;
+            uint code;
+            return uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out code) &&
+                code.ToString(CultureInfo.InvariantCulture) == value;
+        }
+
+        private static string CastComponentLine(string title, string state, string parent, string inf,
+            string repository, string service, string problem, string guard)
+        {
+            string stateLabel;
+            switch (state)
+            {
+                case "not-enumerated":
+                    stateLabel = repository == "managed" ? "未枚举（已入库）" :
+                        repository == "external" ? "未枚举（外部包）" :
+                        repository == "mismatch" ? "未枚举（与托管记录不符）" :
+                        repository == "unknown" ? "未枚举（仓库未知）" : "未枚举（未入库）";
+                    break;
+                case "in-use": stateLabel = "使用中（绑定正常，占用保护）"; break;
+                case "external": stateLabel = "外部活动端点（保留原归属）"; break;
+                case "error": stateLabel = "异常（占用保护）"; break;
+                default: stateLabel = "无法确认"; break;
+            }
+            string parentLabel = parent == "managed" ? "托管虚拟总线" :
+                parent == "external" ? "外部/复用虚拟总线" :
+                parent == "other" ? "其他父项" : parent == "mixed" ? "多个父项不一致" :
+                parent == "none" ? "无" : "未知";
+            string infLabel = inf == "managed" ? "匹配托管包" :
+                inf == "external" ? "匹配外部包" :
+                inf == "mismatch" ? "与仓库不符" : inf == "mixed" ? "多个端点不一致" :
+                inf == "none" ? "无" : "未知";
+            string repositoryLabel = repository == "managed" ? "托管" :
+                repository == "external" ? "外部" :
+                repository == "mismatch" ? "与托管记录不符" : repository == "none" ? "未入库" : "未知";
+            string serviceLabel = service == "VirtualDisplayDriver" ? "VirtualDisplayDriver" :
+                service == "WUDFRd" ? "WUDFRd（显示框架）" :
+                service == "VirtualAudio" ? "VirtualAudio" :
+                service == "other" ? "其他服务" : service == "mixed" ? "多个端点不一致" :
+                service == "none" ? "无" : "未知";
+            string problemLabel = problem == "none" ? "无" :
+                problem == "unknown" ? "未知" : problem == "mixed" ? "不一致" : problem;
+            string guardLabel = guard == "yes" ? "是" : guard == "no" ? "否" : "未知";
+            return "- " + title + "：" + stateLabel + " · 总线父项：" + parentLabel + " · INF：" + infLabel +
+                " · 仓库：" + repositoryLabel + " · 服务：" + serviceLabel + " · 问题码：" + problemLabel +
+                " · 占用保护：" + guardLabel;
+        }
+
+        private static string CastBindingFailure(string reason)
+        {
+            return "#### 活动显示与音频绑定（只读）\n\n- 无法检查（" + reason + "）。";
         }
 
         // Interpret insertion fields only. Never render messages, exception text, command lines or paths.
@@ -329,8 +506,14 @@ namespace HyperFluent.Desktop
 
         internal static string Collect(string folder)
         {
+            return Collect(folder, "");
+        }
+
+        internal static string Collect(string folder, string runtime)
+        {
             return "- MSI 登记版本：" + Registrations() + "\n- 关键随包文件：" + Files(folder) +
                 "\n\n#### 驱动仓库中的包版本（每种最多 8 个，绑定状态另查）\n\n" + DriverVersions(Environment.SystemDirectory) +
+                "\n\n" + CastBindingOutput(folder, runtime) +
                 "\n\n#### 近期关键操作（当前用户，本机时间，最多 32 条）\n\n" + DiagnosticHistory.Recent() +
                 "\n\n#### 近期 HyperFluent 事件（本机时间）\n\n" + RecentEvents(EventLines()) +
                 "\n\n#### 原厂日志摘要（按日滚动的日志只查今天，每份末尾 128 KiB）\n\n" +

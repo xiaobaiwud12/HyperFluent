@@ -5,7 +5,6 @@ if ($scenario -cne 'recovery-064' -or $build -ne 26100 -or $version -cne '0.6.4'
 }
 . "$PSScriptRoot\Payload.ps1"
 . "$PSScriptRoot\Update.ps1" -HelpersOnly
-Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw)
 Require (@(Get-NetAdapter).Count -eq 0 -and !(Test-Path $phase)) 'fresh offline standard guest'
 $review = Get-ProductCode Review
 $mixed = Get-ProductCode Mixed

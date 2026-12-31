@@ -15,7 +15,7 @@ $pending = foreach ($product in $products) {
     if (Test-Path -LiteralPath $key) {
         $existing = Get-Item -LiteralPath $key
         if ($existing.GetValue('HyperFluentManaged') -ne '1') {
-            if ($action -eq 'remove') { continue }
+            if ($action -in 'remove','check-remove') { continue }
             throw "$name 已有其他安装记录。"
         }
         if ($existing.SubKeyCount -or $existing.ValueCount -ne 5) { throw "$name 安装记录已变更。" }
@@ -25,7 +25,7 @@ $pending = foreach ($product in $products) {
         if ($action -eq 'remove') { $product }
         continue
     }
-    if ($action -eq 'remove') { continue }
+    if ($action -in 'remove','check-remove') { continue }
     foreach ($view in 'Registry64','Registry32') {
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
         $entries = $base.OpenSubKey('SOFTWARE\Timi Personal Computing\Update\Clients')

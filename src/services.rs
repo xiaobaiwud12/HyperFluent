@@ -509,3 +509,13 @@ pub fn run(
     println!("{}", json!(results));
     Ok(())
 }
+
+pub fn check_removal(profile: Profile, root: &Path) -> Result<()> {
+    lan::preflight(profile, root)?;
+    for &(name, member) in SERVICES {
+        if owns(root, name)? {
+            trust::open_verified(&root.join(member)).with_context(|| format!("核对 {name}"))?;
+        }
+    }
+    Ok(())
+}

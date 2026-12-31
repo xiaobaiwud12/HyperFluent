@@ -117,6 +117,7 @@ $prefs = 'HKCU:\Software\HyperFluent'
 $sentinel = "$env:USERPROFILE\Downloads\manual.txt"
 $phase = "$lab\restart.txt"
 Write-Stage "start $scenario $version $build"
+if (Test-Path "$PSScriptRoot\Source.txt") { Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw) }
 Require ($build -eq '__LAB_BUILD__') 'expected Windows build'
 $board = Get-CimInstance Win32_BaseBoard
 Require ($board.Manufacturer -ceq '__LAB_VENDOR__' -and $board.Product -ceq '__LAB_BOARD__') 'expected __LAB_ROLE__ motherboard'
@@ -150,9 +151,15 @@ if ($scenario -eq 'recovery-064') {
     shutdown.exe /s /t 0
     return
 }
+if ($scenario -in 'clean','pickers','update','interrupt','lifecycle') {
+    . "$PSScriptRoot\Inventory.ps1"
+    if (Test-Path $phase) { Write-LifecycleSnapshot 'restarted' }
+    else { Write-LifecycleSnapshot 'baseline' }
+}
 if ($scenario -in 'pickers','update') {
     if ($scenario -eq 'pickers') { . "$PSScriptRoot\Pickers.ps1" }
     else { . "$PSScriptRoot\Update.ps1" }
+    Write-LifecycleSnapshot 'after-uninstall'
     Write-Stage "PASS $scenario $version $build"
     shutdown.exe /s /t 0
     return
@@ -174,10 +181,12 @@ if ($scenario -eq 'interrupt') {
     $draft = (Get-ItemProperty $prefs).SetupDraft | ConvertFrom-Json
     Require ($draft.Step -in 0,1) 'setup interruption left a recoverable step'
     Write-Stage "reopened setup draft step=$($draft.Step) pid=$($process.Id)"
+    Write-LifecycleSnapshot 'interrupted'
     if ($draft.Step -eq 1) { Invoke-Control $window SetupBack }
     Configure-Local $window
     Install-Msi Candidate /x
     Assert-Clean
+    Write-LifecycleSnapshot 'after-uninstall'
     Write-Stage "PASS $scenario $version $build"
     shutdown.exe /s /t 0
     return
@@ -185,14 +194,20 @@ if ($scenario -eq 'interrupt') {
 if ($scenario -in 'managed','account','device','takeover','coexist','managed-upgrade','takeover-upgrade') {
     . "$PSScriptRoot\Payload.ps1"
     . "$PSScriptRoot\Deployment.ps1"
-    if (Test-Path "$PSScriptRoot\Source.txt") { Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw) }
     if ($scenario -in 'managed-upgrade','takeover-upgrade') {
         . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
         Test-DeploymentUpgrade
         return
     }
     $freshTakeover = $scenario -eq 'takeover' -and !(Test-Path $phase)
+    $script:startupReboot = $false
+    $script:startupRebootMessage = ''
     . "$PSScriptRoot\Runtime.ps1"
+    if ($script:startupReboot) {
+        Write-Stage $script:startupRebootMessage
+        shutdown.exe /r /t 0
+        return
+    }
     if ($freshTakeover) {
         Write-Stage 'reboot before checking original devices and uninstalling'
         shutdown.exe /r /t 0
@@ -218,13 +233,16 @@ if ($scenario -eq 'clean') {
     $window = App-Window $process
     Configure-Local $window
     if ($build -eq 26100) { Test-Diagnostics $window }
+    Write-LifecycleSnapshot 'configured'
     Install-Msi Candidate /x
     Assert-Clean
+    Write-LifecycleSnapshot 'after-uninstall'
     Write-Stage "PASS $scenario $version $build"
     shutdown.exe /s /t 0
     return
 }
 if ($scenario -ne 'lifecycle') { throw 'Unknown scenario' }
+. "$PSScriptRoot\PackageVersion.ps1"
 function Assert-UpgradedPreferences {
     $current = Get-ItemProperty -LiteralPath $prefs
     Require ($current.SetupMode -ceq '仅本地功能' -and $current.Theme -eq 2) 'upgraded local mode and theme retained'
@@ -261,7 +279,8 @@ if (!(Test-Path $phase)) {
     [IO.File]::WriteAllText($sentinel,'preserve')
     Install-Msi Previous
     $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
-    Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
+    Require ([version](Get-MsiVersion $baseline) -lt [version](Get-MsiVersion $version) -and
+        ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
     $process = Start-Process $exe -PassThru
     $window = App-Window $process
     Wait-Step $window 0
@@ -280,6 +299,7 @@ if (!(Test-Path $phase)) {
     Install-Msi Candidate
     Assert-Installed
     Require ($process.HasExited) 'upgrade stopped running app'
+    Write-LifecycleSnapshot 'upgraded'
     Require (Test-SendLink $exe) 'send shortcut preserved across upgrade'
     Assert-UpgradedPreferences
     [IO.File]::WriteAllText($phase,$version)
@@ -315,5 +335,6 @@ $window = App-Window $process
 Wait-Step $window 0
 if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000)) { throw 'ZIP close failed' }
 Require (!(Test-Path $link) -and !(Test-Path $exe)) 'ZIP did not install MSI or shortcut'
+Write-LifecycleSnapshot 'after-portable-exit'
 Write-Stage "PASS $scenario $version $build"
 shutdown.exe /s /t 0

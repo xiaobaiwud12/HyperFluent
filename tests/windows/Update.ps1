@@ -76,5 +76,6 @@ Require ($client.HasExited) 'installed update closed the old client'
 Assert-Installed
 Require ((Get-FileHash "$folder\$module").Hash -eq $expectedModule) 'installed DLL is the production payload'
 Require ((Get-ItemProperty $prefs).Theme -eq 2 -and (Get-ItemProperty $prefs).SetupMode -eq '仅本地功能') 'in-app update retained preferences'
+Write-LifecycleSnapshot 'updated'
 Install-Msi Candidate /x
 Assert-Clean

@@ -1,0 +1,638 @@
+$script:LifecycleServiceNames = @(
+    'MAFSvr',
+    'XiaomiService',
+    'micont_service',
+    'DistributedService',
+    'handoff_service',
+    'dist_service',
+    'MiService',
+    'MiDeviceService',
+    'MiPlayCastService',
+    'XiaomiIoTSvc',
+    'MiRemoteDeskService'
+)
+
+$script:LifecycleKernelServices = @(
+    'VirtualAudio',
+    'VirtualDisplayDriver',
+    'VirtualHID',
+    'VirtualCamera',
+    'XiaomiBusEnumerator',
+    'xiaomisysmon',
+    'MiServiceDaemon',
+    'netfilter2',
+    'VirtualFileSystem2',
+    'VirtualFileSystem',
+    'XiaomiEcIo',
+    'VirtualControlHID',
+    'VHid',
+    'IoTDriver',
+    'mtkwlex',
+    'MTKBTFilterx64',
+    'rtwlane601',
+    'RtkBtFilter',
+    'RtkBtManServ',
+    'dokan2'
+)
+
+$script:LifecycleInfNames = @(
+    'XiaomiBusEnumerator.inf',
+    'VirtualHID.inf',
+    'VirtualDisplayDriver.inf',
+    'VirtualAudio.inf',
+    'VirtualCamera.inf',
+    'VirtualControlHID.inf',
+    'VHid.inf',
+    'XiaomiEcIo.inf',
+    'VirtualFileSystem.inf',
+    'VirtualFileSystem2.inf',
+    'netfilter2.inf',
+    'IoTDriver.inf',
+    'mtkwl6ex.inf',
+    'mtkbtfilter.inf',
+    'netrtwlane601.inf',
+    'rtkfilter.inf',
+    'xiaomisysmon.inf',
+    'MiServiceDaemon.inf'
+)
+
+$script:LifecycleFilterNames = @('xiaomisysmon', 'netfilter2', 'VirtualFileSystem2', 'VirtualFileSystem', 'MiServiceDaemon')
+
+function Get-InventoryCommandPath([string]$Command) {
+    if ([string]::IsNullOrWhiteSpace($Command)) { return '' }
+    $text = $Command.Trim()
+    if ($text.StartsWith('"')) {
+        $end = $text.IndexOf('"', 1)
+        if ($end -gt 1) { return $text.Substring(1, $end - 1) }
+        return ''
+    }
+    $match = [regex]::Match($text, '^(.*?\.(?:exe|sys|dll))(?=\s|$)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($match.Success) { return $match.Groups[1].Value }
+    return ($text -split '\s+', 2)[0]
+}
+
+function Test-InventoryPathPrefix([string]$Path, [string]$Root) {
+    $trimmedRoot = $Root.TrimEnd('\')
+    return $Path.Equals($trimmedRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        $Path.StartsWith($trimmedRoot + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-InventoryOwner([string]$Value, [string]$HfRoot, [string]$OfficialRoot) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return 'unknown' }
+    $candidates = @($Value.Trim().Trim('"'), (Get-InventoryCommandPath $Value))
+    foreach ($candidate in $candidates) {
+        if (!$candidate) { continue }
+        if (Test-InventoryPathPrefix $candidate $HfRoot) { return 'hf' }
+        if (Test-InventoryPathPrefix $candidate $OfficialRoot) { return 'oem' }
+    }
+    return 'external'
+}
+
+function Get-InventoryDriverOwnership([string]$RuntimeVersion) {
+    $owned = @{}
+    $reuse = @{}
+    $records = @()
+    foreach ($group in 'PadDrivers', 'CastDrivers', 'CameraDrivers') {
+        $keyPath = "HKLM:\SOFTWARE\HyperFluent\$group-$RuntimeVersion"
+        $key = Get-Item -LiteralPath $keyPath -ErrorAction SilentlyContinue
+        $ownedCount = 0
+        $reuseCount = 0
+        if ($key) {
+            foreach ($valueName in $key.GetValueNames()) {
+                $value = [string]$key.GetValue($valueName)
+                if ($valueName -eq 'PriorPackages') {
+                    foreach ($identity in ($value -split ';')) {
+                        if ($identity -and !$reuse.ContainsKey($identity)) {
+                            $reuse[$identity] = $true
+                            $reuseCount++
+                        }
+                    }
+                    continue
+                }
+                if ($valueName -in 'Managed', 'Instance', 'ReuseInstance') { continue }
+                if ($valueName -like 'Reuse*') {
+                    if ($value -match '\|' -and !$reuse.ContainsKey($value)) {
+                        $reuse[$value] = $true
+                        $reuseCount++
+                    }
+                    continue
+                }
+                if ($value -match '\|') {
+                    if (!$owned.ContainsKey($value)) {
+                        $owned[$value] = $true
+                        $ownedCount++
+                    }
+                }
+            }
+        }
+        $records += [pscustomobject]@{
+            Group = $group
+            State = if ($key) { 'present' } else { 'missing' }
+            Owned = $ownedCount
+            Reused = $reuseCount
+        }
+    }
+    return [pscustomobject]@{ Owned = $owned; Reuse = $reuse; Records = $records }
+}
+
+function Get-InventoryPackages($Ownership) {
+    $rows = foreach ($item in @(Get-WindowsDriver -Online)) {
+        $provider = [string]$item.ProviderName
+        $original = [string]$item.OriginalFileName
+        $inf = if ($original) { [IO.Path]::GetFileName($original) } else { 'unknown' }
+        $package = if ($original) { [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($original)) } else { 'unknown' }
+        $identity = "$($item.Driver)|$package"
+        $relevant = ($provider -match 'Xiaomi|Timi') -or
+            ($script:LifecycleInfNames -contains $inf) -or
+            $Ownership.Owned.ContainsKey($identity) -or
+            $Ownership.Reuse.ContainsKey($identity)
+        if (!$relevant) { continue }
+        $owner = if ($Ownership.Owned.ContainsKey($identity)) { 'hf' }
+            elseif ($Ownership.Reuse.ContainsKey($identity)) { 'external' }
+            elseif ($provider -match 'Xiaomi|Timi') { 'oem' }
+            else { 'external' }
+        [pscustomobject]@{
+            Driver = [string]$item.Driver
+            Inf = $inf
+            Package = $package
+            Identity = $identity
+            Version = [string]$item.Version
+            Provider = $provider
+            Owner = $owner
+            Reuse = if ($Ownership.Reuse.ContainsKey($identity)) { 1 } else { 0 }
+        }
+    }
+    return @($rows | Sort-Object Driver, Inf, Package)
+}
+
+function Get-InventoryServices([string]$HfRoot, [string]$OfficialRoot) {
+    $all = @(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name -in $script:LifecycleServiceNames })
+    $byName = @{}
+    foreach ($service in $all) { $byName[$service.Name] = $service }
+    $rows = foreach ($name in $script:LifecycleServiceNames) {
+        if (!$byName.ContainsKey($name)) {
+            [pscustomobject]@{
+                Name = $name
+                State = 'missing'
+                StartMode = ''
+                Delayed = 0
+                Owner = 'missing'
+                Image = ''
+                Dependencies = ''
+            }
+            continue
+        }
+        $service = $byName[$name]
+        $delayed = 0
+        $key = Get-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -ErrorAction SilentlyContinue
+        if ($key -and $key.GetValue('DelayedAutoStart') -eq 1) { $delayed = 1 }
+        $path = [string]$service.PathName
+        [pscustomobject]@{
+            Name = $name
+            State = [string]$service.State
+            StartMode = [string]$service.StartMode
+            Delayed = $delayed
+            Owner = Get-InventoryOwner $path $HfRoot $OfficialRoot
+            Image = [IO.Path]::GetFileName((Get-InventoryCommandPath $path))
+            Dependencies = if ($key) { @($key.GetValue('DependOnService') | Sort-Object) -join ',' } else { 'unknown' }
+        }
+    }
+    return @($rows | Sort-Object Name)
+}
+
+function Get-InventoryPackageOwnerMap($Packages) {
+    $map = @{}
+    foreach ($package in $Packages) {
+        $base = [IO.Path]::GetFileNameWithoutExtension($package.Inf)
+        if (!$base -or $base -eq 'unknown') { continue }
+        if ($package.Owner -eq 'hf' -or !$map.ContainsKey($base)) { $map[$base] = $package.Owner }
+    }
+    return $map
+}
+
+function Get-InventoryKernelServices($Packages, [string]$HfRoot, [string]$OfficialRoot) {
+    $packageOwners = Get-InventoryPackageOwnerMap $Packages
+    $aliases = @{
+        VirtualFileSystem2 = 'VirtualFileSystem'
+        MTKBTFilterx64 = 'mtkbtfilter'
+        mtkwlex = 'mtkwl6ex'
+        rtwlane601 = 'netrtwlane601'
+        RtkBtFilter = 'rtkfilter'
+        RtkBtManServ = 'rtkfilter'
+    }
+    $rows = foreach ($driver in @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)) {
+        $name = [string]$driver.Name
+        $path = [string]$driver.PathName
+        $owner = Get-InventoryOwner $path $HfRoot $OfficialRoot
+        if ($name -notin $script:LifecycleKernelServices -and $owner -notin 'hf', 'oem') { continue }
+        if ($owner -notin 'hf', 'oem') {
+            $base = if ($aliases.ContainsKey($name)) { $aliases[$name] } else { $name }
+            if ($packageOwners.ContainsKey($base)) { $owner = $packageOwners[$base] }
+        }
+        [pscustomobject]@{
+            Name = $name
+            State = [string]$driver.State
+            StartMode = [string]$driver.StartMode
+            Owner = $owner
+            Image = [IO.Path]::GetFileName((Get-InventoryCommandPath $path))
+        }
+    }
+    return @($rows | Sort-Object Name)
+}
+
+function Get-InventoryFilters($Packages, [string]$HfRoot, [string]$OfficialRoot) {
+    $fltmc = Join-Path ([Environment]::SystemDirectory) 'fltmc.exe'
+    $filterLines = @(& $fltmc filters)
+    if ($LASTEXITCODE -ne 0) { throw "fltmc filters exit $LASTEXITCODE" }
+    $instanceLines = @(& $fltmc instances)
+    if ($LASTEXITCODE -ne 0) { throw "fltmc instances exit $LASTEXITCODE" }
+    $packageOwners = Get-InventoryPackageOwnerMap $Packages
+    $filters = @()
+    foreach ($line in $filterLines) {
+        $match = [regex]::Match($line, '^\s*(\S+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s+(\d+)\s*$')
+        if (!$match.Success) { continue }
+        $name = $match.Groups[1].Value
+        $key = Get-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -ErrorAction SilentlyContinue
+        $imagePath = if ($key) { [string]$key.GetValue('ImagePath') } else { '' }
+        $owner = if ($imagePath) { Get-InventoryOwner $imagePath $HfRoot $OfficialRoot } else { 'unknown' }
+        if ($packageOwners.ContainsKey($name) -and $owner -notin 'hf', 'oem') { $owner = $packageOwners[$name] }
+        $known = $script:LifecycleFilterNames -contains $name
+        if (!$known -and $owner -notin 'hf', 'oem') { continue }
+        $filters += [pscustomobject]@{
+            Name = $name
+            Owner = $owner
+            Instances = [int]$match.Groups[2].Value
+            Altitude = $match.Groups[3].Value
+            Frame = $match.Groups[4].Value
+        }
+    }
+    $filterOwners = @{}
+    foreach ($filter in $filters) { $filterOwners[$filter.Name] = $filter.Owner }
+    $selected = @($filters | ForEach-Object { $_.Name })
+    $instances = @()
+    foreach ($line in $instanceLines) {
+        $match = [regex]::Match($line, '^\s*(\S+)\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(.+?)\s+(\d+)(?:\s+\S+)?\s*$')
+        if (!$match.Success) { continue }
+        $filter = $match.Groups[1].Value
+        if ($filter -notin $selected) { continue }
+        $instances += [pscustomobject]@{
+            Filter = $filter
+            Owner = $filterOwners[$filter]
+            Volume = if ($match.Groups[2].Value -eq $env:SystemDrive) { 'system' } else { 'other' }
+            Altitude = $match.Groups[3].Value
+            Instance = if ($match.Groups[4].Value -like "$filter*") { 'named' } else { 'other' }
+            Frame = if ($match.Groups[5].Success) { $match.Groups[5].Value } else { '' }
+        }
+    }
+    return [pscustomobject]@{
+        Filters = @($filters | Sort-Object Name)
+        Instances = @($instances | Sort-Object Filter, Volume, Altitude, Instance, Frame)
+    }
+}
+
+function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot) {
+    $present = @(Get-PnpDevice -PresentOnly -ErrorAction Stop)
+    $signed = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
+    $signedByDevice = @{}
+    $signedCandidates = @{}
+    foreach ($item in $signed) {
+        if (!$item.DeviceID) { continue }
+        $signedByDevice[[string]$item.DeviceID] = $item
+        if ($item.DriverProviderName -match 'Xiaomi|Timi' -or
+            $script:LifecycleInfNames -contains [string]$item.InfName -or
+            $script:LifecycleKernelServices -contains [string]$item.Service) {
+            $signedCandidates[[string]$item.DeviceID] = $true
+        }
+    }
+    $packageByDriver = @{}
+    foreach ($package in $Packages) {
+        if ($package.Driver) { $packageByDriver[$package.Driver] = $package }
+    }
+    $knownIds = @(
+        'Xiaomi\VirtualHID',
+        'Xiaomi\VirtualDisplayDriver',
+        'Xiaomi\VirtualAudio',
+        'Xiaomi\VirtualCamera',
+        'Xiaomi\VirtualControlHID',
+        'Root\XiaomiBusEnumerator',
+        'VirtualDisplayDriver'
+    )
+    $candidates = @()
+    $tokens = @{}
+    foreach ($device in $present) {
+        $hardware = @($device.HardwareID)
+        $instance = [string]$device.InstanceId
+        $isCandidate = ($device.Service -in $script:LifecycleKernelServices) -or
+            $signedCandidates.ContainsKey($instance) -or
+            $instance -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator)' -or
+            [bool]($hardware | Where-Object { $_ -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator$|VirtualDisplayDriver$)' })
+        if (!$isCandidate) { continue }
+        $token = ''
+        foreach ($known in $knownIds) {
+            if ($instance.Equals($known, [StringComparison]::OrdinalIgnoreCase) -or
+                $instance.StartsWith($known + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $token = $known
+                break
+            }
+        }
+        if (!$token) {
+            $matched = @($hardware | Where-Object { $knownIds -contains $_ } | Select-Object -First 1)
+            if ($matched.Count) { $token = $matched[0] }
+        }
+        if (!$token) { $token = "$($device.Class)/$($device.Service)" }
+        $candidates += $device
+        $tokens[$instance] = $token
+    }
+    $rows = foreach ($device in $candidates) {
+        $instance = [string]$device.InstanceId
+        $infProperty = Get-PnpDeviceProperty -InstanceId $instance -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue
+        $parentProperty = Get-PnpDeviceProperty -InstanceId $instance -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue
+        $inf = if ($infProperty -and $infProperty.Data) { [string]$infProperty.Data } else { '' }
+        $parentId = if ($parentProperty -and $parentProperty.Data) { [string]$parentProperty.Data } else { '' }
+        $signedRow = if ($signedByDevice.ContainsKey($instance)) { $signedByDevice[$instance] } else { $null }
+        $provider = if ($signedRow) { [string]$signedRow.DriverProviderName } else { '' }
+        $version = if ($signedRow) { [string]$signedRow.DriverVersion } else { '' }
+        $package = if ($packageByDriver.ContainsKey($inf)) { $packageByDriver[$inf] } else { $null }
+        $owner = if ($package) { $package.Owner }
+            elseif ($provider -match 'Xiaomi|Timi') { 'oem' }
+            else { 'unknown' }
+        $parent = if ($parentId -and $tokens.ContainsKey($parentId)) { $tokens[$parentId] }
+            elseif ($parentId) { 'other' }
+            else { 'none' }
+        [pscustomobject]@{
+            Class = [string]$device.Class
+            Service = [string]$device.Service
+            Inf = $inf
+            Version = $version
+            Status = [string]$device.Status
+            Problem = [string]$device.ConfigManagerErrorCode
+            Owner = $owner
+            Parent = $parent
+            Hardware = $tokens[$instance]
+            Provider = $provider
+        }
+    }
+    return @($rows | Sort-Object Hardware, Service, Inf, Status, Parent)
+}
+
+function Get-InventoryTasks([string]$HfRoot, [string]$OfficialRoot) {
+    $rows = @()
+    foreach ($task in @(Get-ScheduledTask -ErrorAction Stop)) {
+        $actions = @($task.Actions)
+        $actionPaths = @($actions | ForEach-Object { [string]$_.Execute } | Where-Object { $_ })
+        $named = $task.TaskName -match 'Xiaomi|MiSmart|MiService|MiDevice|MiPlayCast|Timi|HyperFluent'
+        $matchedActions = @($actionPaths | Where-Object { $_ -match 'Xiaomi|MiSmart|MiService|MiDevice|MiPlayCast|Timi|HyperFluent' })
+        if (!$named -and !$matchedActions.Count) { continue }
+        $owner = if ($task.TaskName -eq 'HyperFluentLab') { 'lab' }
+            elseif (@($actionPaths | ForEach-Object { Get-InventoryOwner $_ $HfRoot $OfficialRoot }) -contains 'hf') { 'hf' }
+            elseif (@($actionPaths | ForEach-Object { Get-InventoryOwner $_ $HfRoot $OfficialRoot }) -contains 'oem') { 'oem' }
+            elseif ($task.TaskName -match 'Xiaomi|MiSmart|MiService|MiDevice|Timi') { 'unknown' }
+            else { 'external' }
+        $images = @($actionPaths | ForEach-Object { [IO.Path]::GetFileName((Get-InventoryCommandPath $_)) } |
+            Where-Object { $_ } | Sort-Object -Unique) -join ','
+        $rows += [pscustomobject]@{
+            Kind = 'task'
+            Scope = 'scheduled'
+            Name = [string]$task.TaskName
+            State = [string]$task.State
+            Owner = $owner
+            Image = $images
+        }
+    }
+    $runKeys = @(
+        @{ Scope = 'user'; Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' },
+        @{ Scope = 'machine'; Path = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' },
+        @{ Scope = 'machine32'; Path = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run' }
+    )
+    foreach ($run in $runKeys) {
+        $key = Get-Item -LiteralPath $run.Path -ErrorAction SilentlyContinue
+        if (!$key) { continue }
+        foreach ($name in $key.GetValueNames()) {
+            $value = [string]$key.GetValue($name)
+            $owner = Get-InventoryOwner $value $HfRoot $OfficialRoot
+            if ($name -notmatch 'HyperFluent|Xiaomi|MiSmart|MiService|MiDevice|Timi' -and $owner -notin 'hf', 'oem') { continue }
+            $rows += [pscustomobject]@{
+                Kind = 'run'
+                Scope = $run.Scope
+                Name = $name
+                State = 'present'
+                Owner = $owner
+                Image = [IO.Path]::GetFileName((Get-InventoryCommandPath $value))
+            }
+        }
+    }
+    return @($rows | Sort-Object Kind, Scope, Name)
+}
+
+function Get-InventoryAccounts([string]$AccountSentinel, [string]$HfRoot, [string]$OfficialRoot) {
+    $rows = @()
+    $bytes = 0
+    $sentinelState = 'missing'
+    if (Test-Path -LiteralPath $AccountSentinel -PathType Leaf) {
+        $item = Get-Item -LiteralPath $AccountSentinel
+        $bytes = $item.Length
+        if ($bytes -le 1024 -and (Get-Content -LiteralPath $AccountSentinel -Raw) -ceq 'preserve') {
+            $sentinelState = 'preserved'
+        } else {
+            $sentinelState = 'changed'
+        }
+    }
+    $rows += [pscustomobject]@{
+        Kind = 'accountFile'
+        Name = 'clipboard_sentinel'
+        State = $sentinelState
+        Owner = 'external'
+        AppId = ''
+        Managed = 0
+        Version = ''
+        Detail = "bytes=$bytes"
+    }
+    $shared = Test-Path -LiteralPath "$env:ProgramData\MI\MiAccount" -PathType Container
+    $rows += [pscustomobject]@{
+        Kind = 'sharedAccount'
+        Name = 'MiAccount'
+        State = if ($shared) { 'present' } else { 'missing' }
+        Owner = 'external'
+        AppId = ''
+        Managed = 0
+        Version = ''
+        Detail = ''
+    }
+    $clientsRoot = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
+    foreach ($client in 'MiService', 'XiaomiPCManager') {
+        $key = Get-Item -LiteralPath "$clientsRoot\$client" -ErrorAction SilentlyContinue
+        if (!$key) {
+            $rows += [pscustomobject]@{
+                Kind = 'client'
+                Name = $client
+                State = 'missing'
+                Owner = 'missing'
+                AppId = ''
+                Managed = 0
+                Version = ''
+                Detail = ''
+            }
+            continue
+        }
+        $installPath = [string]$key.GetValue('InstallPath')
+        $managed = [string]$key.GetValue('HyperFluentManaged')
+        $pathOwner = Get-InventoryOwner $installPath $HfRoot $OfficialRoot
+        if ($client -eq 'MiService' -and $installPath -and $pathOwner -eq 'external' -and
+            $key.GetValue('AppId') -eq '2' -and $managed -ne '1') {
+            $scm = Get-CimInstance Win32_Service -Filter "Name='MiService'" -ErrorAction Stop
+            if ($scm -and (Get-InventoryCommandPath $scm.PathName) -eq (Join-Path $installPath 'MiService.exe')) {
+                $pathOwner = 'oem'
+            }
+        }
+        $owner = if ($managed -eq '1' -or $pathOwner -eq 'hf') { 'hf' }
+            elseif ($managed -ne '1' -and $pathOwner -eq 'oem') { 'oem' }
+            else { 'external' }
+        $rows += [pscustomobject]@{
+            Kind = 'client'
+            Name = $client
+            State = 'present'
+            Owner = $owner
+            AppId = [string]$key.GetValue('AppId')
+            Managed = if ($managed -eq '1') { 1 } else { 0 }
+            Version = [string]$key.GetValue('Version')
+            Detail = "path=$pathOwner"
+        }
+    }
+    return @($rows | Sort-Object Kind, Name)
+}
+
+function Get-LifecycleInventory {
+    [CmdletBinding()]
+    param(
+        [string]$Scenario,
+        [string]$RuntimeVersion,
+        [string]$HfRoot,
+        [string]$OfficialRoot,
+        [int]$Build,
+        [string]$AccountSentinel
+    )
+    if (!$HfRoot) { $HfRoot = "$env:ProgramFiles\HyperFluent" }
+    if (!$OfficialRoot) { $OfficialRoot = "$env:ProgramFiles\MI\XiaomiPCManager" }
+    if (!$Build) { $Build = [Environment]::OSVersion.Version.Build }
+    if (!$AccountSentinel) { $AccountSentinel = "$env:APPDATA\MI\MiSmartShare\clipboard_file\1234567890123.bmp" }
+    $ownership = Get-InventoryDriverOwnership $RuntimeVersion
+    $packages = @(Get-InventoryPackages $ownership)
+    $services = @(Get-InventoryServices $HfRoot $OfficialRoot)
+    $kernel = @(Get-InventoryKernelServices $packages $HfRoot $OfficialRoot)
+    $filterData = Get-InventoryFilters $packages $HfRoot $OfficialRoot
+    $bindings = @(Get-InventoryBindings $packages $HfRoot $OfficialRoot)
+    $tasks = @(Get-InventoryTasks $HfRoot $OfficialRoot)
+    $accounts = @(Get-InventoryAccounts $AccountSentinel $HfRoot $OfficialRoot)
+    [pscustomobject]@{
+        Scenario = $Scenario
+        Runtime = $RuntimeVersion
+        Build = $Build
+        Ownership = @($ownership.Records)
+        Services = $services
+        KernelServices = $kernel
+        Filters = @($filterData.Filters)
+        FilterInstances = @($filterData.Instances)
+        Packages = $packages
+        Bindings = $bindings
+        Tasks = $tasks
+        Accounts = $accounts
+    }
+}
+
+function Write-LifecycleSnapshot {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Stage)
+    $inventory = Get-LifecycleInventory -Scenario $scenario -RuntimeVersion $runtime `
+        -HfRoot "$env:ProgramFiles\HyperFluent" -OfficialRoot "$env:ProgramFiles\MI\XiaomiPCManager" `
+        -Build $build -AccountSentinel $accountFile
+    $prefix = "lifecycle $Stage"
+    if ($Stage -eq 'before-uninstall') {
+        $packageIds = @($inventory.Packages | Where-Object Owner -eq 'hf' | ForEach-Object Identity)
+        [IO.File]::WriteAllLines("$lab\managed-packages.txt", [string[]]$packageIds)
+    }
+    Write-Stage "$prefix meta scenario=$($inventory.Scenario) runtime=$($inventory.Runtime) build=$($inventory.Build)"
+    $ownershipText = if ($inventory.Ownership.Count) {
+        ($inventory.Ownership | ForEach-Object {
+            "$($_.Group)|$($_.State)|owned=$($_.Owned)|reused=$($_.Reused)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix ownership $ownershipText"
+    $serviceText = ($inventory.Services | ForEach-Object {
+        "$($_.Name)|$($_.State)|$($_.StartMode)|delayed=$($_.Delayed)|$($_.Owner)|$($_.Image)|deps=$($_.Dependencies)"
+    }) -join ';'
+    Write-Stage "$prefix services $serviceText"
+    $kernelText = if ($inventory.KernelServices.Count) {
+        ($inventory.KernelServices | ForEach-Object {
+            "$($_.Name)|$($_.State)|$($_.StartMode)|$($_.Owner)|$($_.Image)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix kernel $kernelText"
+    $filterText = if ($inventory.Filters.Count) {
+        ($inventory.Filters | ForEach-Object {
+            "$($_.Name)|$($_.Owner)|instances=$($_.Instances)|altitude=$($_.Altitude)|frame=$($_.Frame)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix filters $filterText"
+    $instanceText = if ($inventory.FilterInstances.Count) {
+        ($inventory.FilterInstances | ForEach-Object {
+            "$($_.Filter)|$($_.Owner)|$($_.Volume)|altitude=$($_.Altitude)|$($_.Instance)|frame=$($_.Frame)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix filter-instances $instanceText"
+    $packageText = if ($inventory.Packages.Count) {
+        ($inventory.Packages | ForEach-Object {
+            "$($_.Driver)|$($_.Inf)|$($_.Package)|v=$($_.Version)|$($_.Provider)|$($_.Owner)|reuse=$($_.Reuse)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix packages $packageText"
+    $bindingText = if ($inventory.Bindings.Count) {
+        ($inventory.Bindings | ForEach-Object {
+            "$($_.Class)|$($_.Service)|$($_.Inf)|v=$($_.Version)|$($_.Status)|problem=$($_.Problem)|$($_.Owner)|parent=$($_.Parent)|hw=$($_.Hardware)|provider=$($_.Provider)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix bindings $bindingText"
+    $taskText = if ($inventory.Tasks.Count) {
+        ($inventory.Tasks | ForEach-Object {
+            "$($_.Kind)|$($_.Scope)|$($_.Name)|$($_.State)|$($_.Owner)|$($_.Image)"
+        }) -join ';'
+    } else { 'none' }
+    Write-Stage "$prefix tasks $taskText"
+    $accountText = ($inventory.Accounts | ForEach-Object {
+        "$($_.Kind)|$($_.Name)|$($_.State)|$($_.Owner)|app=$($_.AppId)|managed=$($_.Managed)|v=$($_.Version)|$($_.Detail)"
+    }) -join ';'
+    Write-Stage "$prefix accounts $accountText"
+}
+
+function Assert-LifecycleHfRemoved {
+    $inventory = Get-LifecycleInventory -Scenario $scenario -RuntimeVersion $runtime `
+        -HfRoot "$env:ProgramFiles\HyperFluent" -OfficialRoot "$env:ProgramFiles\MI\XiaomiPCManager" `
+        -Build $build -AccountSentinel $accountFile
+    $remaining = @()
+    $prior = [IO.File]::ReadAllLines("$lab\managed-packages.txt")
+    foreach ($row in $inventory.Ownership) {
+        if ($row.State -eq 'present') { $remaining += "ownership:$($row.Group)" }
+    }
+    foreach ($row in $inventory.Services) {
+        if ($row.Owner -eq 'hf') { $remaining += "service:$($row.Name)" }
+    }
+    foreach ($row in $inventory.KernelServices) {
+        if ($row.Owner -eq 'hf') { $remaining += "kernel:$($row.Name)" }
+    }
+    foreach ($row in $inventory.Filters) {
+        if ($row.Owner -eq 'hf') { $remaining += "filter:$($row.Name)" }
+    }
+    foreach ($row in $inventory.Packages) {
+        if ($row.Owner -eq 'hf' -or $row.Identity -in $prior) { $remaining += "package:$($row.Driver)/$($row.Inf)" }
+    }
+    foreach ($row in $inventory.Bindings) {
+        if ($row.Owner -eq 'hf') { $remaining += "binding:$($row.Hardware)/$($row.Service)" }
+    }
+    foreach ($row in $inventory.Tasks) {
+        if ($row.Owner -eq 'hf') { $remaining += "task:$($row.Kind):$($row.Name)" }
+    }
+    foreach ($row in $inventory.Accounts) {
+        if ($row.Owner -eq 'hf') { $remaining += "account:$($row.Name)" }
+    }
+    if ($remaining.Count) { throw "Failed: HF-owned lifecycle items remain: $($remaining -join ',')" }
+    Write-Stage 'ok no HF-owned lifecycle items remain'
+}

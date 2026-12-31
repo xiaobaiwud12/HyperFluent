@@ -207,3 +207,7 @@ fn file_version(path: &Path) -> Result<String> {
         ))
     }
 }
+pub fn check_client_removal(profile: Profile) -> Result<()> {
+    client_records(profile, &managed(profile)?, "check-remove", profile.service)?;
+    Ok(())
+}

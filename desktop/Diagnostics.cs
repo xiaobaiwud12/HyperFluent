@@ -53,7 +53,8 @@ public sealed partial class MainWindow
         {
             report.Error("硬件与无线设备检查", DiagnosticReport.Describe(error));
         }
-        string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory));
+        string runtime = ManagerRuntime.Version;
+        string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory, runtime));
         return report.Markdown() + hardware + "\n" + snapshot;
     }
 

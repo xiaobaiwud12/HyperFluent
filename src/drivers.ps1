@@ -173,6 +173,210 @@ function Test-PadSource($package) {
     return $true
 }
 
+function Get-PadCastDiagnostic {
+    $services = @('VirtualDisplayDriver','VirtualAudio')
+    $labels = @{ VirtualDisplayDriver='display'; VirtualAudio='audio' }
+    $hardwareIds = @{
+        VirtualDisplayDriver = @('Xiaomi\VirtualDisplayDriver','VirtualDisplayDriver')
+        VirtualAudio = @('Xiaomi\VirtualAudio')
+    }
+    $packages = @()
+    $packageKnown = $true
+    try { $packages = @(Get-PadPackages) } catch { $packageKnown = $false }
+
+    $record = $null
+    $ownerExists = $false
+    $ownerReadable = $true
+    $recordValid = $false
+    $prior = @()
+    try {
+        if (Test-Path -LiteralPath $owner) {
+            $ownerExists = $true
+            $record = Get-Item -LiteralPath $owner
+            $allowed = @('Managed','PriorPackages') + @($folders.Keys) + @('ReuseVirtualDisplayDriver','ReuseVirtualAudio')
+            $unexpected = @($record.GetValueNames() | Where-Object { $_ -notin $allowed })
+            $recordValid = $record.GetValue('Managed') -eq '1' -and $record.SubKeyCount -eq 0 -and $unexpected.Count -eq 0
+            if ($recordValid) {
+                $rawPrior = $record.GetValue('PriorPackages')
+                if ($rawPrior) { $prior = @($rawPrior -split ';' | Where-Object { $_ }) }
+            }
+        }
+    } catch {
+        $ownerReadable = $false
+    }
+
+    $padKey = 'HKLM:\SOFTWARE\HyperFluent\PadDrivers-' + $env:HF_RUNTIME_VERSION
+    $busRecord = $null
+    $busReadable = $true
+    try {
+        if (Test-Path -LiteralPath $padKey) {
+            $candidate = Get-Item -LiteralPath $padKey
+            if ($candidate.GetValue('Managed') -eq '1') {
+                $allowedBus = @('Managed','PriorPackages','XiaomiBusEnumerator','VirtualHID','Instance',
+                    'ReuseInstance','ReuseXiaomiBusEnumerator','ReuseVirtualHID')
+                $unexpectedBus = @($candidate.GetValueNames() | Where-Object { $_ -notin $allowedBus })
+                if ($candidate.SubKeyCount -eq 0 -and $unexpectedBus.Count -eq 0) { $busRecord = $candidate }
+                else { $busReadable = $false }
+            }
+        }
+    } catch {
+        $busReadable = $false
+    }
+
+    $activeKnown = $true
+    $active = @()
+    try { $active = @(Get-PnpDevice -PresentOnly) } catch { $activeKnown = $false }
+
+    function Get-Property([string]$instanceId, [string]$keyName) {
+        try {
+            $property = Get-PnpDeviceProperty -InstanceId $instanceId -KeyName $keyName
+            return [pscustomobject]@{ Known = $true; Value = $property.Data }
+        } catch {
+            return [pscustomobject]@{ Known = $false; Value = $null }
+        }
+    }
+
+    function Get-RepositoryToken([string]$service) {
+        if (!$packageKnown -or !$ownerReadable) { return 'unknown' }
+        $servicePackages = @($packages | Where-Object { $_.Service -eq $service })
+        if (!$ownerExists) {
+            if ($servicePackages.Count) { return 'external' }
+            return 'none'
+        }
+        if (!$recordValid) { return 'mismatch' }
+        $owned = [string]$record.GetValue($service)
+        $reuse = [string]$record.GetValue("Reuse$service")
+        $foundOwned = $false
+        $foundReuse = $false
+        foreach ($package in $servicePackages) {
+            $id = Get-PadIdentity $package
+            if ($owned -and $id -eq $owned) { $foundOwned = $true }
+            if ($reuse -and $id -eq $reuse -and $id -in $prior) { $foundReuse = $true }
+        }
+        if ($foundOwned) { return 'managed' }
+        if ($foundReuse) { return 'external' }
+        if ($owned -or $reuse -or $servicePackages.Count) { return 'mismatch' }
+        return 'none'
+    }
+
+    function Get-InfToken([string]$service, [string]$inf) {
+        if (!$packageKnown -or !$ownerReadable) { return 'unknown' }
+        $package = @($packages | Where-Object { $_.Name -eq $inf -and $_.Service -eq $service }) | Select-Object -First 1
+        if (!$package) { return 'mismatch' }
+        $id = Get-PadIdentity $package
+        if (!$ownerExists) { return 'external' }
+        if (!$recordValid) { return 'mismatch' }
+        if ([string]$record.GetValue($service) -eq $id) { return 'managed' }
+        if ([string]$record.GetValue("Reuse$service") -eq $id -and $id -in $prior) { return 'external' }
+        return 'mismatch'
+    }
+
+    function Get-ParentToken([string]$parentId) {
+        if (!$busReadable) { return 'unknown' }
+        if ($busRecord -and [string]$busRecord.GetValue('Instance') -eq $parentId) { return 'managed' }
+        if ($busRecord -and [string]$busRecord.GetValue('ReuseInstance') -eq $parentId) { return 'external' }
+        $parent = @($active | Where-Object { $_.InstanceId -eq $parentId }) | Select-Object -First 1
+        if (!$parent) { return 'unknown' }
+        if (@($parent.HardwareID) -contains 'Root\XiaomiBusEnumerator') { return 'external' }
+        return 'other'
+    }
+
+    function Get-UniqueToken([object[]]$values, [string]$empty) {
+        $unique = @($values | Where-Object { $_ } | Select-Object -Unique)
+        if ($unique.Count -eq 0) { return $empty }
+        if ($unique.Count -eq 1) { return [string]$unique[0] }
+        return 'mixed'
+    }
+
+    $output = [Collections.Generic.List[string]]::new()
+    $output.Add('schema=1')
+    foreach ($service in $services) {
+        $label = $labels[$service]
+        $repository = Get-RepositoryToken $service
+        if (!$activeKnown) {
+            $state = 'unknown'; $parent = 'unknown'; $inf = 'unknown'
+            $serviceToken = 'unknown'; $problem = 'unknown'; $protected = 'unknown'
+        } else {
+            $ids = $hardwareIds[$service]
+            $devices = @($active | Where-Object {
+                $hardware = @($_.HardwareID)
+                @($hardware | Where-Object { $_ -in $ids }).Count -gt 0
+            })
+            if (!$devices.Count) {
+                $state = 'not-enumerated'; $parent = 'none'; $inf = 'none'
+                $serviceToken = 'none'; $problem = 'none'; $protected = 'no'
+            } else {
+                $states = @(); $parents = @(); $infs = @(); $servicesSeen = @(); $problems = @()
+                foreach ($device in $devices) {
+                    $parentProperty = Get-Property $device.InstanceId 'DEVPKEY_Device_Parent'
+                    if (!$parentProperty.Known -or [string]::IsNullOrWhiteSpace([string]$parentProperty.Value)) {
+                        $parentValue = 'unknown'
+                    } else {
+                        $parentValue = Get-ParentToken ([string]$parentProperty.Value)
+                    }
+                    $infProperty = Get-Property $device.InstanceId 'DEVPKEY_Device_DriverInfPath'
+                    if (!$infProperty.Known -or [string]::IsNullOrWhiteSpace([string]$infProperty.Value)) {
+                        $infValue = 'unknown'
+                    } else {
+                        $infValue = Get-InfToken $service ([string]$infProperty.Value)
+                    }
+                    $problemProperty = Get-Property $device.InstanceId 'DEVPKEY_Device_ProblemCode'
+                    $problemValue = 'unknown'
+                    if ($problemProperty.Known -and $null -ne $problemProperty.Value) {
+                        [uint32]$parsed = 0
+                        $rawProblem = [string]$problemProperty.Value
+                        if ([uint32]::TryParse($rawProblem, [Globalization.NumberStyles]::None,
+                            [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+                            $problemValue = $parsed.ToString([Globalization.CultureInfo]::InvariantCulture)
+                        }
+                    }
+                    $rawService = [string]$device.Service
+                    if (!$rawService) {
+                        $serviceValue = 'unknown'
+                    } elseif ($service -eq 'VirtualDisplayDriver' -and $rawService -in @('VirtualDisplayDriver','WUDFRd')) {
+                        $serviceValue = $rawService
+                    } elseif ($service -eq 'VirtualAudio' -and $rawService -eq 'VirtualAudio') {
+                        $serviceValue = $rawService
+                    } else {
+                        $serviceValue = 'other'
+                    }
+                    $hasError = $parentValue -eq 'other' -or $serviceValue -eq 'other' -or $infValue -eq 'mismatch' -or
+                        ($problemValue -notin @('0','unknown'))
+                    $hasUnknown = $parentValue -eq 'unknown' -or $serviceValue -eq 'unknown' -or
+                        $infValue -eq 'unknown' -or $problemValue -eq 'unknown'
+                    $isExternal = $parentValue -eq 'external' -or $infValue -eq 'external'
+                    if ($hasError) { $deviceState = 'error' }
+                    elseif ($hasUnknown) { $deviceState = 'unknown' }
+                    elseif ($isExternal) { $deviceState = 'external' }
+                    else { $deviceState = 'in-use' }
+                    $states += $deviceState
+                    $parents += $parentValue
+                    $infs += $infValue
+                    $servicesSeen += $serviceValue
+                    $problems += $problemValue
+                }
+                if ('error' -in $states) { $state = 'error' }
+                elseif ('unknown' -in $states) { $state = 'unknown' }
+                elseif ('external' -in $states) { $state = 'external' }
+                else { $state = 'in-use' }
+                $parent = Get-UniqueToken $parents 'unknown'
+                $inf = Get-UniqueToken $infs 'unknown'
+                $serviceToken = Get-UniqueToken $servicesSeen 'unknown'
+                $problem = Get-UniqueToken $problems 'unknown'
+                $protected = 'yes'
+            }
+        }
+        $output.Add("$label.state=$state")
+        $output.Add("$label.parent=$parent")
+        $output.Add("$label.inf=$inf")
+        $output.Add("$label.repository=$repository")
+        $output.Add("$label.service=$serviceToken")
+        $output.Add("$label.problem=$problem")
+        $output.Add("$label.protected=$protected")
+    }
+    return $output.ToArray()
+}
+
 $script:restartRequired = $false
 function Invoke-PadTool([string]$program, [string[]]$parameters) {
     $output = & $program @parameters
@@ -184,6 +388,11 @@ function Invoke-PadTool([string]$program, [string[]]$parameters) {
     if ($LASTEXITCODE -ne 0) { throw "Driver operation failed ($LASTEXITCODE) $output" }
 }
 
+if ($action -eq 'diagnose') {
+    if ($env:HF_PAD_GROUP -ne 'cast-drivers') { throw 'Unsupported diagnostic group.' }
+    Get-PadCastDiagnostic
+    return
+}
 $state = Get-PadState
 if ($action -eq 'status') { $state; return }
 if (Get-Process -Name XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue) {

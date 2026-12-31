@@ -54,7 +54,10 @@
                   Execute="immediate" Impersonate="yes" Return="check" />
     <CustomAction Id="PrepareInstall" BinaryRef="UninstallBridge" DllEntry="PrepareInstall"
                   Execute="immediate" Impersonate="yes" Return="check" />
+    <CustomAction Id="SupplementOsd" BinaryRef="UninstallBridge" DllEntry="SupplementOsd"
+                  Execute="deferred" Impersonate="no" Return="check" />
     <InstallExecuteSequence>
+      <Custom Action="SupplementOsd" After="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE" />
       <Custom Action="PrepareInstall" Before="InstallValidate" Condition="NOT REMOVE" />
       <Custom Action="CompleteUninstall" Before="InstallValidate"
               Condition='Installed AND &amp;Desktop=2 AND NOT UPGRADINGPRODUCTCODE' />
