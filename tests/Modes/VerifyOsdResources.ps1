@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ImageDirectory) { Add-Type -AssemblyName System.Drawing }
 $expected = if ($Version -eq '6.0.2.47') { 1904 } else { 1700 }
 $entries = @(& "$env:SystemRoot\System32\tar.exe" -tf (Resolve-Path -LiteralPath $Archive).Path)
 if ($LASTEXITCODE -ne 0 -or $entries.Count -ne $expected) { throw "Unexpected archive inventory for $Version" }
@@ -25,6 +26,14 @@ foreach ($entry in $entries) {
             if ($stream.Read($header, 0, 8) -ne 8 -or [BitConverter]::ToString($header) -ne '89-50-4E-47-0D-0A-1A-0A') {
                 throw "Invalid PNG header: $entry"
             }
+            $stream.Position = 0
+            $image = [Drawing.Image]::FromStream($stream, $false, $true)
+            try {
+                if ($image.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid) {
+                    throw "Unexpected image format: $entry"
+                }
+                [void]$image.GetPixel($image.Width - 1, $image.Height - 1)
+            } finally { $image.Dispose() }
         } finally { $stream.Dispose() }
     }
 }

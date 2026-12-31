@@ -43,8 +43,18 @@ public sealed partial class MainWindow
             }
             report.Driver(driver.Group, state);
         }
+        string hardware = "";
+        try
+        {
+            string details = await ReadHardwareDiagnosticsAsync();
+            hardware = "\n#### 原厂硬件条件与设备绑定\n\n- " + details.ReplaceLineEndings("\n- ") + "\n";
+        }
+        catch (Exception error) when (IsOperationError(error) || error is System.Security.SecurityException)
+        {
+            report.Error("硬件与无线设备检查", DiagnosticReport.Describe(error));
+        }
         string snapshot = await Task.Run(() => DiagnosticSnapshot.Collect(AppContext.BaseDirectory));
-        return report.Markdown() + "\n" + snapshot;
+        return report.Markdown() + hardware + "\n" + snapshot;
     }
 
     private async void ExportDiagnostics(object sender, RoutedEventArgs args) => await Execute(async () =>
