@@ -24,6 +24,7 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
                 tier = $tier
                 runtime = if ($tier) { ($catalog | Where-Object tier -eq $tier).version }
                 upgrade = $scenario -in 'lifecycle','update','managed-upgrade','takeover-upgrade'
+                startupRecovery = $Phase -eq 'candidate' -and $key -in '11-managed','11-takeover'
             }
         }
     }
@@ -38,6 +39,7 @@ function Get-LabInputArguments($Test, $Settings, $Previous, $Fixture, $Baseline)
     }
     if ($Test.runtime) { '--installer', $Settings.installers.($Test.runtime), '--tier', $Test.tier, '--accept-xiaomi-terms' }
     if ($Test.scenario -eq 'coexist') { '--webview', $Settings.webview }
+    if ($Test.startupRecovery) { '--startup-recovery' }
 }
 
 function Assert-EvidenceTime($CreatedAt, $CompletedAt = $CreatedAt) {
@@ -140,7 +142,8 @@ function Assert-GuestReceipt($Test, $Receipt, $Manifest, $BaselineDigest, $Tag, 
         $Manifest.version -cne $Receipt.version -or $Test.scenario -cne $Receipt.scenario -or
         $Test.os -cne $Receipt.os.requested -or $Test.build -cne $Receipt.os.build -or $Test.baseKey -cne $Receipt.guest.baseKey -or
         $Test.runtime -cne $Receipt.runtime -or $previous -cne $Receipt.previous -or $expected -cne $Receipt.guest.receipt -or
-        $Test.phase -cne $Receipt.phase -or $Tag -cne $Receipt.tag) {
+        $Test.phase -cne $Receipt.phase -or $Tag -cne $Receipt.tag -or
+        ($Test.startupRecovery -and ($Receipt.startupRecovery -isnot [bool] -or !$Receipt.startupRecovery))) {
         throw "Missing or mismatched guest receipt: $($Test.key)"
     }
     Assert-EvidenceTime $Manifest.createdAt $Receipt.completedAt
@@ -185,7 +188,8 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
         $previous = if ($test.upgrade) { $Baseline.digest }
         if ($guest.Count -ne 1 -or "$prefix-$($test.key)" -cne $guest[0].name -or $test.baseKey -cne $guest[0].baseKey -or
             "HF PASS $($test.scenario) $($Manifest.version) $($test.build)" -cne $guest[0].receipt -or
-            $test.runtime -cne $guest[0].runtime -or $previous -cne $guest[0].previous) {
+            $test.runtime -cne $guest[0].runtime -or $previous -cne $guest[0].previous -or
+            ($test.startupRecovery -and ($guest[0].startupRecovery -isnot [bool] -or !$guest[0].startupRecovery))) {
             throw "Invalid guest result: $($test.key)"
         }
         Assert-EvidenceTime $Manifest.createdAt $guest[0].completedAt

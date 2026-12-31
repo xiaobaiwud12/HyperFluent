@@ -295,6 +295,13 @@ try {
                 os=@{requested=$test.os; build=$test.build}
                 guest=@{receipt=$line; name="$prefix-$($test.key)"; baseKey=$test.baseKey}
             }
+            $recovery = $phase -eq 'candidate' -and $test.key -in '11-managed','11-takeover'
+            if ($recovery) {
+                Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt | Add-Member -NotePropertyName startupRecovery -NotePropertyValue 'false'
+                Reject 'mismatched guest receipt' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
+                $receipt.startupRecovery = $true
+            }
             Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication
             if ($phase -eq 'candidate' -and $test.baseKey -eq '11') {
                 $saved = $receipt.PSObject.Copy()
@@ -303,6 +310,7 @@ try {
                 $saved | ConvertTo-Json -Depth 6 | Set-Content "$directory/acceptance-receipt.json"
             }
             $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
+            if (($inputs -contains '--startup-recovery') -ne $recovery) { throw "Wrong recovery inputs: $phase $($test.key)" }
             if ($test.upgrade) {
                 $expected = switch ($test.key) {
                     '11-update' { '--previous previous.msi --fixture offline.dll --redist VcRedist.exe' }
@@ -354,8 +362,10 @@ try {
                 Reject 'expired or out-of-order' { Assert-GuestReceipt $test $receipt $manifest $baseline.digest $tag $publication }
                 $receipt.completedAt=$created
             }
-            @{key=$test.key; baseKey=$receipt.guest.baseKey; name=$receipt.guest.name; receipt=$line
+            $entry = @{key=$test.key; baseKey=$receipt.guest.baseKey; name=$receipt.guest.name; receipt=$line
                 runtime=$test.runtime; previous=$receipt.previous; completedAt=$created}
+            if ($recovery) { $entry.startupRecovery = $receipt.startupRecovery }
+            $entry
         }
         $expectedCount = if ($phase -eq 'candidate') { 21 } else { 7 }
         if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
@@ -419,6 +429,12 @@ try {
             $record.guests = $guests
         }
         if ($phase -eq 'candidate') {
+            foreach ($recoveryKey in '11-managed','11-takeover') {
+                $guest = $record.guests | Where-Object key -ceq $recoveryKey
+                $guest.startupRecovery = $false
+                Reject "Invalid guest result: $recoveryKey" $check
+                $guest.startupRecovery = $true
+            }
             $primary = $record.guests | Where-Object key -ceq '10-managed-primary'
             $compatible = $record.guests | Where-Object key -ceq '10-managed'
             if ($primary.runtime -cne '6.0.2.47' -or $compatible.runtime -cne '6.0.0.39') { throw 'Win10 managed pair missing' }
