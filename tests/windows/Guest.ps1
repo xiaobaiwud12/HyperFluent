@@ -117,6 +117,7 @@ $prefs = 'HKCU:\Software\HyperFluent'
 $sentinel = "$env:USERPROFILE\Downloads\manual.txt"
 $phase = "$lab\restart.txt"
 Write-Stage "start $scenario $version $build"
+if (Test-Path "$PSScriptRoot\Source.txt") { Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw) }
 Require ($build -eq '__LAB_BUILD__') 'expected Windows build'
 $board = Get-CimInstance Win32_BaseBoard
 Require ($board.Manufacturer -ceq '__LAB_VENDOR__' -and $board.Product -ceq '__LAB_BOARD__') 'expected __LAB_ROLE__ motherboard'
@@ -193,7 +194,6 @@ if ($scenario -eq 'interrupt') {
 if ($scenario -in 'managed','account','device','takeover','coexist','managed-upgrade','takeover-upgrade') {
     . "$PSScriptRoot\Payload.ps1"
     . "$PSScriptRoot\Deployment.ps1"
-    if (Test-Path "$PSScriptRoot\Source.txt") { Write-Stage (Get-Content "$PSScriptRoot\Source.txt" -Raw) }
     if ($scenario -in 'managed-upgrade','takeover-upgrade') {
         . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
         Test-DeploymentUpgrade
@@ -242,6 +242,7 @@ if ($scenario -eq 'clean') {
     return
 }
 if ($scenario -ne 'lifecycle') { throw 'Unknown scenario' }
+. "$PSScriptRoot\PackageVersion.ps1"
 function Assert-UpgradedPreferences {
     $current = Get-ItemProperty -LiteralPath $prefs
     Require ($current.SetupMode -ceq '仅本地功能' -and $current.Theme -eq 2) 'upgraded local mode and theme retained'
@@ -278,7 +279,8 @@ if (!(Test-Path $phase)) {
     [IO.File]::WriteAllText($sentinel,'preserve')
     Install-Msi Previous
     $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
-    Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
+    Require ([version](Get-MsiVersion $baseline) -lt [version](Get-MsiVersion $version) -and
+        ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
     $process = Start-Process $exe -PassThru
     $window = App-Window $process
     Wait-Step $window 0

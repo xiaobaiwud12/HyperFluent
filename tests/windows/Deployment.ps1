@@ -168,7 +168,8 @@ function Test-DeploymentUpgrade {
         if ($takeover) { Install-Official }
         Install-Msi Previous
         $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
-        Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
+        Require ([version](Get-MsiVersion $baseline) -lt [version](Get-MsiVersion $version) -and
+            ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
         Assert-Product Previous $baseline
         Write-LifecycleSnapshot 'previous-installed'
         $source = Core @('inspect',$original)

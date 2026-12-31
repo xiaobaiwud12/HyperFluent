@@ -263,6 +263,43 @@ class LabRoles(unittest.TestCase):
                 self.assertIn("Inventory.ps1", disc.call_args.args[2])
                 self.assertIs(json.loads(receipt.read_text(encoding="utf-8"))["startupRecovery"], True)
 
+    def test_local_rc_diagnostics_require_diag_target_and_exclude_update(self):
+        target = self.base / "diag-local"
+        target.mkdir()
+        with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+              patch.object(lab, "write_receipt") as receipt, patch.object(lab.subprocess, "run"),
+              patch.object(lab.subprocess, "check_output", return_value="a" * 40)):
+            for scenario, tier in (("lifecycle", "primary"), ("managed-upgrade", "primary"),
+                                   ("takeover-upgrade", "primary"), ("device", "primary"),
+                                   ("account", "primary"), ("managed", "primary"), ("managed", "compatible")):
+                settings = guest("11", scenario)
+                self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+                settings.base = settings.packages = self.base
+                settings.version, settings.tier = "0.6.7-rc.4", tier
+                settings.previous, settings.redist = "stable.msi", None
+                settings.installer = None if scenario == "lifecycle" else "original.exe"
+                settings.img, settings.discard = "qemu-img", False
+                launch.return_value = f"HF DIAGNOSTIC PASS {scenario} 0.6.7-rc.4 26100\n"
+                lab.run_checks(settings, target)
+                files = disc.call_args.args[2]
+                self.assertEqual(files["Source.txt"], b"diagnostic scripts=" + b"a" * 40 + b" local=0.6.7-rc.4")
+                self.assertEqual(files["Candidate.zip"].name, "HyperFluent-0.6.7-rc.4-win-x64.zip")
+                if settings.installer:
+                    self.assertEqual(files["Runtime.txt"], b"6.0.2.47" if tier == "primary" else b"6.0.0.39")
+                with self.assertRaises(ValueError):
+                    lab.run_checks(settings, self.base / "formal")
+            disc.reset_mock()
+            settings.scenario = "update"
+            for version in ("0.6.7-rc.1", "0.6.7-rc.0", "0.6.7-rc.100"):
+                settings.version = version
+                with self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            settings.version = "0.6.7"
+            with self.assertRaises(FileNotFoundError):
+                lab.run_checks(settings, target)
+            disc.assert_not_called()
+            receipt.assert_not_called()
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

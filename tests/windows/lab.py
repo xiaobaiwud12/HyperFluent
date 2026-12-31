@@ -252,15 +252,19 @@ def check_base(settings):
 def run_checks(settings, target, startup_recovery=False):
     base = check_base(settings)
     diagnostic = target.name.startswith("diag-")
+    version = r"[0-9]+\.[0-9]+\.[0-9]+"
+    local_rc = re.fullmatch(version + r"-rc\.[1-9][0-9]?", settings.version)
+    if local_rc:
+        if not diagnostic or settings.scenario in ("update", "recovery-064"):
+            raise ValueError("Local RC requires a diagnostic-only non-update scenario")
+    elif not re.fullmatch(version, settings.version):
+        raise ValueError("Invalid package version")
     if startup_recovery:
-        version = r"[0-9]+\.[0-9]+\.[0-9]+"
-        if diagnostic:
-            version += r"-rc\.[1-9][0-9]*"
-        elif os.environ.get("HF_LAB_PHASE") != "candidate":
+        if not diagnostic and os.environ.get("HF_LAB_PHASE") != "candidate":
             raise ValueError("Startup recovery requires candidate or diagnostic-only local RC")
         if (settings.scenario not in ("managed", "takeover") or settings.os != "11"
                 or settings.tier != "primary" or not settings.installer
-                or not re.fullmatch(version, settings.version)):
+                or (diagnostic and not local_rc)):
             raise ValueError("Expected Win11 primary managed/takeover candidate or diagnostic-only local RC")
     build = settings.build
     packages = Path(settings.packages)
@@ -284,14 +288,15 @@ def run_checks(settings, target, startup_recovery=False):
     if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
         files["Previous.msi"] = Path(settings.previous)
     if startup_recovery:
-        if diagnostic:
-            files["Source.txt"] = f"local startup recovery {settings.version}, diagnostic only".encode("ascii")
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
-    elif diagnostic:
-        manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
+    if diagnostic:
         script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
-        source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
-                  f"run={manifest['sourceRunId']} attempt={manifest['sourceAttempt']}")
+        if local_rc:
+            source = f"diagnostic scripts={script} local={settings.version}"
+        else:
+            manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
+            source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
+                      f"run={manifest['sourceRunId']} attempt={manifest['sourceAttempt']}")
         files["Source.txt"] = source.encode("ascii")
     if settings.scenario in ("update", "recovery-064"):
         files["Update.ps1"] = guest_script("Update.ps1", settings)
