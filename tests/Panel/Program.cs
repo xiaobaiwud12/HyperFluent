@@ -91,6 +91,13 @@ internal static class Program
 
     private static void FileSessionChecks()
     {
+        const string local = @"C:\Runtime\MiSmartShare\distfile.exe";
+        const string external = @"C:\External\MiSmartShare\distfile.exe";
+        Check("file client ignores another installation", FileClient.Inspect(local, [external]) == FileClientState.Released);
+        Check("file client detects current runtime among other copies",
+            FileClient.Inspect(local, [external, local.ToUpperInvariant()]) == FileClientState.Running);
+        Check("unreadable file client path cannot prove release", FileClient.Inspect(local, [null]) == FileClientState.Unknown);
+        Check("file client exited", FileClient.Inspect(local, []) == FileClientState.Released);
         var sessions = new FileServiceSessions();
         int changes = 0;
         sessions.Changed += () => changes++;

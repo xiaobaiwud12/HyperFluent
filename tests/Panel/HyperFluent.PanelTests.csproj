@@ -18,6 +18,7 @@
     <Compile Include="..\..\desktop\ListenerQueue.cs" Link="Product\ListenerQueue.cs" />
     <Compile Include="..\..\desktop\NoticeResponse.cs" Link="Product\NoticeResponse.cs" />
     <Compile Include="..\..\desktop\FileServiceSessions.cs" Link="Product\FileServiceSessions.cs" />
+    <Compile Include="..\..\desktop\FileClientState.cs" Link="Product\FileClientState.cs" />
     <Compile Include="..\..\desktop\CameraSource.cs" Link="Product\CameraSource.cs" />
     <Compile Include="..\..\desktop\FileArt.cs" Link="Product\FileArt.cs" />
     <Compile Include="..\..\desktop\TransferUpdate.cs" Link="Product\TransferUpdate.cs" />

@@ -192,6 +192,7 @@ internal sealed class ManagerRuntime
         await ConnectAsync();
         if (!ManagedRuntime || Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出小米电脑管家、互联宿主和剪贴板，再重新卸载。");
+        CheckFileClientReleased();
     }
 
     internal async Task<bool> RemoveManagedAsync(string package)
@@ -247,6 +248,39 @@ internal sealed class ManagerRuntime
                 throw new InvalidOperationException("请先在「组件」中检查并移除托管的摄像头、投屏和键鼠驱动。");
         if (Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiHost") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出管家、独立互联和业务宿主。");
+        CheckFileClientReleased();
+    }
+
+    internal string FileClientStatus()
+    {
+        if (!Ready) return "互联运行时尚未就绪。";
+        if (!File.Exists(Executable(FileClient.Name))) return "缺少文件访问组件 distfile.exe。";
+        if (!File.Exists(Path.Combine(DirectoryPath, @"MiSmartShare\dokan2.dll"))) return "缺少挂载组件 dokan2.dll。";
+        return FileClientProcess() switch
+        {
+            FileClientState.Running => "原厂文件访问进程正在运行。",
+            FileClientState.Released => "当前运行时的文件访问进程未运行。",
+            _ => "无法核对文件访问进程的路径。"
+        };
+    }
+
+    private FileClientState FileClientProcess()
+    {
+        var paths = new List<string?>();
+        foreach (var process in Process.GetProcessesByName(Path.GetFileName(FileClient.Name)))
+        {
+            using (process) paths.Add(ProcessPath(process.Id));
+        }
+        return FileClient.Inspect(Executable(FileClient.Name), paths);
+    }
+
+    private void CheckFileClientReleased()
+    {
+        var state = FileClientProcess();
+        if (state == FileClientState.Unknown)
+            throw new InvalidOperationException("无法核对 distfile.exe 的路径，请确认跨设备文件访问已结束后再试。");
+        if (state == FileClientState.Running)
+            throw new InvalidOperationException("请结束跨设备文件访问，等待托管的 distfile.exe 退出后再试。");
     }
 
     internal static async Task<string> DirectStatusAsync() =>
