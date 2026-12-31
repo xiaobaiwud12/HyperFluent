@@ -7,19 +7,6 @@ namespace HyperFluent.Desktop;
 
 public sealed partial class MainWindow
 {
-    private sealed record CameraSource(string CameraId, string? DeviceName, string? Facing, int CameraType = 0)
-    {
-        private static string Suffix(string id) => id.EndsWith("_front", StringComparison.OrdinalIgnoreCase) ? "front" :
-            id.EndsWith("_back", StringComparison.OrdinalIgnoreCase) ? "back" : "";
-        internal string Device => Suffix(CameraId) is { Length: > 0 } side ? CameraId[..^(side.Length + 1)] : CameraId;
-        internal string Side => Suffix(CameraId) is { Length: > 0 } side ? side : Facing?.ToLowerInvariant() switch
-        {
-            "front" => "front", "back" => "back", _ => ""
-        };
-        internal string Label => (string.IsNullOrWhiteSpace(DeviceName) ? "摄像头" : DeviceName) +
-            (Side switch { "front" => " · 前置", "back" => " · 后置", _ => "" });
-    }
-
     private sealed record CameraUpdate(CameraSource[]? Cameras, string? DeviceId, string? CameraId, string? Facing,
         bool IsCombined, JsonElement Open, string? DeviceName, string? AppName, int ExceptionId)
     {
@@ -43,6 +30,8 @@ public sealed partial class MainWindow
     private int cameraRevision;
     private string? selectedCamera;
     private bool cameraConnected;
+    private bool cameraConnectPending;
+    private bool cameraConnectFailed;
     private bool CameraBusy => selectedCamera != null || openCameraDevices.Count != 0;
     private bool cameraBallVisible;
     private string localCameraName = "摄像头";
@@ -111,7 +100,9 @@ public sealed partial class MainWindow
 
     private async Task ChangeCamera(CameraSource source, bool disconnect)
     {
-        bool Available() => cameras.GetValueOrDefault(source.CameraId) == source;
+        string? listener = manager.ListenerId;
+        bool Current() => !ExitPending && manager.Listening && manager.ListenerId == listener;
+        bool Available() => Current() && cameras.GetValueOrDefault(source.CameraId) == source;
         if (!Available() || disconnect != (selectedCamera == source.CameraId)) return;
         if (selectedCamera is { } previous)
         {
@@ -120,6 +111,7 @@ public sealed partial class MainWindow
             {
                 cameraId = current.Device, facing = current.Side, isSelected = false, isReset = !disconnect
             }, () => selectedCamera == previous && Available());
+            if (!Current()) return;
             if (selectedCamera == previous) selectedCamera = null;
             DrawCameras();
         }
@@ -127,11 +119,14 @@ public sealed partial class MainWindow
         if (manager.ManagedRuntime)
         {
             await manager.RefreshServicesAsync();
+            if (!Available()) return;
             if (manager.Services["MiPlayCastService"] is "missing" or "stopped")
                 await manager.ManageAsync("start", "MiPlayCastService");
             if (!Available()) return;
         }
         selectedCamera = source.CameraId;
+        cameraConnectPending = true;
+        cameraConnectFailed = false;
         DrawCameras();
         bool accepted = false;
         try
@@ -144,8 +139,14 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (!accepted && !cameraConnected && selectedCamera == source.CameraId) selectedCamera = null;
-            DrawCameras();
+            if (Current())
+            {
+                cameraConnectPending = false;
+                if ((!accepted || cameraConnectFailed) && !cameraConnected && selectedCamera == source.CameraId)
+                    selectedCamera = null;
+                cameraConnectFailed = false;
+                DrawCameras();
+            }
         }
     }
 
@@ -178,15 +179,17 @@ public sealed partial class MainWindow
                 cameraRevision++;
                 cameras.Clear();
                 break;
-            case "updateCameraBallState" when selectedCamera != null && update.DeviceId != null:
+            case "updateCameraBallState" when selectedCamera != null && !string.IsNullOrWhiteSpace(update.DeviceId):
                 var current = cameras[selectedCamera];
                 var reported = new CameraSource(update.DeviceId, null, update.Facing);
                 if (current.Device != reported.Device || current.Side != reported.Side) return;
                 cameraConnected = update.IsCombined;
                 if (!cameraConnected) selectedCamera = null;
                 break;
-            case "resetSelectItem" when update.CameraId == selectedCamera:
+            case "resetSelectItem" when selectedCamera != null &&
+                string.Equals(update.CameraId, selectedCamera, StringComparison.Ordinal):
                 selectedCamera = null;
+                cameraConnected = false;
                 break;
             case "showCombinedPrompt":
                 if (quickWindow == null && !Busy.IsActive && !Configuring)
@@ -208,6 +211,16 @@ public sealed partial class MainWindow
                 break;
             case "exception":
                 ShowCameraError(update.ExceptionId, update.DeviceName);
+                if (CameraExceptionMatchesPending(update))
+                {
+                    if (cameraConnectPending) cameraConnectFailed = true;
+                    else
+                    {
+                        selectedCamera = null;
+                        cameraConnected = false;
+                        DrawCameras();
+                    }
+                }
                 return;
             case "closeExceptionPrompt":
                 DismissToast(cameraError);
@@ -233,11 +246,18 @@ public sealed partial class MainWindow
         cameraErrorTimes.Clear();
         selectedCamera = null;
         cameraConnected = cameraBallVisible = false;
+        cameraConnectPending = cameraConnectFailed = false;
         localCameraName = "摄像头";
         cameraRows.Children.Clear();
         quickCameraRows.Children.Clear();
         DismissToast(cameraError);
         CloseCameraPrompt();
+    }
+
+    private bool CameraExceptionMatchesPending(CameraUpdate update)
+    {
+        if (selectedCamera == null || cameraConnected || !cameras.TryGetValue(selectedCamera, out var source)) return false;
+        return source.MatchesError(update.ExceptionId, update.DeviceName, cameras.Values);
     }
 
     private void ShowCameraError(int code, string? name)

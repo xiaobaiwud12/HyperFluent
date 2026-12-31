@@ -26,6 +26,8 @@ internal static class Program
         PadConnectionChecks();
         DeviceSessionChecks();
         PadEventChecks();
+        PadReadChecks();
+        CameraChecks();
         await PadReplyChecks();
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
@@ -46,6 +48,44 @@ internal static class Program
         Check("queued event from retired listener ignored", applied == 0);
         pending.Dequeue()();
         Check("new listener still delivers events", applied == 2);
+    }
+
+    private static void PadReadChecks()
+    {
+        var state = new CollaborationState();
+        const string pad = "pad";
+        object Begin() => state.BeginCastRead(pad)!;
+        bool Apply(int mode) => state.ApplyCastMode(pad, mode, Begin());
+        Check("live mirror read", Apply(0) && state.Screens[pad] == "屏幕镜像");
+        Check("live extend read", Apply(1) && state.Screens[pad] == "屏幕扩展");
+        object stale = Begin();
+        Check("deduplicate concurrent read", state.BeginCastRead(pad) == null);
+        state.InvalidateCast(pad);
+        object latest = Begin();
+        state.EndCastRead(pad, stale);
+        Check("newer cast wins", !state.ApplyCastMode(pad, 2, stale) && state.ReadingCast(pad, latest));
+        state.EndCastRead(pad, latest);
+        Check("failed read retains screen", state.Screens[pad] == "屏幕扩展");
+        state.SharedMouse.Add(pad);
+        Check("OneMonitor leaves mouse alone", Apply(2) && !state.Screens.ContainsKey(pad) && state.SharedMouse.Contains(pad));
+        state.Screens[pad] = "妙享桌面";
+        Check("OneMonitor leaves desktop alone", !Apply(2) && state.Screens[pad] == "妙享桌面");
+        state.Clear();
+        Check("previous listener cannot restore an old screen", !state.ApplyCastMode(pad, 1, latest));
+        Check("invalid pad reply remains unknown", !CollaborationState.TryParsePadMode(JsonSerializer.SerializeToElement(new { mode = 3 }), out _) &&
+            !CollaborationState.TryParsePadMode(JsonSerializer.SerializeToElement(new { }), out _));
+    }
+
+    private static void CameraChecks()
+    {
+        var front = new CameraSource("phone_front", "Phone", "front");
+        var back = new CameraSource("phone_back", "Phone", "back");
+        var other = new CameraSource("other_front", "Phone", "front");
+        Check("front and back belong to one phone", front.MatchesError(7, "Phone", [front, back]));
+        Check("duplicate name is ambiguous", !front.MatchesError(7, "Phone", [front, other]));
+        Check("other source cannot end selection", !front.MatchesError(7, "TV", [front]));
+        Check("anonymous remote failure", !front.MatchesError(7, null, [front]));
+        Check("local initialization failure", front.MatchesError(2, null, [front]));
     }
 
     private static void ResponseChecks()

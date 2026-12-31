@@ -34,6 +34,7 @@ internal sealed class CollaborationState
     internal readonly HashSet<string> SharedMouse = new(StringComparer.OrdinalIgnoreCase);
     internal readonly Dictionary<string, DeviceOperation> Pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> padAliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, object> castReads = new(StringComparer.OrdinalIgnoreCase);
 
     internal bool Busy => Screens.Count != 0 || SharedMouse.Count != 0 || Pending.Count != 0;
 
@@ -43,6 +44,7 @@ internal sealed class CollaborationState
         SharedMouse.Clear();
         Pending.Clear();
         padAliases.Clear();
+        castReads.Clear();
     }
 
     // Keep the command's key stable when the device list changes before the exit callback.
@@ -59,10 +61,57 @@ internal sealed class CollaborationState
         aliases.UnionWith(ids);
     }
 
+    internal void InvalidateCast(string key) => castReads.Remove(key);
+
+    internal object? BeginCastRead(string key)
+    {
+        if (Pending.ContainsKey(key)) return null;
+        var read = new object();
+        return castReads.TryAdd(key, read) ? read : null;
+    }
+
+    internal bool ReadingCast(string key, object read) => castReads.GetValueOrDefault(key) == read;
+
+    internal void EndCastRead(string key, object read)
+    {
+        if (ReadingCast(key, read)) castReads.Remove(key);
+    }
+
+    internal static bool TryParsePadMode(JsonElement result, out int mode)
+    {
+        mode = -1;
+        if (result.ValueKind != JsonValueKind.Object ||
+            !result.TryGetProperty("mode", out var value) ||
+            value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt32(out int parsed) ||
+            parsed is < 0 or > 2) return false;
+        mode = parsed;
+        return true;
+    }
+
+    internal bool ApplyCastMode(string key, int mode, object read)
+    {
+        if (Pending.ContainsKey(key) || Screens.GetValueOrDefault(key) == "妙享桌面" ||
+            !ReadingCast(key, read)) return false;
+        string? previous = Screens.GetValueOrDefault(key);
+        switch (mode)
+        {
+            case 0: Screens[key] = "屏幕镜像"; break;
+            case 1: Screens[key] = "屏幕扩展"; break;
+            case 2: Screens.Remove(key); break;
+            default: return false;
+        }
+        InvalidateCast(key);
+        ForgetIdlePad(key);
+        return previous != Screens.GetValueOrDefault(key);
+    }
+
     internal bool Finish(string key, Task deadline)
     {
-        if (Pending.GetValueOrDefault(key).Deadline != deadline) return false;
+        var pending = Pending.GetValueOrDefault(key);
+        if (pending.Deadline != deadline) return false;
         Pending.Remove(key);
+        if (pending.Command.StartsWith("padshare.coop.", StringComparison.Ordinal)) InvalidateCast(key);
         ForgetIdlePad(key);
         return true;
     }
@@ -170,6 +219,7 @@ internal sealed class CollaborationState
                 break;
             default: return null;
         }
+        if (name.StartsWith("coop.", StringComparison.Ordinal)) InvalidateCast(key);
         Remember(key, device?.Aliases ?? [id]);
         if (name is "share.startShareMode" or "coop.startDrop") return update;
         bool complete = pending.Command switch

@@ -9,6 +9,7 @@ public sealed partial class MainWindow
     private readonly CollaborationState collaboration = new();
     private Dictionary<string, string> screens => collaboration.Screens;
     private string? readingDesktop;
+    private string? castReadListener;
     private readonly Dictionary<string, Task> cancelledDesktopOpens = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, DeviceOperation> pendingActions => collaboration.Pending;
     private readonly Dictionary<string, int> hotspots = new(StringComparer.OrdinalIgnoreCase);
@@ -28,10 +29,12 @@ public sealed partial class MainWindow
             cancelledDesktopOpens[id] = original.Deadline;
         var deadline = Task.Delay(TimeSpan.FromSeconds(30));
         pendingActions[id] = new(label, command, deadline, castMode);
+        if (command.StartsWith("padshare.coop.", StringComparison.Ordinal)) collaboration.InvalidateCast(id);
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         await deadline;
         if (cancelledDesktopOpens.GetValueOrDefault(id) == deadline) cancelledDesktopOpens.Remove(id);
         if (verification?.Device == id || !collaboration.Finish(id, deadline)) return;
+        if (command.StartsWith("padshare.coop.", StringComparison.Ordinal)) ReconcilePadMode(id);
         if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
         Show($"「{label}」在 30 秒内未收到结果，请检查设备和网络连接后刷新。", InfoBarSeverity.Warning);
     }
@@ -86,7 +89,7 @@ public sealed partial class MainWindow
         "3" => mouse ? "请在显卡设置中关闭硬件加速" : "请在 NVIDIA 控制面板的「管理 3D 设置」中将首选图形处理器改为自动选择或集成图形",
         "4" => "请先在「组件 → 平板键鼠共享驱动」检查小米虚拟总线",
         "5" => mouse ? "当前设备不支持竖屏模式" : "电脑纵向显示时暂不支持与平板互联",
-        "6" => mouse ? "文件拖拽失败，请重试" : "投屏初始化超时，请检查两端的蓝牙、Wi-Fi 和连接距离",
+        "6" => mouse ? "文件拖拽失败，请重试" : "无法连接到平板，请确认电脑和平板的蓝牙和 WLAN 是否正常开启并在连接范围内",
         "7" => mouse ? "请确认两端已开启蓝牙和 WLAN" : "对方正忙，请稍后再试",
         "8" when mouse => "连接超时，请检查网络后重试",
         "9" when mouse => "本机驱动注册失败，请重启电脑后重试",
@@ -300,10 +303,19 @@ public sealed partial class MainWindow
 
     private void DisplayDevices(JsonElement devices, bool cached)
     {
+        string? listener = manager.Listening ? manager.ListenerId : null;
+        if (listener == null) castReadListener = null;
+        bool reconcileCast = !cached && listener != null &&
+            (lastLiveDevices is not { } live || !devices.Equals(live) ||
+             !string.Equals(listener, castReadListener, StringComparison.Ordinal));
         if (!cached && manager.Listening && !devices.Equals(lastDevices))
             foreach (var item in devices.EnumerateArray()) ReadEarphoneSnapshot(item);
         lastDevices = devices;
-        if (!cached) lastLiveDevices = devices;
+        if (!cached)
+        {
+            lastLiveDevices = devices;
+            castReadListener = listener;
+        }
         lastCached = cached;
         var merged = DeviceEntry.Merge(devices, pinnedDevices);
         UpdateDeviceSearch(merged.Count == 0);
@@ -333,6 +345,51 @@ public sealed partial class MainWindow
         if (Features.Visibility == Visibility.Visible && Nav.SelectedItem is NavigationViewItem { Tag: string page }
             && page is "padMirrorClone" or "padMirrorExtend" or "smartDesktop" or "padShare")
             DisplayFeatureDevices(FeatureDevices, merged, page);
+        if (reconcileCast) ReadPadModes(devices, listener!);
+    }
+
+    private void ReadPadModes(JsonElement devices, string listener)
+    {
+        foreach (var device in devices.EnumerateArray().Select(item => new DeviceEntry(item)))
+            if (CollaborationAction.Supports(device, "padMirrorClone"))
+                _ = ReadPadModeAsync(device, listener);
+    }
+
+    private void ReconcilePadMode(string key)
+    {
+        if (!manager.Listening || manager.ListenerId is not { } listener) return;
+        var device = CurrentDevices().FirstOrDefault(item =>
+            CollaborationAction.Supports(item, "padMirrorClone") && collaboration.Key(item) == key);
+        if (device != null) _ = ReadPadModeAsync(device, listener);
+    }
+
+    private async Task ReadPadModeAsync(DeviceEntry device, string listener)
+    {
+        if (!manager.Listening || !string.Equals(manager.ListenerId, listener, StringComparison.Ordinal)) return;
+        string key = collaboration.Key(device);
+        if (collaboration.BeginCastRead(key) is not { } read) return;
+        bool Current() => !ExitPending && manager.Listening && manager.ListenerId == listener &&
+            collaboration.ReadingCast(key, read);
+        try
+        {
+            var result = await manager.InvokeSessionAsync("padshare.coop.getCurMode", new { deviceId = device.Id }, Current);
+            if (!Current()) return;
+            if (!CollaborationState.TryParsePadMode(result, out int mode))
+                throw new InvalidDataException("原版未返回有效的投屏模式。");
+            var current = CurrentDevices().FirstOrDefault(item =>
+                CollaborationAction.Supports(item, "padMirrorClone") && collaboration.Key(item) == key);
+            if (current == null || !collaboration.ApplyCastMode(key, mode, read)) return;
+            if (mode != 2) collaboration.Remember(key, current.Aliases);
+            if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
+        }
+        catch (Exception error) when (IsOperationError(error))
+        {
+            if (Current()) Show($"未能确认平板投屏模式 · {error.Message}", InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            collaboration.EndCastRead(key, read);
+        }
     }
 
     private void ArrangeHomeCards(object sender, SizeChangedEventArgs args) => LayoutHomeCards();
@@ -544,6 +601,7 @@ public sealed partial class MainWindow
             if (track && !accepted && pendingActions.TryGetValue(id, out var failed) && failed.Command == command
                 && collaboration.Finish(id, pad ? operation.Deadline : failed.Deadline))
             {
+                if (pad && command is "padshare.coop.dropToPad" or "padshare.coop.castExit") ReconcilePadMode(id);
                 if (television) EndVerification();
                 if (lastDevices.HasValue) DisplayDevices(lastDevices.Value, lastCached);
             }
