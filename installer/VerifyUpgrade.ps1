@@ -75,6 +75,12 @@ try {
             throw "$table 必须在检查安装条件前检测相关产品"
         }
         if ($table -eq 'InstallExecuteSequence') {
+            if ([version]($Version -split '-')[0] -ge [version]'0.6.7' -and
+                ($actions['SupplementOsd'].StringData(2) -cne 'WIX_UPGRADE_DETECTED AND NOT REMOVE' -or
+                $actions['SupplementOsd'].IntegerData(3) -le $actions['InstallFiles'].IntegerData(3) -or
+                $actions['SupplementOsd'].IntegerData(3) -ge $actions['InstallFinalize'].IntegerData(3))) {
+                throw '升级时须在安装文件后补齐 OSD 资源'
+            }
             $remove = $actions['RemoveExistingProducts'].IntegerData(3)
             if ($actions['LaunchConditions'].IntegerData(3) -ge $actions['PrepareInstall'].IntegerData(3) -or
                 $remove -le $actions['InstallInitialize'].IntegerData(3) -or $remove -ge $actions['ProcessComponents'].IntegerData(3) -or
@@ -89,9 +95,3 @@ finally {
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
 }
-            if ([version]($Version -split '-')[0] -ge [version]'0.6.7' -and
-                ($actions['SupplementOsd'].StringData(2) -cne 'WIX_UPGRADE_DETECTED AND NOT REMOVE' -or
-                $actions['SupplementOsd'].IntegerData(3) -le $actions['InstallFiles'].IntegerData(3) -or
-                $actions['SupplementOsd'].IntegerData(3) -ge $actions['InstallFinalize'].IntegerData(3))) {
-                throw '升级时须在安装文件后补齐 OSD 资源'
-            }
