@@ -7,6 +7,13 @@ namespace HyperFluent.Desktop;
 public sealed partial class MainWindow
 {
     private bool? bluetoothOn, wifiOn;
+    internal Task<string> ReadHardwareDiagnosticsAsync()
+    {
+        string version = ManagerRuntime.Version;
+        bool? wifi = wifiOn, bluetooth = bluetoothOn;
+        return Task.Run(() => XiaomiHardwareDiagnostics.Read(version, wifi, bluetooth));
+    }
+
     private string? radioIssue;
     private int radioRevision;
     private bool radioChanged;
