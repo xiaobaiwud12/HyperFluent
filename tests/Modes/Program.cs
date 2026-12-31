@@ -102,6 +102,7 @@ internal static partial class Program
             Require(Waiting(), "manual service already starting");
         });
         await DeviceServiceTests();
+        HardwarePluginTests();
         await RunAsync("external mode events refresh battery-dependent sharing only", async () =>
         {
             var power = new XiaomiPowerState(identified: true);
