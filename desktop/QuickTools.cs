@@ -130,15 +130,13 @@ public sealed partial class MainWindow
                 var state = HotspotState(device);
                 if (state.Command is { } command)
                 {
-                    if (!ModuleAccess.IsEnd(command)) await RequireModuleStart(tool);
-                    if (window == quickWindow && !dismissInactiveQuick) await ChangeHotspot(device, command);
+                    if (window == quickWindow && !dismissInactiveQuick) await ChangeHotspot(device, command, quickScroll.XamlRoot);
                 }
                 else Show(state.Detail);
                 return;
             }
             if (DeviceActions(device).FirstOrDefault(action => action.Tool == tool) is { } selected)
             {
-                if (!ModuleAccess.IsEnd(selected.Command)) await RequireModuleStart(tool);
                 if (window == quickWindow && !dismissInactiveQuick)
                     await InvokeDeviceCommand(device, selected.Label, selected.Command, selected.Parameters, selected.CastMode, quickScroll.XamlRoot);
                 return;

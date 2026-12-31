@@ -203,7 +203,7 @@ public sealed partial class MainWindow
             }, "clipboardSync"));
             if (OfficialClipboardTray) options.Children.Add(OfficialClipboardTrayRow());
             var open = new Button { Content = "查看剪贴板" };
-            open.Click += (_, _) => OpenClipboard();
+            open.Click += async (_, _) => await OpenEnabledClipboard();
             options.Children.Add(Row("剪贴板记录", "选择记录复制到本机。在其他应用按快捷键可直接粘贴。", open));
             var region = new Button { Content = "核对" };
             region.Click += async (_, _) => await Execute(async () =>

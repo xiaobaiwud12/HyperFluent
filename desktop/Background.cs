@@ -129,7 +129,7 @@ public sealed partial class MainWindow
         }
         if (clipboard)
         {
-            Add("打开剪贴板", "\uE8C8", () => OpenClipboard());
+            Add("打开剪贴板", "\uE8C8", () => _ = OpenEnabledClipboard());
             Add("剪贴板设置", "\uE713", ViewClipboardSettings);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
@@ -187,7 +187,7 @@ public sealed partial class MainWindow
         clipboardTray.Icon = new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clipboard.ico"));
         clipboardTray.MouseClick += (_, args) =>
         {
-            if (args.Button == Forms.MouseButtons.Left) OpenClipboard();
+            if (args.Button == Forms.MouseButtons.Left) _ = OpenEnabledClipboard();
             else if (args.Button == Forms.MouseButtons.Right) ShowTrayMenu(clipboard: true);
         };
         bool hideQuickOnClick = false;
@@ -304,7 +304,7 @@ public sealed partial class MainWindow
             if (method.StartsWith("smartshare.relayBox.event.", StringComparison.Ordinal))
             {
                 if (method.EndsWith("clipboardSync.showClipboardWindow", StringComparison.OrdinalIgnoreCase))
-                    queue.TryEnqueue(() => { if (manager.Listening) OpenClipboard(shortcut: true); });
+                    queue.TryEnqueue(() => { if (manager.Listening) _ = OpenEnabledClipboard(shortcut: true); });
                 else if (method == "smartshare.relayBox.event.closeAllMsg")
                     queue.TryEnqueue(CloseClipboardMessages);
                 else if (method is "smartshare.relayBox.event.showClipBoardMsg" or "smartshare.relayBox.event.showSmartClipBoardMsg")
@@ -494,7 +494,7 @@ public sealed partial class MainWindow
             if (quitting || manager.OwnsHost) return;
             if (code != 0) DiagnosticHistory.Record(DiagnosticStep.HostExit, DiagnosticResult.Failed, code);
             manager.CloseEvents();
-            if (pipeReady && code != 0) Show($"互联宿主退出，退出码 0x{code:X8}。", InfoBarSeverity.Error);
+            if (pipeReady && code != 0) ShowHostFailure($"互联宿主退出，退出码 0x{code:X8}。");
             UpdateDashboard();
         });
         manager.ListeningStopped += () =>

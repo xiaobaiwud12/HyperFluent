@@ -39,9 +39,16 @@ public sealed partial class MainWindow
     private static string HotspotName(DeviceEntry device) =>
         device.Find("name", "deviceName", "modelName", "deviceModelName", "model") ?? device.Id;
 
-    private async Task ChangeHotspot(DeviceEntry device, string command)
+    private async Task ChangeHotspot(DeviceEntry device, string command, XamlRoot? owner = null)
     {
         bool connect = command == "netcollab.connect";
+        if (connect)
+        {
+            var listener = manager.ListenerId;
+            await RequireModuleStart("netCollab");
+            if (ExitPending || manager.ListenerId != listener ||
+                owner != null && (dismissInactiveQuick || quickWindow?.Content.XamlRoot != owner)) return;
+        }
         var action = HotspotState(device);
         if (action.Command != command || lastCached ||
             !CurrentDevices().Any(item => item.Id == device.Id && item.Has("hotspot", 2)))

@@ -529,6 +529,8 @@ public sealed partial class MainWindow
     private async Task InvokeDeviceCommand(DeviceEntry device, string label, string command, object parameters,
         int? castMode, XamlRoot owner)
     {
+        var listener = manager.ListenerId;
+        bool quick = quickWindow != null && owner == quickWindow.Content.XamlRoot;
         string id = device.Id;
         string name = device.Find("name", "deviceName", "modelName", "deviceModelName", "model") ?? id;
         bool television = command.StartsWith("miracast.", StringComparison.Ordinal);
@@ -550,14 +552,30 @@ public sealed partial class MainWindow
             var check = await PadConnection.ReadAsync();
             string? warning = check.Warning(command == "padshare.coop.dropToPad");
             if (warning != null && !await Confirm(label, $"目标设备：{name}\n\n{warning}", "仍要尝试", owner)) return;
-            var current = CurrentDevices().FirstOrDefault(item => item.Id == id);
-            if (lastCached || current == null || !DeviceActions(current).Any(action => action.Command == command && action.CastMode == castMode))
-                throw new InvalidOperationException("平板或共享状态已变化，请重新选择。");
             if (castMode == 1) Show(ExtendHint);
         }
         else if (command == "deviceRing.startRingingDevice")
         {
             if (!await Confirm(label, $"让「{name}」发出响铃声？可在设备卡上停止响铃。", "开始响铃", owner)) return;
+        }
+        if (!ModuleAccess.IsEnd(command))
+        {
+            string tool = command switch
+            {
+                _ when television => "miracast",
+                "deviceRing.startRingingDevice" => "deviceRing",
+                _ => DeviceActions(device).FirstOrDefault(action => action.Command == command && action.CastMode == castMode)?.Tool
+                    ?? throw new InvalidOperationException("共享状态已变化，请重新选择。")
+            };
+            await RequireModuleStart(tool);
+            if (ExitPending || manager.ListenerId != listener ||
+                quick && (dismissInactiveQuick || quickWindow?.Content.XamlRoot != owner)) return;
+            if (!television && tool != "deviceRing")
+            {
+                var current = CurrentDevices().FirstOrDefault(item => item.Id == id);
+                if (lastCached || current == null || !DeviceActions(current).Any(action => action.Command == command && action.CastMode == castMode))
+                    throw new InvalidOperationException("设备或共享状态已变化，请重新选择。");
+            }
         }
         JsonElement result;
         bool track = manager.Listening && (television || command is "padshare.coop.dropToPad" or "padshare.coop.castExit"

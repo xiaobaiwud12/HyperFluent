@@ -783,6 +783,11 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenEnabledClipboard(bool shortcut = false)
     {
+        if (shortcut && clipboard != null)
+        {
+            clipboard.Close();
+            return;
+        }
         var window = quickWindow;
         bool enabled = false;
         await Execute(async () =>
