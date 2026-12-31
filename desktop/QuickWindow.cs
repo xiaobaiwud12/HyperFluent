@@ -28,6 +28,7 @@ public sealed partial class MainWindow
     private readonly ScrollViewer quickScroll = new();
     private readonly ContentControl quickHeader = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly InfoBar quickNotice = new();
+    private Button? quickServiceWait;
     private readonly StackPanel quickBody = new() { Spacing = 8, Padding = new Thickness(20) };
 
     [DllImport("dwmapi.dll")]
@@ -145,6 +146,7 @@ public sealed partial class MainWindow
             };
             window.Closed += (_, _) =>
             {
+                quickServiceWait = null;
                 dismissInactiveQuick = false;
                 host.KeyDown -= QuickKeyDown;
                 if (window == cameraPromptWindow) cameraPromptWindow = null;
@@ -317,6 +319,7 @@ public sealed partial class MainWindow
     private async Task LoadQuickPage(string page, string? device = null, string deviceParent = "devices")
     {
         var window = quickWindow!;
+        quickServiceWait = null;
         bool opening = page == "home" && !window.AppWindow.IsVisible;
         quickPage = page;
         quickTiles.Clear();
@@ -380,11 +383,12 @@ public sealed partial class MainWindow
         if (quickWindow != window) return;
         if (manager.ManagedRuntime && ManagerRuntime.Interconnect.Any(name => manager.Services[name] != "running"))
         {
-            quickBody.Children.Add(QuickLink("启用互联服务", "\uE713", () =>
+            if (loginWait.IsEnabled)
             {
-                Reopen([]);
-                Nav.SelectedItem = RuntimeNav;
-            }));
+                quickServiceWait = QuickLink("正在等待互联服务 · 查看状态", "\uE713", ViewComponents);
+                quickBody.Children.Add(quickServiceWait);
+            }
+            else quickBody.Children.Add(QuickLink("启用互联服务", "\uE713", ViewComponents));
             return;
         }
         if (page is "home" or "devices" or "device")
@@ -409,6 +413,21 @@ public sealed partial class MainWindow
         await LoadQuickSettings(page);
     }
 
+    private void RefreshWaitingQuickPage()
+    {
+        if (loginWait.IsEnabled || quickServiceWait is not { } wait) return;
+        // The login timer and manual repair both finish on the UI thread inside Execute.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (quickServiceWait != wait || Busy.IsActive || ExitPending || quickWindow == null ||
+                quickFiles != null || dismissInactiveQuick || !quickBody.Children.Contains(wait)) return;
+            quickServiceWait = null;
+            if (ServicesReady && manager.Listening) OpenQuickPage(quickPage, quickDevice);
+            else quickBody.Children[quickBody.Children.IndexOf(wait)] =
+                QuickLink("互联未就绪 · 检查组件", "\uE713", ViewComponents);
+        });
+    }
+
     private static bool IsDevicePicker(string page) =>
         page is "smartDesktop" or "padMirrorClone" or "padMirrorExtend" or "padShare" or "netCollab";
 
@@ -417,18 +436,28 @@ public sealed partial class MainWindow
         if (IsDevicePicker(page))
         {
             var window = quickWindow;
-            var module = (await manager.InvokeAsync("featureSettings.getFeature", new { feature = page })).GetProperty("feature");
-            if (window != quickWindow) return;
+            var catalog = await manager.InvokeAsync("featureSettings.getAll", new { });
+            if (window != quickWindow || page != quickPage) return;
+            var modules = catalog.GetProperty("features").EnumerateArray()
+                .ToDictionary(item => item.GetProperty("key").GetString()!);
+            bool Enabled(string key) => modules.TryGetValue(key, out var item) && item.GetProperty("enabled").GetBoolean();
             quickSettings.Children.Clear();
             quickDevices.Children.Clear();
-            bool enabled = module.GetProperty("enabled").GetBoolean();
+            bool enabled = ModuleAccess.CanStart(page, Enabled);
             quickDevices.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
             if (!enabled)
             {
-                quickSettings.Children.Add(ModuleRow(page, module, refresh: async () =>
+                AddQuickEndActions(page);
+                string missing = Enabled("connection") ? page : "connection";
+                if (!modules.TryGetValue(missing, out var module))
+                {
+                    quickSettings.Children.Add(new TextBlock { Text = "当前宿主未提供此功能。", Style = (Style)Root.Resources["Detail"] });
+                    return;
+                }
+                quickSettings.Children.Add(ModuleRow(missing, module, refresh: async () =>
                 {
                     await LoadQuickSettings(page);
-                    await RefreshSettingPages(page == "netCollab" ? "connection" : page, quickSettings.XamlRoot);
+                    await RefreshSettingPages(missing == "netCollab" ? "connection" : missing, quickSettings.XamlRoot);
                 }));
                 return;
             }
@@ -441,6 +470,39 @@ public sealed partial class MainWindow
             await QuickShare();
         }
         else await LoadInterconnectSettings(page, quickSettings);
+    }
+
+    private void AddQuickEndActions(string page)
+    {
+        if (lastCached) return;
+        foreach (var device in CurrentDevices().Where(item => ToolActive(item, page) || ToolPending(item, page)))
+        {
+            string name = device.Find("name", "deviceName", "modelName") ?? device.Id;
+            if (page == "netCollab")
+            {
+                var hotspot = HotspotState(device);
+                if (hotspot.Command is { } command && ModuleAccess.IsEnd(command))
+                    quickSettings.Children.Add(QuickLink($"{hotspot.Label} · {name}", "\uE711",
+                        () => _ = Execute(async () =>
+                        {
+                            var current = CurrentDevices().FirstOrDefault(item => item.Id == device.Id);
+                            if (lastCached || current == null || HotspotState(current).Command != command)
+                                throw new InvalidOperationException("热点状态已变化，请重新选择。");
+                            await ChangeHotspot(current, command);
+                        })));
+                continue;
+            }
+            foreach (var end in DeviceActions(device).Where(action => action.Tool == page && ModuleAccess.IsEnd(action.Command)))
+            {
+                quickSettings.Children.Add(QuickLink($"{end.Label} · {name}", "\uE711", () => _ = Execute(async () =>
+                {
+                    var current = CurrentDevices().FirstOrDefault(item => item.Id == device.Id);
+                    if (lastCached || current == null || !DeviceActions(current).Any(item => item.Tool == page && item.Command == end.Command))
+                        throw new InvalidOperationException("连接状态已变化，请重新选择。");
+                    await InvokeDeviceCommand(current, end.Label, end.Command, end.Parameters, end.CastMode, quickScroll.XamlRoot);
+                })));
+            }
+        }
     }
 
     private async Task PickQuickFiles()

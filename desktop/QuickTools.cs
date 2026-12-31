@@ -95,8 +95,15 @@ public sealed partial class MainWindow
         bool Enabled(string key) => modules.Any(module => module.Key == key && module.Enabled);
         if (tool == "share")
         {
-            if (Enabled("miDrop")) await PickQuickFiles();
+            if (ModuleAccess.CanStart(tool, Enabled)) await PickQuickFiles();
             else await LoadQuickPage("share");
+            return;
+        }
+        bool canStart = ModuleAccess.CanStart(tool, Enabled);
+        if (!canStart && !lastCached && IsDevicePicker(tool) &&
+            CurrentDevices().Any(item => ToolActive(item, tool) || ToolPending(item, tool)))
+        {
+            await LoadQuickPage(tool);
             return;
         }
         if (!Enabled("connection"))
@@ -109,7 +116,7 @@ public sealed partial class MainWindow
             await LoadQuickPage("devices");
             return;
         }
-        if (!Enabled(tool) || lastCached || lastDevices == null)
+        if (!canStart || lastCached || lastDevices == null)
         {
             await LoadQuickPage(tool);
             return;
@@ -121,13 +128,19 @@ public sealed partial class MainWindow
             if (tool == "netCollab")
             {
                 var state = HotspotState(device);
-                if (state.Command is { } command) await ChangeHotspot(device, command);
+                if (state.Command is { } command)
+                {
+                    if (!ModuleAccess.IsEnd(command)) await RequireModuleStart(tool);
+                    if (window == quickWindow && !dismissInactiveQuick) await ChangeHotspot(device, command);
+                }
                 else Show(state.Detail);
                 return;
             }
             if (DeviceActions(device).FirstOrDefault(action => action.Tool == tool) is { } selected)
             {
-                await InvokeDeviceCommand(device, selected.Label, selected.Command, selected.Parameters, selected.CastMode, quickScroll.XamlRoot);
+                if (!ModuleAccess.IsEnd(selected.Command)) await RequireModuleStart(tool);
+                if (window == quickWindow && !dismissInactiveQuick)
+                    await InvokeDeviceCommand(device, selected.Label, selected.Command, selected.Parameters, selected.CastMode, quickScroll.XamlRoot);
                 return;
             }
             if (ToolPending(device, tool))
@@ -157,8 +170,9 @@ public sealed partial class MainWindow
         }
         else if (tool.Key == "clipboardSync")
         {
-            OpenClipboard();
-            if (clipboard != null) quickWindow?.Close();
+            var window = quickWindow;
+            await OpenEnabledClipboard();
+            if (clipboard != null && window == quickWindow) window?.Close();
         }
         else if (tool.Key == "handoff") OpenQuickToolSettings(tool.Key);
         else if (tool.Key == "cameraCooperation") OpenQuickPage(tool.Key);
@@ -212,6 +226,11 @@ public sealed partial class MainWindow
 
         void BeginEdit()
         {
+            if (quickServiceWait != null)
+            {
+                quickBody.Children.Remove(quickServiceWait);
+                quickServiceWait = null;
+            }
             quickTiles.Clear();
             quickHardware.Visibility = quickDevices.Visibility = Visibility.Collapsed;
             panel.Children.Clear();

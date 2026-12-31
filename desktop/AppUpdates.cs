@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Win32;
 
 namespace HyperFluent.Desktop;
 
@@ -10,7 +12,9 @@ public sealed partial class MainWindow
     private static bool InstalledApp => string.Equals(Environment.ProcessPath,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "HyperFluent", "App", "HyperFluent.Desktop.exe"),
         StringComparison.OrdinalIgnoreCase);
-    private UpdateAsset? availableUpdate;
+    private const string UpdateTarget = "PendingUpdateVersion";
+    private UpdateRelease? availableUpdate;
+    private bool installerActive;
     private CancellationTokenSource? updateDownload;
     private Task updateTask = Task.CompletedTask;
     private string? downloadedUpdate;
@@ -20,6 +24,7 @@ public sealed partial class MainWindow
 
     private async Task CheckForUpdatesAsync(bool automatic)
     {
+        if (installerActive) return;
         CheckUpdateButton.IsEnabled = false;
         UpdateDetails.Visibility = RevealUpdate.Visibility = Visibility.Collapsed;
         availableUpdate = null;
@@ -40,13 +45,13 @@ public sealed partial class MainWindow
             string format = InstalledApp ? "msi" : "zip";
             UpdateNotes.Text = update.Notes;
             UpdateNotes.Visibility = string.IsNullOrWhiteSpace(UpdateNotes.Text) ? Visibility.Collapsed : Visibility.Visible;
-            availableUpdate = update.Asset;
+            availableUpdate = update;
             UpdateVersion.Text = $"HyperFluent {tag} · 更新说明";
             UpdateDetails.Visibility = Visibility.Visible;
-            DownloadUpdate.Visibility = availableUpdate == null ? Visibility.Collapsed : Visibility.Visible;
+            DownloadUpdate.Visibility = update.Asset == null ? Visibility.Collapsed : Visibility.Visible;
             DownloadUpdate.Content = InstalledApp ? "下载并安装" : "下载 ZIP";
-            UpdateStatus.Text = availableUpdate == null ? $"未找到可校验的 {format.ToUpperInvariant()} 包，请查看「发行说明与下载」。"
-                : $"发现新版本 {tag} · {format.ToUpperInvariant()} · {availableUpdate.Size / 1048576d:F1} MB";
+            UpdateStatus.Text = update.Asset == null ? $"未找到可校验的 {format.ToUpperInvariant()} 包，请查看「发行说明与下载」。"
+                : $"发现新版本 {tag} · {format.ToUpperInvariant()} · {update.Asset.Size / 1048576d:F1} MB";
             if (!automatic && Settings.Visibility == Visibility.Visible) RevealSection(AboutHeading);
             if (automatic && CheckUpdatesOnStart.IsOn && !quitting)
                 ShowToast(null, "runtime", $"HyperFluent {tag} 已发布", "点击查看更新与下载入口。", 8, () =>
@@ -77,10 +82,11 @@ public sealed partial class MainWindow
 
     private void DownloadUpdateClick(object sender, RoutedEventArgs args)
     {
-        if (!closingTools && availableUpdate is { } asset) updateTask = RunUpdateAsync(asset);
+        if (!closingTools && !installerActive && updateTask.IsCompleted && availableUpdate is { Asset: { } asset } release)
+            updateTask = RunUpdateAsync(asset, release.Version);
     }
 
-    private async Task RunUpdateAsync(UpdateAsset asset)
+    private async Task RunUpdateAsync(UpdateAsset asset, Version target)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
         using var download = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -112,11 +118,21 @@ public sealed partial class MainWindow
             DownloadUpdate.Content = "启动安装向导";
             if (manager.Listening) await RequireIdleShare();
             if (quitting || closingTools) return;
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"))
+            download.Token.ThrowIfCancellationRequested();
+            var installer = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"))
             {
                 UseShellExecute = true, ArgumentList = { "/i", downloadedUpdate, "/norestart" }
-            });
+            }) ?? throw new InvalidOperationException("无法启动 Windows 安装器。");
+            installerActive = true;
             UpdateStatus.Text = "已打开安装向导，开始升级时将自动退出 HyperFluent。";
+            // Shutdown waits for downloads. The installer itself may be waiting for this process to exit.
+            try { Registry.SetValue(Preferences, UpdateTarget, target.ToString()); }
+            finally { _ = ObserveInstaller(installer, target); }
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            UpdateStatus.Text = InstallerFeedback.Completion(1223);
+            DownloadUpdate.Content = "重新下载并安装";
         }
         catch (OperationCanceledException)
         {
@@ -137,7 +153,51 @@ public sealed partial class MainWindow
         {
             updateDownload = null;
             UpdateProgress.Visibility = CancelUpdate.Visibility = Visibility.Collapsed;
+            DownloadUpdate.IsEnabled = CheckUpdateButton.IsEnabled = !installerActive;
+        }
+    }
+
+    private async Task ObserveInstaller(Process installer, Version target)
+    {
+        using (installer)
+        {
+            try
+            {
+                await installer.WaitForExitAsync();
+                if (windowClosed || quitting) return;
+                int code = installer.ExitCode;
+                UpdateStatus.Text = InstallerFeedback.Completion(code);
+                if (code is 0 or 3010)
+                {
+                    availableUpdate = null;
+                    DownloadUpdate.Visibility = Visibility.Collapsed;
+                    if (code == 3010) Registry.SetValue(Preferences, UpdateTarget, InstallerFeedback.RestartPrefix + target);
+                }
+                else ClearUpdateTarget();
+            }
+            catch (Exception error) when (IsOperationError(error))
+            {
+                if (windowClosed || quitting) return;
+                UpdateStatus.Text = $"无法核对安装结果。{error.Message}";
+            }
+            installerActive = false;
+            DownloadUpdate.Content = "重新下载并安装";
             DownloadUpdate.IsEnabled = CheckUpdateButton.IsEnabled = true;
         }
+    }
+
+    private static void ClearUpdateTarget()
+    {
+        using var preferences = Registry.CurrentUser.OpenSubKey(PreferencesPath, writable: true);
+        preferences?.DeleteValue(UpdateTarget, throwOnMissingValue: false);
+    }
+
+    private bool ReviewUpdateTarget()
+    {
+        if (!InstalledApp || Registry.GetValue(Preferences, UpdateTarget, null) is not string value) return false;
+        ClearUpdateTarget();
+        if (InstallerFeedback.Review(value, UpdateRelease.CurrentVersion) is not { } status) return false;
+        UpdateStatus.Text = status;
+        return true;
     }
 }

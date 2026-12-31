@@ -100,7 +100,8 @@ public sealed partial class MainWindow : Window
             ThemeChoice.SelectedIndex = (int)Root.RequestedTheme;
             CheckUpdatesOnStart.IsOn = Registry.GetValue(Preferences, "CheckUpdatesOnStart", null) is 1;
             CheckUpdatesOnStart.Toggled += (_, _) => Registry.SetValue(Preferences, "CheckUpdatesOnStart", CheckUpdatesOnStart.IsOn ? 1 : 0);
-            if (!configure && !quick && CheckUpdatesOnStart.IsOn) _ = CheckForUpdatesAsync(automatic: true);
+            if (!configure && !quick && !ReviewUpdateTarget() && CheckUpdatesOnStart.IsOn)
+                _ = CheckForUpdatesAsync(automatic: true);
             loginSession = startup;
             background = Registry.GetValue(Preferences, "KeepRunning", null) is 1;
             AddTools();
@@ -273,6 +274,13 @@ public sealed partial class MainWindow : Window
         target.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
     }
 
+    private void ShowHostFailure(string message)
+    {
+        Show(message, InfoBarSeverity.Error);
+        if (!ExitPending && !Configuring && !AppWindow.IsVisible && quickWindow == null)
+            ShowToast(null, "runtime", "互联已中断", message, 8, ViewComponents);
+    }
+
     private void Show(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
         if (Configuring)
@@ -336,13 +344,16 @@ public sealed partial class MainWindow : Window
         {
             if (ExitPending) return;
             lastFailure = (Configuring ? $"初始配置 · {setup.Step}" : caller, DiagnosticReport.Describe(error));
-            Show("互联响应超时。请先查询当前状态，避免重复操作。", InfoBarSeverity.Warning);
+            if (caller == nameof(ResumeAfterTools) && !manager.Listening) ShowHostFailure("恢复独立互联超时，请检查组件。");
+            else Show("互联响应超时。请先查询当前状态，避免重复操作。", InfoBarSeverity.Warning);
         }
         catch (Exception error) when (IsOperationError(error))
         {
             if (quitting) return;
             lastFailure = (Configuring ? $"初始配置 · {setup.Step}" : caller, DiagnosticReport.Describe(error));
-            Show(string.IsNullOrWhiteSpace(error.Message) ? $"操作未完成（0x{error.HResult:X8}）。" : error.Message, InfoBarSeverity.Error);
+            string message = string.IsNullOrWhiteSpace(error.Message) ? $"操作未完成（0x{error.HResult:X8}）。" : error.Message;
+            if (caller == nameof(ResumeAfterTools) && !manager.Listening) ShowHostFailure($"恢复独立互联失败。{message}");
+            else Show(message, InfoBarSeverity.Error);
         }
         finally
         {
@@ -386,6 +397,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateDashboard()
     {
+        RefreshWaitingQuickPage();
         UpdateOsd();
         UpdateFnKWatcher();
         tray.Visible = !Configuring;
@@ -767,7 +779,21 @@ public sealed partial class MainWindow : Window
         if (Settings.Visibility == Visibility.Visible) await Execute(() => ReadFeatures());
     }
 
-    private void ViewClipboard(object sender, RoutedEventArgs args) => OpenClipboard();
+    private async void ViewClipboard(object sender, RoutedEventArgs args) => await OpenEnabledClipboard();
+
+    private async Task OpenEnabledClipboard(bool shortcut = false)
+    {
+        var window = quickWindow;
+        bool enabled = false;
+        await Execute(async () =>
+        {
+            var modules = await ReadModuleChoices();
+            if (window != quickWindow || dismissInactiveQuick) return;
+            enabled = modules.Any(item => item.Key == "clipboardSync" && item.Enabled);
+            if (!enabled) Show("剪贴板同步已关闭或不可用，请在「跨设备剪贴板」中核对。", InfoBarSeverity.Warning);
+        });
+        if (enabled && !ExitPending && window == quickWindow && !dismissInactiveQuick) OpenClipboard(shortcut);
+    }
 
     private void ViewReceiver(object sender, RoutedEventArgs args) => OpenReceiverSettings();
 
@@ -1326,6 +1352,8 @@ public sealed partial class MainWindow : Window
         bool submitted = false;
         try
         {
+            // The module may have changed while the user confirmed or the archive was built.
+            await RequireModuleStart("miDrop");
             CheckFiles(selection);
             if (!RadiosReady) throw new InvalidOperationException(RadioHint);
             if (staged != null && !manager.Listening) throw new InvalidOperationException("独立互联已停止，未发送临时文件。");

@@ -28,6 +28,13 @@ public sealed partial class MainWindow
             item.GetProperty("description").GetString()!, item.GetProperty("enabled").GetBoolean())).ToArray();
     }
 
+    private async Task RequireModuleStart(string tool)
+    {
+        var modules = await ReadModuleChoices();
+        if (!ModuleAccess.CanStart(tool, key => modules.Any(item => item.Key == key && item.Enabled)))
+            throw new InvalidOperationException("所需功能已关闭或当前不可用，请在「设置 → 功能管理」中核对。");
+    }
+
     private async void ChoosePreset(object sender, RoutedEventArgs args) => await Execute(async () =>
     {
         var modules = await ReadModuleChoices();
@@ -200,7 +207,17 @@ public sealed partial class MainWindow
 
     private async Task RefreshQuickModules(IEnumerable<string> keys)
     {
-        if (quickWindow == null || quickFiles != null) return;
+        if (quickWindow == null) return;
+        if (quickFiles != null)
+        {
+            if (quickSend == null && keys.Contains("miDrop")) await LoadTargets();
+            return;
+        }
+        if (IsDevicePicker(quickPage) && keys.Contains("connection"))
+        {
+            await LoadQuickSettings(quickPage);
+            return;
+        }
         if (quickPage == "share" && keys.Contains("miDrop") || keys.Any(key => quickPage == key || quickPage == "connection" && key is "powerSavingMode" or "lowPowerNotification" or "telephoneCooperation" or "earphoneQuickConnect"))
             await LoadQuickSettings(quickPage);
     }
