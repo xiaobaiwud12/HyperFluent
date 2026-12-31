@@ -121,6 +121,27 @@ try {
         & $check @{} after-uninstall-restart
         Require ($messages[-1].EndsWith('binding=absent file=False packageMatch=unknown')) 'driver missing'
         'PASS netfilter2 baseline, system path and package comparison'
+
+        $scenario = 'oem-netfilter'
+        $official = $managed
+        $check = [scriptblock]::Create($fixture.Replace('HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2', "$lab\key"))
+        Require (!(& $check @{} baseline).Present) 'clean OEM control'
+        [IO.File]::WriteAllText("$official\Plugins\PluginNetProtect.dll", 'plugin')
+        [IO.File]::WriteAllText("$lab\key", 'registered')
+        [IO.File]::WriteAllText($image, 'original')
+        Require (!(& $check $devices official-installed).Active) 'file match alone cannot establish running state'
+        $devices.KernelServices[0] | Add-Member NoteProperty State Running
+        Require ((& $check $devices before-uninstall).Active) 'OEM plugin and matching active driver'
+        [IO.File]::WriteAllText($image, 'different')
+        Require (!(& $check $devices before-uninstall).Active) 'different driver cannot establish control'
+        Require ((& $check @{} uninstaller-returned).Present) 'file retained'
+        [IO.File]::Delete($image)
+        Require ((& $check @{} after-uninstall).Present) 'registry key retained'
+        [IO.File]::Delete("$lab\key")
+        $remaining = @{ Packages = @([pscustomobject]@{ Inf = 'netfilter2.inf' }) }
+        Require ((& $check $remaining after-uninstall-restart).Present) 'driver package retained'
+        Require (!(& $check @{} after-uninstall-restart).Present) 'driver removed'
+        'PASS OEM netfilter2 control observations'
     }
 } finally {
     [IO.Directory]::Delete($lab, $true)

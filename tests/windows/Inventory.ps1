@@ -572,6 +572,17 @@ function Write-NetFilterEvidence($Inventory, [string]$Stage) {
         $same = (Get-FileHash -LiteralPath $system).Hash -ceq [IO.File]::ReadAllText($reference)
     }
     Write-Stage "lifecycle $Stage netfilter2 baseline=[$([IO.File]::ReadAllText($state))] binding=$binding file=$present packageMatch=$same"
+    if ($scenario -eq 'oem-netfilter') {
+        $key = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2'
+        $plugin = Test-Path -LiteralPath "$official\Plugins\PluginNetProtect.dll" -PathType Leaf
+        $packages = @($Inventory.Packages | Where-Object Inf -eq 'netfilter2.inf')
+        $running = @($Inventory.KernelServices | Where-Object { $_.Name -eq 'netfilter2' -and $_.State -eq 'Running' })
+        Write-Stage "OEM netfilter2 $Stage scm=$registered key=$key file=$present packages=$($packages.Count) plugin=$plugin"
+        [pscustomobject]@{
+            Present = $registered -or $key -or $present -or $packages.Count -gt 0
+            Active = $running.Count -eq 1 -and $key -and $plugin -and $binding -eq 'system' -and $same -eq $true
+        }
+    }
 }
 
 function Write-LifecycleSnapshot {
@@ -636,7 +647,7 @@ function Write-LifecycleSnapshot {
         "$($_.Kind)|$($_.Name)|$($_.State)|$($_.Owner)|app=$($_.AppId)|managed=$($_.Managed)|v=$($_.Version)|$($_.Detail)"
     }) -join ';'
     Write-Stage "$prefix accounts $accountText"
-    if ($scenario -in 'device','takeover','coexist','takeover-upgrade') {
+    if ($scenario -in 'device','takeover','coexist','takeover-upgrade','oem-netfilter') {
         Write-NetFilterEvidence $inventory $Stage
     }
 }
