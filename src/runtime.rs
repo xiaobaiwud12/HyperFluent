@@ -141,6 +141,16 @@ pub(crate) fn register_manager(profile: Profile, root: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn device_task(profile: Profile, root: &Path, apply: bool) -> Result<()> {
+    let action = if apply {
+        "remove-device-task"
+    } else {
+        "check-device-task"
+    };
+    client_records(profile, root, action, "")?;
+    Ok(())
+}
+
 fn client_records(
     profile: Profile,
     root: &Path,

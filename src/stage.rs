@@ -677,6 +677,13 @@ pub fn uninstall(
         .join(root.file_name().unwrap());
     ensure!(fs::canonicalize(&root)? == expected, "运行时目录已重定向");
     let installed = root.metadata()?.creation_time();
+    let device_owned = match &previous {
+        Some(record) => record.device,
+        None => crate::services::owns(&root, "MiDeviceService")?,
+    };
+    if device_owned && (!apply || full) {
+        crate::runtime::device_task(profile, &original, false)?;
+    }
     if !renamed {
         crate::runtime::verify(profile, &root)
             .context("请先在「检查与修复」中恢复同版本原件，再卸载")?;
@@ -742,8 +749,11 @@ pub fn uninstall(
     let record = if full && previous.is_none() {
         let account = crate::services::owns(&root, "MiService")?
             && crate::runtime::clients(profile, "status")? == "registered";
-        let device = crate::services::owns(&root, "MiDeviceService")?;
-        Some(crate::removal::Removal::begin(&root, account, device)?)
+        Some(crate::removal::Removal::begin(
+            &root,
+            account,
+            device_owned,
+        )?)
     } else {
         previous
     };
@@ -787,6 +797,11 @@ pub fn uninstall(
         crate::runtime::clients(profile, "remove")?;
     }
     if apply {
+        if record.as_ref().is_some_and(|entry| entry.device) {
+            // The task still targets the original path even after a partial cleanup renamed it.
+            crate::runtime::device_task(profile, &original, true)
+                .context("无法核对或移除托管设备服务的 XiaomiPCHostTask 登录任务")?;
+        }
         let working = if renamed {
             &retained
         } else {

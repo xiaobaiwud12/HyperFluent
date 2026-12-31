@@ -2,6 +2,54 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = $env:HF_MANAGED_ROOT
 $action = $env:HF_CLIENT_ACTION
+function Get-DeviceTask($Folder) {
+    try { return $Folder.GetTask('XiaomiPCHostTask') }
+    catch {
+        if ($_.Exception.GetBaseException().HResult -ne -2147024894) { throw }
+    }
+}
+
+function Remove-DeviceTask($Folder, [string]$Root, [bool]$Apply) {
+    $task = Get-DeviceTask $Folder
+    if (!$task) { return }
+    $before = $task.Xml
+    [xml]$definition = $before
+    $actions = @($definition.Task.Actions.ChildNodes)
+    $target = "$Root\XiaomiPcHost.exe"
+    $ours = @($actions | Where-Object {
+        $_.LocalName -ceq 'Exec' -and ([string]$_.Command).Trim('"').StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase)
+    })
+    if (!$ours.Count) { return }
+    # RunHostOnLogon.cmd creates exactly one elevated logon action in the root folder.
+    $triggers = @($definition.Task.Triggers.ChildNodes)
+    $principal = $definition.Task.Principals.Principal
+    $settings = $definition.Task.Settings
+    if ($task.Path -ine '\XiaomiPCHostTask' -or $definition.Task.RegistrationInfo.URI -ine '\XiaomiPCHostTask' -or
+        $definition.Task.NamespaceURI -cne 'http://schemas.microsoft.com/windows/2004/02/mit/task' -or
+        $actions.Count -ne 1 -or $actions[0].Command -notin $target,('"' + $target + '"') -or
+        $actions[0].Arguments -cne '--startup' -or $actions[0].WorkingDirectory -or
+        $definition.Task.Actions.Context -cne 'Author' -or $principal.id -cne 'Author' -or
+        $principal.RunLevel -cne 'HighestAvailable' -or $triggers.Count -ne 1 -or
+        $triggers[0].LocalName -cne 'LogonTrigger' -or $triggers[0].UserId -or
+        $triggers[0].Enabled -eq 'false' -or $triggers[0].Delay -or $triggers[0].Repetition -or
+        $triggers[0].StartBoundary -or $triggers[0].EndBoundary -or
+        $settings.Hidden -eq 'true' -or $settings.Enabled -eq 'false' -or
+        $settings.ExecutionTimeLimit -cne 'PT0S' -or $settings.MultipleInstancesPolicy -cne 'IgnoreNew') {
+        throw 'XiaomiPCHostTask definition changed. Check the managed startup task before uninstalling.'
+    }
+    if (!$Apply) { return }
+    if ((Get-DeviceTask $Folder).Xml -cne $before) { throw 'XiaomiPCHostTask changed during removal.' }
+    $Folder.DeleteTask('XiaomiPCHostTask', 0)
+    if (Get-DeviceTask $Folder) { throw 'XiaomiPCHostTask still exists.' }
+}
+
+if ($action -in 'check-device-task','remove-device-task') {
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $folder = $scheduler.GetFolder('\')
+    Remove-DeviceTask $folder $root ($action -eq 'remove-device-task')
+    return
+}
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
 $products = @(
     @{ Name = 'XiaomiPCManager'; AppId = '35'; Version = $env:HF_RUNTIME_VERSION; InstallPath = $root }
