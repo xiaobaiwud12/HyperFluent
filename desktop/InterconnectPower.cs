@@ -6,22 +6,12 @@ namespace HyperFluent.Desktop;
 
 public sealed partial class MainWindow
 {
-    private sealed class SharePowerSession
+    private sealed class SharePowerSession(bool identified) : XiaomiPowerState(identified)
     {
-        internal bool? Preference;
-        internal bool? OnBattery;
-        internal bool? LongBatteryLife;
         internal bool? Accepted;
         internal bool Sending;
         internal int RetrySeconds = 1;
         internal readonly DispatcherTimer Retry = new();
-        internal bool? Desired => OnBattery switch
-        {
-            false => false,
-            true when Preference == true => true,
-            true when Preference == false => LongBatteryLife,
-            _ => null
-        };
     }
 
     private SharePowerSession? sharePower;
@@ -32,7 +22,7 @@ public sealed partial class MainWindow
     {
         StopSharePower();
         if (quitting || !manager.Listening) return;
-        var session = sharePower = new SharePowerSession();
+        var session = sharePower = new SharePowerSession(xiaomiModes.Identified);
         session.Retry.Tick += (_, _) => SyncSharePower(session);
         ReadSystemPower();
         bool Current() => session == sharePower && manager.Listening && !quitting;
@@ -72,30 +62,27 @@ public sealed partial class MainWindow
     private void SetBatteryPower(bool battery)
     {
         if (sharePower is not { } session || !manager.Listening || quitting) return;
-        session.OnBattery = battery;
-        if (!battery || session.Preference == false) session.LongBatteryLife = null;
+        session.SetBattery(battery);
         ApplySharePower(session);
     }
 
     private void SetSharePreference(bool enabled)
     {
         if (sharePower is not { } session || !manager.Listening || quitting) return;
-        session.Preference = enabled;
+        session.SetPreference(enabled);
         ApplySharePower(session);
     }
 
     private void ApplySharePower(SharePowerSession session)
     {
-        if (session.OnBattery == true && session.Preference == false && session.LongBatteryLife == null)
+        if (session.NeedsMode)
         {
-            bool Current() => session == sharePower && manager.Listening && !quitting &&
-                session.OnBattery == true && session.LongBatteryLife == null;
+            bool Current() => session == sharePower && manager.Listening && !quitting && session.NeedsMode;
+            Task<int> ReadMode() => XiaomiModes.ReadModeAsync(manager);
             RunNoticeAction("读取互联节能档位失败", Current, async () =>
             {
-                bool saver = XiaomiModes.DetectModel() != null && await XiaomiModes.ReadModeAsync(manager) == 11;
-                if (!Current()) return;
-                session.LongBatteryLife = saver;
-                SyncSharePower(session);
+                if (await session.RefreshAsync(ReadMode, Current) && session == sharePower && manager.Listening && !quitting)
+                    SyncSharePower(session);
             });
             return;
         }
@@ -105,7 +92,7 @@ public sealed partial class MainWindow
     private void UpdateShareMode(int mode)
     {
         if (sharePower is not { OnBattery: true } session) return;
-        session.LongBatteryLife = mode == 11;
+        session.SetMode(mode);
         SyncSharePower(session);
     }
 

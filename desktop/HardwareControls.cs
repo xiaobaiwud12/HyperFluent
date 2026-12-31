@@ -72,6 +72,11 @@ public sealed partial class MainWindow
         if (!Current()) return;
         if (kind == XiaomiFnKEventKind.ModeChanged)
         {
+            if (sharePower is { OnBattery: true, Preference: false } session)
+            {
+                session.InvalidateMode();
+                if (!HardwareVisible && !fnKInput.Busy) ApplySharePower(session);
+            }
             RequestHardwareRefresh();
             return;
         }
@@ -194,7 +199,7 @@ public sealed partial class MainWindow
             Show("插件已导入。重启 HyperFluent 后会加载它。", InfoBarSeverity.Success);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            or InvalidOperationException or JsonException)
+            or InvalidOperationException or JsonException or BadImageFormatException or ArgumentException or NotSupportedException)
         {
             Show($"插件导入失败：{error.Message}", InfoBarSeverity.Error);
         }
