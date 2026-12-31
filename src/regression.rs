@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
+#[path = "installer/upstream_contract.rs"]
+mod upstream_contract;
+
 fn sample(product: &str, version: &str) -> Vec<u8> {
     let manifest = serde_json::to_vec(&json!({
         "productName": product, "productVersion": version,
@@ -193,6 +196,7 @@ fn runtime_contracts_cover_adapter_components() {
             })
             .collect();
         let package = installer::Installer {
+            actions: serde_json::Value::Null,
             manifest: installer::Manifest {
                 product_name: "XiaomiPCManager".to_owned(),
                 product_version: contract.version,
@@ -390,6 +394,7 @@ fn upstream() -> Result<()> {
             stage::deploy_services(profile, &mut input, &package, &runtime, false, true).is_err(),
             "duplicate device service accepted"
         );
+        upstream_contract::verify(profile, &mut input, &package, &runtime, &root)?;
         Ok(())
     })();
     stage::finish_staging(&root, result)
