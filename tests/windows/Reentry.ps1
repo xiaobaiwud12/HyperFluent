@@ -165,7 +165,8 @@ if (Test-Path $managed) {
     $moves = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations
     $queued = $false
     for ($i = 0; $i + 1 -lt $moves.Count; $i += 2) {
-        if ($moves[$i] -ieq "\??\$managed" -and $moves[$i+1] -ieq "\??\$retained") { $queued = $true }
+        # Win11 26100 prefixes both paths of this MoveFileExW pair with *1.
+        if ($moves[$i] -ieq "*1\??\$managed" -and $moves[$i+1] -ieq "*1\??\$retained") { $queued = $true }
     }
     Require $queued 'exact managed directory rename queued for reboot'
     Assert-Preserved $managed
