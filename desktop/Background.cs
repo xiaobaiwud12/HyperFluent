@@ -255,6 +255,7 @@ public sealed partial class MainWindow
         {
             quitting = true;
             windowClosed = true;
+            closingTools = true;
             setupPackage?.Dispose();
             SystemEvents.PowerModeChanged -= PowerChanged;
             StopSharePower();
