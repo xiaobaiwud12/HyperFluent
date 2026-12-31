@@ -97,6 +97,31 @@ try {
     try { Assert-LifecycleHfRemoved; throw 'Accepted orphan package' }
     catch { if ($_.Exception.Message -notlike 'Failed: HF-owned lifecycle items remain: package:*') { throw } }
     'PASS lifecycle ownership, missing stage, reboot and orphan driver'
+    & {
+        $scenario = 'device'
+        $managed = "$lab\managed"
+        $package = "$managed\Plugins\netfilter2\netfilter2.sys"
+        $image = "$lab\system\netfilter2.sys"
+        [void][IO.Directory]::CreateDirectory((Split-Path $image))
+        [void][IO.Directory]::CreateDirectory((Split-Path $package))
+        function Get-ItemProperty($LiteralPath) { @{ ImagePath = '\SystemRoot\System32\drivers\netfilter2.sys' } }
+        $fixture = (Get-Command Write-NetFilterEvidence).Definition.Replace(
+            '$env:SystemRoot\System32\drivers\netfilter2.sys', '$lab\system\netfilter2.sys')
+        $check = [scriptblock]::Create($fixture)
+        & $check @{} baseline
+        [IO.File]::WriteAllText($image, 'original')
+        [IO.File]::WriteAllText($package, 'original')
+        $devices = @{ KernelServices = @([pscustomobject]@{ Name = 'netfilter2' }) }
+        & $check $devices device-before-account
+        Require ($messages[-1].Contains('binding=system file=True packageMatch=True')) 'package match'
+        [IO.File]::WriteAllText($image, 'different')
+        & $check $devices after-uninstall-restart
+        Require ($messages[-1].EndsWith('packageMatch=False')) 'changed driver'
+        [IO.File]::Delete($image)
+        & $check @{} after-uninstall-restart
+        Require ($messages[-1].EndsWith('binding=absent file=False packageMatch=unknown')) 'driver missing'
+        'PASS netfilter2 baseline, system path and package comparison'
+    }
 } finally {
     [IO.Directory]::Delete($lab, $true)
 }

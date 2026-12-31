@@ -102,6 +102,7 @@ if (Test-Path $phase) {
     $checkpoint = [IO.File]::ReadAllText($phase) | ConvertFrom-Json
     Require ($checkpoint.version -ceq $version -and $checkpoint.suffix -match '^[1-9][0-9]*$') 'matching removal checkpoint'
     $retained = "$managed-保留-$($checkpoint.suffix)"
+    Write-LifecycleSnapshot 'resumed-after-reboot'
     Require (!(Test-Path $exe) -and !(Test-Path $link) -and !(Test-Path $prefs) -and
         !(Test-Path $managed) -and !(Test-Path $journal) -and !(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'application, journal and managed services removed'
     $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -116,7 +117,6 @@ if (Test-Path $phase) {
     $staging = "$parent\.installing-$([uint32]$checkpoint.interruptedPid)"
     Write-Stage "abandoned setup staging after reboot=$(Test-Path -LiteralPath $staging)"
     Require (!(Get-ChildItem -LiteralPath $retained -Recurse -File -Force | Where-Object Name -in 'XiaomiPCManager.exe','XiaomiPCManager.dll','WorkloadTurbo_Light@500.png')) 'original payload removed from retained directory'
-    Write-LifecycleSnapshot 'resumed-after-reboot'
     Write-Stage 'reentry cleanup verified'
     return
 }

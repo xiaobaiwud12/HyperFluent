@@ -373,6 +373,7 @@ function Test-DeviceService {
         Get-Process OSDUtility -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session
     })
     Require ($utility.Count -eq 1 -and $utility[0].Path -eq "$managed\OSDUtility.exe") 'single managed OSD process'
+    Write-LifecycleSnapshot 'device-before-account'
     Core @('deploy-account',$original) | Out-Null
     Core @('services','start','MiService') | Out-Null
     Require ((Core @('clients','status')).state -eq 'registered' -and (Get-Service MiService).Status -eq 'Running') 'account added after device'
@@ -691,8 +692,8 @@ function Invoke-ManagedRemoval {
     Require ((Get-Item -LiteralPath $cache).Length -eq (Get-Item -LiteralPath $original).Length) 'uninstall source restored'
     Install-Msi Candidate /x @(0,3010)
     if ($script:msiCode -eq 0) {
-        Assert-Removed
         Write-LifecycleSnapshot 'after-uninstall'
+        Assert-Removed
         if ($startupRecovery) {
             Assert-StartupOwnership 'after-uninstall'
             Complete-StartupOwnership 'after-uninstall'
@@ -758,8 +759,8 @@ if (Test-Path -LiteralPath $phase) {
         if ($startupRecovery) { Complete-StartupOwnership 'after-uninstall' }
         return
     }
-    Assert-Removed
     Write-LifecycleSnapshot 'after-uninstall-restart'
+    Assert-Removed
     if ($startupRecovery) {
         Assert-StartupOwnership 'after-uninstall-restart'
         Complete-StartupOwnership 'after-uninstall-restart'

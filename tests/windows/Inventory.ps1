@@ -547,6 +547,33 @@ function Get-LifecycleInventory {
     }
 }
 
+function Write-NetFilterEvidence($Inventory, [string]$Stage) {
+    $state = "$lab\netfilter2-baseline.txt"
+    $reference = "$lab\netfilter2-package.txt"
+    $system = "$env:SystemRoot\System32\drivers\netfilter2.sys"
+    $registered = @($Inventory.KernelServices | Where-Object Name -eq 'netfilter2').Count -gt 0
+    $present = Test-Path -LiteralPath $system -PathType Leaf
+    if ($Stage -eq 'baseline') {
+        [IO.File]::WriteAllText($state, "registered=$registered file=$present")
+    }
+    $source = if ($scenario -eq 'device') { $managed } else { $official }
+    $payload = "$source\Plugins\netfilter2\netfilter2.sys"
+    if ($Stage -in 'device-before-account','official-installed' -and (Test-Path -LiteralPath $payload -PathType Leaf)) {
+        [IO.File]::WriteAllText($reference, (Get-FileHash -LiteralPath $payload).Hash)
+    }
+    $binding = 'absent'
+    if ($registered) {
+        $image = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2').ImagePath
+        $binding = if ($image -in $system, "\??\$system", '\SystemRoot\System32\drivers\netfilter2.sys',
+            'System32\drivers\netfilter2.sys') { 'system' } else { 'other' }
+    }
+    $same = 'unknown'
+    if ($present -and (Test-Path -LiteralPath $reference)) {
+        $same = (Get-FileHash -LiteralPath $system).Hash -ceq [IO.File]::ReadAllText($reference)
+    }
+    Write-Stage "lifecycle $Stage netfilter2 baseline=[$([IO.File]::ReadAllText($state))] binding=$binding file=$present packageMatch=$same"
+}
+
 function Write-LifecycleSnapshot {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Stage)
@@ -609,6 +636,9 @@ function Write-LifecycleSnapshot {
         "$($_.Kind)|$($_.Name)|$($_.State)|$($_.Owner)|app=$($_.AppId)|managed=$($_.Managed)|v=$($_.Version)|$($_.Detail)"
     }) -join ';'
     Write-Stage "$prefix accounts $accountText"
+    if ($scenario -in 'device','takeover','coexist','takeover-upgrade') {
+        Write-NetFilterEvidence $inventory $Stage
+    }
 }
 
 function Assert-LifecycleHfRemoved {
