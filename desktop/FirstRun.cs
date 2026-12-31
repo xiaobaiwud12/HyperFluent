@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         public bool InstallDeviceService { get; set; } = true;
         public Dictionary<string, bool> Choices { get; set; } = [];
         public string[]? Selection { get; set; }
+        public string[] PendingDriverGroups { get; set; } = [];
 
         public bool? Planned(string key)
         {
@@ -364,6 +365,7 @@ public sealed partial class MainWindow
                     if (OfficialSetup || ConflictingServices().Length == 0) await AddDriverPlan(canInstall: true);
                     Note(ShareExtensionPlan());
                 }
+                AddRuntimeSources(SetupCards);
                 if (HasStartupTransfer && setup.Mode != TakeoverMode)
                     SetupCards.Children.Add(StartupTransferRow(true));
                 else if (setup.Mode == TakeoverMode && !HasStartupTransfer)
@@ -485,6 +487,7 @@ public sealed partial class MainWindow
                         if (setupPackage == null) return;
                     }
                 }
+                SetupDriverResult? driverResult = null;
                 try
                 {
                     foreach (var item in driverOptions)
@@ -493,21 +496,47 @@ public sealed partial class MainWindow
                             item.State == "missing" ? DiagnosticResult.Install : DiagnosticResult.Supplement;
                         DiagnosticHistory.Record(DiagnosticHistory.Driver(item.Driver.Group), decision);
                     }
-                    await PrepareSetupRuntime(drivers.Select(driver => driver.Group).ToArray());
-                    int checkedDrivers = 0;
-                    foreach (var driver in drivers)
+                    bool restartRequested = await PrepareSetupRuntime(drivers.Select(driver => driver.Group).ToArray());
+                    if (drivers.Length != 0)
                     {
-                        ShowSetupStep(++checkedDrivers, drivers.Length, $"验证驱动 · {driver.Name}");
-                        string state = await ManagerRuntime.PadDriverStatusAsync(driver.Group);
-                        DiagnosticHistory.Record(DiagnosticHistory.Driver(driver.Group), DiagnosticHistory.DriverVerification(driver.Group, state));
-                        if (!DriverState.InstallationVerified(driver.Group, state))
-                            throw new InvalidOperationException($"{driver.Name}未安装完整。请重新检查，或稍后在组件页处理。");
+                        var checkedStates = new List<(string Group, string Name, string State)>();
+                        int checkedDrivers = 0;
+                        foreach (var driver in drivers)
+                        {
+                            ShowSetupStep(++checkedDrivers, drivers.Length, $"验证驱动 · {driver.Name}");
+                            string state = await ManagerRuntime.PadDriverStatusAsync(driver.Group);
+                            checkedStates.Add((driver.Group, driver.Name, state));
+                        }
+                        driverResult = SetupDriverResult.Create(checkedStates, restartRequested);
+                        if (driverResult.NeedsRestart || setup.PendingDriverGroups.Length > 0)
+                        {
+                            setup.PendingDriverGroups = setup.PendingDriverGroups.Except(drivers.Select(item => item.Group))
+                                .Union(driverResult.ReviewGroups).ToArray();
+                            SaveSetup();
+                        }
+                        foreach (var group in driverResult.Groups)
+                        {
+                            var result = group.Outcome == SetupDriverOutcome.RestartRequired
+                                ? DiagnosticResult.Restart
+                                : DiagnosticHistory.DriverVerification(group.Group, group.State);
+                            DiagnosticHistory.Record(DiagnosticHistory.Driver(group.Group), result);
+                        }
                     }
                 }
                 catch when ((drivers.Length != 0 || manager.PendingHandoffPid != null) && setup.Step == SetupStep.Plan)
                 {
                     await DrawSetup(SetupStep.Plan);
                     throw;
+                }
+                if (driverResult is { HasFailures: true })
+                {
+                    await DrawSetup(SetupStep.Plan);
+                    throw new InvalidOperationException(driverResult.FailureSummary());
+                }
+                if (driverResult is { NeedsRestart: true } && !await ConfirmSetupDriverRestart(driverResult))
+                {
+                    await DrawSetup(SetupStep.Plan);
+                    return;
                 }
                 if (manager.Listening || manager.UseOfficialHost && manager.ProcessStatus("XiaomiPCManager") == "运行中")
                     await ReadAccountDevices();
@@ -564,8 +593,9 @@ public sealed partial class MainWindow
         SetupStatus.Text = $"{step}/{total} · {operation}";
     }
 
-    private async Task PrepareSetupRuntime(string[] driverGroups)
+    private async Task<bool> PrepareSetupRuntime(string[] driverGroups)
     {
+        bool restartRequested = false;
         if (OfficialSetup != ManagerRuntime.HasOfficialClient || !RuntimePresent && setup.Source == null)
         {
             await DrawSetup(SetupStep.Environment);
@@ -588,8 +618,7 @@ public sealed partial class MainWindow
             {
                 if (!manager.ManagedRuntime) throw new InvalidOperationException("不能更改原版驱动。");
                 SetupStatus.Text = "正在安装所选互联驱动…";
-                if (await manager.InstallSetupDriversAsync(setupPackage!.FilePath, driverGroups))
-                    await ShowDriverRestartNotice();
+                restartRequested = await manager.InstallSetupDriversAsync(setupPackage!.FilePath, driverGroups);
             }
         }
         else
@@ -606,11 +635,11 @@ public sealed partial class MainWindow
             setupPackage ??= await PrepareInstaller(setup.Source, this);
             if (setupPackage == null) throw new InvalidOperationException("已取消检查。可以重试或返回更换安装包。");
             SetupStatus.Text = $"等待管理员授权 · 安装小米 {ManagerRuntime.Version} 和 {driverGroups.Length} 组驱动";
-            if (await manager.DeployAsync(setupPackage.FilePath, driverGroups, withAccount, deviceModel))
-                await ShowDriverRestartNotice();
+            restartRequested = await manager.DeployAsync(setupPackage.FilePath, driverGroups, withAccount, deviceModel);
         }
         if (manager.ManagedRuntime && !ServicesReady)
             throw new InvalidOperationException("互联服务尚未全部就绪，请检查后重试。");
+        return restartRequested;
     }
 
     private async Task FinishSetup()
