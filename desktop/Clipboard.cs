@@ -138,7 +138,6 @@ internal sealed class ClipboardWindow : Window
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly nint target;
     private readonly uint targetProcess;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueue queue;
     private readonly bool shortcut;
     private readonly Style rowStyle;
     private bool closed;
@@ -150,7 +149,6 @@ internal sealed class ClipboardWindow : Window
         this.manager = manager;
         this.shortcut = shortcut;
         this.rowStyle = rowStyle;
-        queue = DispatcherQueue;
         Title = "跨设备剪贴板";
         App.SetWindowIcon(this);
         SystemBackdrop = new MicaBackdrop();
@@ -285,7 +283,7 @@ internal sealed class ClipboardWindow : Window
         }
     }
 
-    private void Receive(JsonElement message)
+    private void Receive(ListenerQueue queue, JsonElement message)
     {
         string method = message.GetProperty("method").GetString()!;
         if (method == "smartshare.relayBox.event.clipboardSync" &&

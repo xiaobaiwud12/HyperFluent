@@ -39,7 +39,11 @@ internal sealed class ManagerRuntime
     private readonly SemaphoreSlim clipboardRequests = new(1, 1);
     internal bool ClipboardBusy => clipboardRequests.CurrentCount == 0;
     private ShareEvents? events;
-    internal event Action<JsonElement>? Received;
+    private ListenerQueue? listenerQueue;
+    internal string? ListenerId => events?.Endpoint;
+    internal Action<Action> PostEvent { private get; set; } = null!;
+    internal event Action<ListenerQueue, JsonElement>? Received;
+    internal event Action? ListeningStopped;
     internal event Action? ListeningStarted;
     internal event Action<string>? EventError;
     internal event Action<int, bool>? HostExited;
@@ -634,7 +638,10 @@ internal sealed class ManagerRuntime
         {
             int hostId = ownedHost!.Id;
             bool Verify(int id) => id == hostId && string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase);
-            var listener = new ShareEvents(Verify, method => Received?.Invoke(method), error => EventError?.Invoke(error));
+            var callbacks = new ListenerQueue(PostEvent);
+            var listener = new ShareEvents(Verify,
+                message => callbacks.Receive(() => Received?.Invoke(callbacks, message)),
+                error => callbacks.Receive(() => EventError?.Invoke(error)));
             try
             {
                 CheckResult("callback.register", await SmartShare.InvokeAsync("smartshare.callback.register", new
@@ -653,12 +660,17 @@ internal sealed class ManagerRuntime
                         "smartshare.power.event.powerSaveModeChanged", "smartshare.hwRadio.event.*" }
                 }, Verify));
                 events = listener;
+                listenerQueue = callbacks;
                 await InitializeTelephoneAsync();
                 if (events == listener) ListeningStarted?.Invoke();
             }
             finally
             {
-                if (events == null) listener.Dispose();
+                if (events != listener)
+                {
+                    callbacks.Close();
+                    listener.Dispose();
+                }
             }
         }
     }
@@ -702,6 +714,8 @@ internal sealed class ManagerRuntime
 
     internal void CloseEvents()
     {
+        listenerQueue?.Close();
+        listenerQueue = null;
         if (Listening && TelephoneReady)
         {
             try { Task.Run(UninitializeTelephoneAsync).WaitAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult(); }
@@ -712,8 +726,12 @@ internal sealed class ManagerRuntime
             }
         }
         TelephoneSession = Task.FromResult(false);
-        events?.Dispose();
-        events = null;
+        if (events != null)
+        {
+            events.Dispose();
+            events = null;
+            ListeningStopped?.Invoke();
+        }
     }
 
     internal async Task StopShareAsync()
@@ -758,13 +776,20 @@ internal sealed class ManagerRuntime
         return true;
     }
 
-    internal async Task<JsonElement> InvokeSessionAsync(string command, object parameters, Func<bool> current)
+    internal async Task<JsonElement> InvokeSessionAsync(string command, object parameters, Func<bool> current,
+        Action? beforeWrite = null)
     {
         if (!Listening) throw new InvalidOperationException("独立互联已停止。");
         var host = ownedHost!;
-        var result = await SmartShare.InvokeAsync("smartshare." + command, parameters,
-            id => Listening && host == ownedHost && id == host.Id && current()
-                && string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase));
+        var listener = events;
+        bool Verify(int id)
+        {
+            if (!Listening || listener != events || host != ownedHost || id != host.Id || !current() ||
+                !string.Equals(ProcessPath(id), Executable(ShareHost), StringComparison.OrdinalIgnoreCase)) return false;
+            beforeWrite?.Invoke();
+            return true;
+        }
+        var result = await SmartShare.InvokeAsync("smartshare." + command, parameters, Verify);
         return CheckResult(command, result);
     }
 

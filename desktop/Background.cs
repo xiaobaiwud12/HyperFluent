@@ -43,6 +43,7 @@ public sealed partial class MainWindow
     {
         var tasks = await manager.InvokeSessionAsync("midrop.task.status.get", new { }, () => manager.Listening);
         if (FileAccessPending) throw new InvalidOperationException("请先处理跨设备文件访问请求，再试一次。");
+        if (noticeResponses != 0) throw new InvalidOperationException("请等待文件或热点请求应答完成后再试。");
         if (phoneCalls.Count != 0) throw new InvalidOperationException("请先结束通话，再试一次。");
         if (EarphoneBusy) throw new InvalidOperationException("请先完成耳机操作，再试一次。");
         if (creatingSend != null || requests.Count != 0 || touchPrompt != null || padDrag != null ||
@@ -243,11 +244,11 @@ public sealed partial class MainWindow
                 Close();
             }
         };
-        var queue = DispatcherQueue;
+        var dispatcher = DispatcherQueue;
         void PowerChanged(object? sender, PowerModeChangedEventArgs args)
         {
             if (args.Mode is PowerModes.StatusChange or PowerModes.Resume)
-                queue.TryEnqueue(() => ReadSystemPower(args.Mode == PowerModes.Resume));
+                dispatcher.TryEnqueue(() => ReadSystemPower(args.Mode == PowerModes.Resume));
         }
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) =>
@@ -269,6 +270,7 @@ public sealed partial class MainWindow
             ClearEarphones();
             ClearPhoneCalls();
             ClearFileNotices();
+            ClearHotspotRequest();
             ClearContinuityNotices();
             notificationWindow?.Close();
             DismissEdge(false);
@@ -293,7 +295,8 @@ public sealed partial class MainWindow
         deviceSearch.Tick += DeviceSearchElapsed;
         manager.ListeningStarted += RestoreHotspotRequest;
         manager.ListeningStarted += StartSharePower;
-        manager.Received += message =>
+        manager.PostEvent = action => dispatcher.TryEnqueue(() => { if (!quitting) action(); });
+        manager.Received += (queue, message) =>
         {
             string method = message.GetProperty("method").GetString()!;
             if (method.StartsWith("smartshare.relayBox.event.", StringComparison.Ordinal))
@@ -478,16 +481,23 @@ public sealed partial class MainWindow
             var update = TransferUpdate.Parse(method, parameters);
             queue.TryEnqueue(() => ReceiveEvent(method, request, devices, update));
         };
-        manager.EventError += error => queue.TryEnqueue(() =>
+        manager.EventError += error => dispatcher.TryEnqueue(() =>
         {
             if (quitting) return;
             Show($"互联回调异常 · {error}", InfoBarSeverity.Warning);
             if (!AppWindow.IsVisible) ShowToast(null, "connection", "互联回调异常", error, 5, ViewComponents);
         });
-        manager.HostExited += (code, pipeReady) => queue.TryEnqueue(() =>
+        manager.HostExited += (code, pipeReady) => dispatcher.TryEnqueue(() =>
         {
             if (quitting || manager.OwnsHost) return;
             if (code != 0) DiagnosticHistory.Record(DiagnosticStep.HostExit, DiagnosticResult.Failed, code);
+            manager.CloseEvents();
+            if (pipeReady && code != 0) Show($"互联宿主退出，退出码 0x{code:X8}。", InfoBarSeverity.Error);
+            UpdateDashboard();
+        });
+        manager.ListeningStopped += () =>
+        {
+            if (quitting) return;
             StopSharePower();
             ResetRadios();
             Interlocked.Increment(ref powerNoticeVersion);
@@ -504,7 +514,6 @@ public sealed partial class MainWindow
             carPrompt = null;
             ClearClipboardTransfers();
             clipboard?.Close();
-            manager.CloseEvents();
             changes.Stop();
             liveDevices = null;
             liveConnections = null;
@@ -556,9 +565,7 @@ public sealed partial class MainWindow
             ReceiveInfo.Text = "读取本机互传名称和保存位置。";
             DevicesHint.Text = DeviceHint.Text = "互联已停止。";
             RefreshQuickTiles();
-            if (pipeReady && code != 0) Show($"互联宿主退出，退出码 0x{code:X8}。", InfoBarSeverity.Error);
-            UpdateDashboard();
-        });
+        };
         changes.Tick += RefreshChanges;
         loginWait.Tick += CheckLoginServices;
     }

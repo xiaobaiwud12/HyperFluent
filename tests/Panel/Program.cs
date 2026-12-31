@@ -19,6 +19,8 @@ internal static class Program
             return 37;
         }
         await HostStartupChecks();
+        ListenerChecks();
+        ResponseChecks();
         ComputerDetailsChecks();
         PlacementChecks();
         PadConnectionChecks();
@@ -28,6 +30,36 @@ internal static class Program
         TransferChecks();
         Console.WriteLine(failures == 0 ? $"PASS {checks} checks" : $"FAIL {failures} of {checks} checks");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void ListenerChecks()
+    {
+        var pending = new Queue<Action>();
+        var first = new ListenerQueue(pending.Enqueue);
+        var second = new ListenerQueue(pending.Enqueue);
+        int applied = 0;
+        first.Receive(() => first.TryEnqueue(() => applied = 1));
+        first.Close();
+        first.Receive(() => throw new Exception("retired listener parsed a new request"));
+        second.Receive(() => second.TryEnqueue(() => applied = 2));
+        pending.Dequeue()();
+        Check("queued event from retired listener ignored", applied == 0);
+        pending.Dequeue()();
+        Check("new listener still delivers events", applied == 2);
+    }
+
+    private static void ResponseChecks()
+    {
+        var file = new NoticeResponse(30, 1000);
+        Check("unsent file reply retains original deadline", file.CanResume(22000, out int left) && left == 9);
+        Check("expired file reply cannot be retried", !file.CanResume(31000, out _));
+        var trust = new NoticeResponse(60, 0);
+        trust.BeforeWrite();
+        Check("lost authentication reply cannot repeat", !trust.CanResume(10, out _));
+        var hotspot = new NoticeResponse(0, 0);
+        Check("unsent hotspot reply has no local timer", hotspot.CanResume(31000, out left) && left == 0);
+        hotspot.BeforeWrite();
+        Check("lost hotspot reply must query pending", !hotspot.CanResume(31001, out _));
     }
 
     private static void ComputerDetailsChecks()

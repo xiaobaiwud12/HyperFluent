@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         };
     }
 
-    private void ReceiveClipboardTransfer(DispatcherQueue queue, string method, JsonElement data)
+    private void ReceiveClipboardTransfer(ListenerQueue queue, string method, JsonElement data)
     {
         const string prefix = "smartshare.relayBox.event.clipboardSync.";
         void Dispatch(Action action) => queue.TryEnqueue(() =>

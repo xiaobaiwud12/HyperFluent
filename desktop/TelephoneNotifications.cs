@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         DismissToast(phoneWarning);
     }
 
-    private void ReceivePhoneEvent(DispatcherQueue queue, string method, JsonElement data)
+    private void ReceivePhoneEvent(ListenerQueue queue, string method, JsonElement data)
     {
         var source = new DeviceEntry(data);
         if (data.ValueKind != JsonValueKind.Object || source.Find("deviceId") is not { } device) return;
