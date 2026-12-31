@@ -102,6 +102,53 @@ internal static partial class Program
             Require(Waiting(), "manual service already starting");
         });
         await DeviceServiceTests();
+        await RunAsync("external mode events refresh battery-dependent sharing only", async () =>
+        {
+            var power = new XiaomiPowerState(identified: true);
+            int reads = 0;
+            Task<int> Read() => Task.FromResult(++reads == 1 ? 11 : 1);
+            power.SetBattery(true);
+            Require(!await power.RefreshAsync(Read, () => true), "preference unknown");
+            power.SetPreference(false);
+            Require(await power.RefreshAsync(Read, () => true) && power.Desired == true, "battery saver");
+            power.InvalidateMode();
+            Require(await power.RefreshAsync(Read, () => true) && power.Desired == false, "external normal mode");
+            power.SetPreference(true);
+            Require(!await power.RefreshAsync(Read, () => true) && power.Desired == true, "explicit preference");
+            power.SetBattery(false);
+            power.SetPreference(false);
+            Require(!await power.RefreshAsync(Read, () => true) && power.Desired == false && reads == 2, "AC");
+            var unrelated = new XiaomiPowerState(identified: false);
+            unrelated.SetBattery(true);
+            unrelated.SetPreference(false);
+            Require(!await unrelated.RefreshAsync(Read, () => true) && unrelated.Desired == false && reads == 2, "third party");
+        });
+        await RunAsync("mode reads coalesce and yield to a newer event, local readback or stopped session", async () =>
+        {
+            var power = new XiaomiPowerState(identified: true);
+            power.SetBattery(true);
+            power.SetPreference(false);
+            int reads = 0;
+            TaskCompletionSource<int> pending = new();
+            Task<int> Read() => ++reads == 1 ? pending.Task : Task.FromResult(1);
+            var first = power.RefreshAsync(Read, () => true);
+            power.InvalidateMode();
+            power.InvalidateMode();
+            Require(!await power.RefreshAsync(Read, () => true), "parallel read");
+            pending.SetResult(11);
+            Require(await first && power.Desired == false && reads == 2, "stale mode accepted");
+            foreach (bool stop in new[] { true, false })
+            {
+                power.InvalidateMode();
+                pending = new();
+                bool current = true;
+                var result = power.RefreshAsync(() => pending.Task, () => current);
+                if (stop) current = false;
+                else power.SetMode(1);
+                pending.SetResult(11);
+                Require(!await result && power.Desired != true, "late result applied");
+            }
+        });
         Run("P58 tier keeps its choices on battery", () =>
         {
             RequireGroup("TM2429", false, "P58");

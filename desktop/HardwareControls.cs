@@ -72,6 +72,11 @@ public sealed partial class MainWindow
         if (!Current()) return;
         if (kind == XiaomiFnKEventKind.ModeChanged)
         {
+            if (sharePower is { OnBattery: true, Preference: false } session)
+            {
+                session.InvalidateMode();
+                if (!HardwareVisible && !fnKInput.Busy) ApplySharePower(session);
+            }
             RequestHardwareRefresh();
             return;
         }
