@@ -343,6 +343,9 @@ function Invoke-LoginStartupCase {
 
 if ($StartupHelpersOnly) { return }
 
+# The recovery script runs in a child script scope. Inventory uses script-scoped names.
+. "$PSScriptRoot\Inventory.ps1"
+
 $diagnostic = Test-Path "$PSScriptRoot\Source.txt"
 $versionPattern = if ($diagnostic) { '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$' } else { '^[0-9]+\.[0-9]+\.[0-9]+$' }
 if ($env:COMPUTERNAME -cne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable' -or
