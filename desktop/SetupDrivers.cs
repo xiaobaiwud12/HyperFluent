@@ -48,6 +48,29 @@ public sealed partial class MainWindow
         }.ShowAsync();
     }
 
+    private static string SetupDriverStatus(string group, string state) =>
+        DriverState.Description(group, state) ?? state switch
+        {
+            "installed" => group == BusDriver.Group ? "总线正常，HID 已入库" : "已入库",
+            "missing" => "未安装",
+            "in-use" => "设备使用中",
+            "partial" => "不完整，请在组件页处理",
+            "pending" => "Windows 正在处理驱动更改，请重启后复核",
+            "changed" => "与安装记录不符，请核对设备管理器",
+            _ => throw new InvalidDataException("无法识别互联驱动状态。")
+        };
+
+    private Task<bool> ConfirmSetupDriverRestart(SetupDriverResult result)
+    {
+        var lines = result.Groups.Select(group => $"{group.Name} · " +
+            (group.Outcome == SetupDriverOutcome.RestartRequired
+                ? "待重启复核" : SetupDriverStatus(group.Group, group.State)));
+        string scope = result.BatchRestart ? "安装器仅报告整批需要重启，请复核以上各组。" : "请复核标为待重启的驱动。";
+        return Confirm("驱动更改需要重启", string.Join("\n", lines) +
+            $"\n\n{scope}重启前相关功能可能暂时不可用。重启后可在「组件」中重新检查。",
+            "稍后重启并继续");
+    }
+
     private async Task AddDriverPlan(bool canInstall)
     {
         var drivers = RequiredDrivers(key => setup.Planned(key) != false).ToArray();
@@ -67,7 +90,7 @@ public sealed partial class MainWindow
             : "如需补装，请在「组件」中停止独立互联后选择原包。"), check, out _, "drivers"));
         SetupCards.Children.Add(rows);
         check.Click += async (_, _) => await Execute(CheckDrivers);
-        if (canInstall) await CheckDrivers();
+        if (canInstall || setup.PendingDriverGroups.Length > 0) await CheckDrivers();
 
         async Task CheckDrivers()
         {
@@ -81,16 +104,7 @@ public sealed partial class MainWindow
             {
                 var driver = drivers[index];
                 string state = states[index];
-                string status = DriverState.Description(driver.Group, state) ?? state switch
-                {
-                    "installed" => driver == BusDriver ? "总线正常，HID 已入库" : "已入库",
-                    "missing" => "未安装",
-                    "in-use" => "设备使用中",
-                    "partial" => "不完整，请在组件页处理",
-                    "pending" => "Windows 正在清理，可能需要重启",
-                    "changed" => "与安装记录不符，请核对设备管理器",
-                    _ => throw new InvalidDataException("无法识别互联驱动状态。")
-                };
+                string status = SetupDriverStatus(driver.Group, state);
                 FrameworkElement action = new TextBlock();
                 if (offer && DriverState.CanInstall(state))
                 {
@@ -118,6 +132,11 @@ public sealed partial class MainWindow
                     DiagnosticHistory.Record(DiagnosticHistory.Driver(driver.Group), DiagnosticResult.BindingError);
                 rows.Children.Add(Row(driver.Name, $"{status}。{driver.Detail}", action, out _, driver.Icon));
             }
+            var review = drivers.Where(driver => setup.PendingDriverGroups.Contains(driver.Group)).Select(driver => driver.Name);
+            string names = string.Join("、", review);
+            if (names.Length > 0)
+                rows.Children.Add(new TextBlock { Style = (Style)Root.Resources["Detail"], TextWrapping = TextWrapping.Wrap,
+                    Text = $"上次更改提示需重启。请在重启后复核{names}，缺少的驱动可在「组件」中补装。" });
             if (canInstall && !offer)
                 rows.Children.Add(new TextBlock { Style = (Style)Root.Resources["Detail"],
                     Text = "管家或互联宿主尚未退出，当前仅检查。可在完成配置后从「组件」补装。" });

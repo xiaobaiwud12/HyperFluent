@@ -79,6 +79,46 @@ public sealed partial class MainWindow
 
     private Task LoadStartup() => LoadStartup(StartupRows);
 
+    private static string RuntimeSourceSummary()
+    {
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MI", "XiaomiPCManager");
+        var official = ManagerRuntime.Versions.Select(version => Path.Combine(root, version))
+            .Where(path => File.Exists(Path.Combine(path, "XiaomiPCManager.exe"))).ToArray();
+        var managed = ManagerRuntime.Versions.Select(ManagerRuntime.ManagedPath).Where(Directory.Exists).ToArray();
+        var lines = new List<string>();
+        bool transferred = HasStartupTransfer;
+        if (transferred)
+        {
+            try
+            {
+                var transfer = ReadStartupTransfer();
+                lines.Add($"接管时的原版目录：{transfer.Source}");
+                lines.Add(transfer.AddedTarget == null ? "当前未记录新增的登录入口。" : $"接管记录中的登录入口：{transfer.AddedTarget}");
+                if (!official.Contains(transfer.Source, StringComparer.OrdinalIgnoreCase))
+                    lines.Add("当前未检测到匹配的原版入口。请在恢复前核对安装位置和访问权限。");
+            }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException)
+            {
+                lines.Add("无法读取接管记录。恢复启动项或卸载前请核对原版安装位置和登录设置。");
+            }
+        }
+        if (transferred || official.Length > 0 && managed.Length > 0)
+        {
+            foreach (string path in official) lines.Add($"检测到原版入口：{path}");
+            foreach (string path in managed) lines.Add($"检测到托管目录：{path}");
+            if (official.Length > 0 && managed.Length > 0)
+                lines.Add("检测到原版管家和托管目录。卸载前请在确认页核对原版保留项及托管服务、驱动的清理范围。");
+        }
+        return string.Join("\n", lines);
+    }
+
+    private static void AddRuntimeSources(StackPanel rows)
+    {
+        string summary = RuntimeSourceSummary();
+        if (summary.Length > 0)
+            rows.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+    }
+
     private Grid KeepRunningRow() => SwitchRow("关闭窗口后保持互联", "关闭主窗口时将独立互联收起到托盘，可从托盘菜单退出。",
         background || Configuring && DefaultToTray, value =>
         {
@@ -90,6 +130,7 @@ public sealed partial class MainWindow
     private async Task LoadStartup(StackPanel rows)
     {
         rows.Children.Clear();
+        AddRuntimeSources(rows);
         if (!Configuring && localView)
         {
             if (HasStartupTransfer) rows.Children.Add(StartupTransferRow(true));
