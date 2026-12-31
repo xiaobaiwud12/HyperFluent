@@ -159,8 +159,19 @@ $retained = Interrupt-FullRemoval
 $preview = Core @('uninstall-preview',$cache)
 Require ($preview.resuming -eq $true -and 'external.txt' -in $preview.preserved) 'core recognized retained deployment and external file'
 Install-Msi Candidate /x @(0,3010)
-Require (!(Test-Path $journal) -and !(Test-Path $managed)) 'resumed MSI completed removal journal'
-Assert-Preserved $retained
+Require (!(Test-Path $journal)) 'resumed MSI completed removal journal'
+if (Test-Path $managed) {
+    Require ($script:msiCode -eq 3010 -and !(Test-Path $retained)) 'original directory awaits reboot'
+    $moves = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations
+    $queued = $false
+    for ($i = 0; $i + 1 -lt $moves.Count; $i += 2) {
+        if ($moves[$i] -ieq "\??\$managed" -and $moves[$i+1] -ieq "\??\$retained") { $queued = $true }
+    }
+    Require $queued 'exact managed directory rename queued for reboot'
+    Assert-Preserved $managed
+} else {
+    Assert-Preserved $retained
+}
 Write-Stage 'reentry removal resumed'
 $next = @{ version = $version; suffix = ($retained -split '-')[-1]; interruptedPid = $interruptedPid }
 [IO.File]::WriteAllText($phase, ($next | ConvertTo-Json))
