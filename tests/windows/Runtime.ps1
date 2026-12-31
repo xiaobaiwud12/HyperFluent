@@ -492,6 +492,10 @@ function Install-Official {
     $source = "$lab\XiaomiPCManager_$runtime.exe"
     Copy-Item -LiteralPath $original -Destination $source
     (Get-Item $source).IsReadOnly = $false
+    $networkServices = @(Get-Service -Name netprofm,NlaSvc)
+    foreach ($service in $networkServices) {
+        Write-Stage "preinstall network service $($service.Name) $($service.Status)"
+    }
     $setup = Start-Process $source -ArgumentList '/Silent' -WorkingDirectory $lab -PassThru -WindowStyle Hidden
     if (!$setup.WaitForExit(900000)) { throw 'Official installer timeout' }
     Write-Stage "official installer exit $($setup.ExitCode)"
@@ -499,6 +503,9 @@ function Install-Official {
         Get-Content "$env:ProgramData\MI\AIot\Log\MiShareInstaller.log.txt" -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Stage $_ }
         Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$setup.StartTime; Id=1000} -MaxEvents 2 -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Stage "setup fault $($_.Properties[3].Value) $($_.Properties[6].Value)" }
+        Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=$setup.StartTime; Id=7031,7034,7036} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Properties[0].Value -in $networkServices.DisplayName } |
+            ForEach-Object { Write-Stage "setup network event $($_.Id) $($_.Properties[0].Value) $($_.Properties[1].Value)" }
     }
     Require ($setup.ExitCode -eq 0 -and (Test-Path "$official\XiaomiPCManager.exe")) 'official installation'
     Write-LifecycleSnapshot 'official-installed'
