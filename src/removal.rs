@@ -20,14 +20,18 @@ pub struct Removal {
     pub device: bool,
 }
 
-fn identity(path: &Path) -> Result<(u32, u64)> {
+pub(crate) fn identity(path: &Path) -> Result<(u32, u64)> {
     ensure!(fs::symlink_metadata(path)?.is_dir(), "卸载目录已被替换");
     let directory = File::options()
         .access_mode(0x80)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
+    file_identity(&directory)
+}
+
+pub(crate) fn file_identity(file: &File) -> Result<(u32, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(directory.as_raw_handle(), &mut info) } == 0 {
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(Error::last_os_error().into());
     }
     Ok((

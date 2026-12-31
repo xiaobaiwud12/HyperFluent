@@ -225,6 +225,7 @@ fn run() -> Result<()> {
         ensure!(!removal::journal(&root).try_exists()?, "请先继续完成上次卸载");
         stage::deploy(profile, &mut file, &installer, &root)?;
     }
+    let mut filter_baseline = None;
     if with_account || with_device || args[0] == "deploy-account" {
         progress::next("提取并验证小米服务安装包 MiService2_Setup.exe");
         stage::deploy_services(
@@ -241,15 +242,20 @@ fn run() -> Result<()> {
                 targets.push("MiService".to_owned());
             }
             if with_device {
+                filter_baseline =
+                    services::netfilter::before_device(profile, &runtime::managed(profile)?)?;
                 targets.push("MiDeviceService".to_owned());
             }
             services::run(profile, "start", &targets, None)?;
         }
     }
+    if args[0] == "setup" {
+        services::start_interconnect(profile)?;
+    }
+    if let Some(before) = filter_baseline {
+        services::netfilter::after_device(profile, &runtime::managed(profile)?, before)?;
+    }
     if matches!(args[0].as_str(), "setup" | "setup-drivers") {
-        if args[0] == "setup" {
-            services::start_interconnect(profile)?;
-        }
         let mut restart = false;
         for group in groups {
             progress::next(&format!("安装驱动 · {}", progress::driver(group)));

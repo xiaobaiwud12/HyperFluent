@@ -51,6 +51,27 @@ if ($action -in 'check-device-task','remove-device-task') {
     return
 }
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
+if ($action -eq 'netfilter-scope') {
+    # The driver is machine-wide. A second client, package or consumer rules out exclusive use.
+    if ((Test-Path -LiteralPath "$env:ProgramFiles\MI\XiaomiPCManager") -or
+        (Get-ChildItem -LiteralPath "$env:SystemRoot\System32\DriverStore\FileRepository" -Filter 'netfilter2.inf_*')) {
+        return
+    }
+    foreach ($base in $clients, $clients.Replace('SOFTWARE\', 'SOFTWARE\WOW6432Node\')) {
+        if (!(Test-Path -LiteralPath $base)) { continue }
+        foreach ($entry in Get-ChildItem -LiteralPath $base) {
+            if ($entry.PSChildName -ne 'XiaomiPCManager' -and $entry.GetValue('AppId') -ne '35') { continue }
+            if ($base -ne $clients -or $entry.PSChildName -ne 'XiaomiPCManager' -or
+                $entry.GetValue('HyperFluentManaged') -ne '1' -or $entry.GetValue('AppId') -ne '35' -or
+                $entry.GetValue('InstallPath') -ne $root -or $entry.GetValue('Version') -ne $env:HF_RUNTIME_VERSION) { return }
+        }
+    }
+    foreach ($process in Get-Process -Name XiaomiPcHost,XiaomiPCManager -ErrorAction SilentlyContinue) {
+        if ($process.Path -ne "$root\$($process.ProcessName).exe") { return }
+    }
+    'exclusive'
+    return
+}
 $products = @(
     @{ Name = 'XiaomiPCManager'; AppId = '35'; Version = $env:HF_RUNTIME_VERSION; InstallPath = $root }
     if ($env:HF_ACCOUNT_VERSION) {
