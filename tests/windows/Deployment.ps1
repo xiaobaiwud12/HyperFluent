@@ -160,6 +160,7 @@ function Test-DeploymentUpgrade {
     Write-Stage "deployment step $step"
     if ($step -eq 'install') {
         Assert-Clean
+        Write-LifecycleSnapshot 'baseline'
         Require (!(Test-Path $managed) -and !(Test-Path $official) -and
             !(Get-Service -Name $serviceNames -ErrorAction SilentlyContinue)) 'no existing runtime or services'
         [IO.File]::WriteAllText($sentinel,'preserve')
@@ -169,6 +170,7 @@ function Test-DeploymentUpgrade {
         $baseline = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
         Require ([version]$baseline -lt [version]$version -and ($version -ne '0.6.4' -or $baseline -ceq '0.6.3')) "upgrade source $baseline"
         Assert-Product Previous $baseline
+        Write-LifecycleSnapshot 'previous-installed'
         $source = Core @('inspect',$original)
         Require ($source.core -ceq $baseline -and $source.runtime -ceq $runtime) "original core and signed source $runtime"
         New-AccountFile
@@ -191,18 +193,34 @@ function Test-DeploymentUpgrade {
                 Wait-ManagedServicesAfterExit
             }
             $previous = Start-DeploymentDesktop $mode $root $baseline
+            Write-LifecycleSnapshot 'previous-running'
+            $images = "$managed\res\Image"
+            $custom = "$images\CapsLock_Dark.png"
+            $missing = "$images\WorkloadTurbo_Light@500.png"
+            $testSupplement = !$takeover -and $baseline -in '0.6.5','0.6.6'
+            if ($testSupplement) {
+                Require ((Test-Path "$images\OSD_resource.7z") -and !(Test-Path $missing) -and
+                    !(Test-Path $custom)) 'baseline has unexpanded OSD archive'
+                [IO.File]::WriteAllText($custom, 'preserve')
+            }
             Install-Msi Candidate
             Require ($previous.HasExited) 'upgrade closed the running old desktop'
             Assert-Installed
             Assert-Product Candidate $version
+            if ($testSupplement) {
+                Require ((Get-Item $missing).Length -gt 0 -and [IO.File]::ReadAllText($custom) -ceq 'preserve') 'upgrade supplemented OSD without replacing custom image'
+                Remove-Item -LiteralPath $custom
+            }
             Assert-DeploymentPreferences $mode
             Require ((Get-Content $accountFile -Raw) -ceq 'preserve') 'account data retained'
+            Write-LifecycleSnapshot 'upgraded'
             $next = 'verify'
         }
         'verify' {
             Assert-Installed
             Assert-Product Candidate $version
             Assert-Payload
+            Write-LifecycleSnapshot 'upgraded-restart'
             Assert-DeploymentPreferences $mode
             if ($takeover) {
                 Assert-OfficialRuntime
@@ -218,10 +236,14 @@ function Test-DeploymentUpgrade {
             Close-DeploymentDesktop $desktop
             Assert-DeploymentPreferences $mode
             if ($takeover) { Remove-OfficialDesktop $before }
-            else { Install-Msi Candidate /x @(0,3010) }
+            else {
+                Write-LifecycleSnapshot 'before-uninstall'
+                Install-Msi Candidate /x @(0,3010)
+            }
             $next = 'removed'
         }
         'removed' {
+            Write-LifecycleSnapshot 'after-uninstall-restart'
             if ($takeover) {
                 Assert-Clean
                 Require ((Official-State) -ceq [IO.File]::ReadAllText($state) -and

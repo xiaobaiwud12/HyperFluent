@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -58,7 +59,7 @@ def source_commit():
     ).strip()
 
 
-def write_receipt(target, settings, build, packages, guest_output):
+def write_receipt(target, settings, build, packages, guest_output, startup_recovery=False):
     assets = []
     for extension in ("msi", "zip"):
         path = packages / f"HyperFluent-{settings.version}-win-x64.{extension}"
@@ -80,6 +81,8 @@ def write_receipt(target, settings, build, packages, guest_output):
         "previous": sha256(Path(settings.previous)) if settings.previous else None,
         "assets": assets,
     }
+    if startup_recovery:
+        receipt["startupRecovery"] = True
     (target / "acceptance-receipt.json").write_text(
         json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -249,9 +252,16 @@ def check_base(settings):
 def run_checks(settings, target, startup_recovery=False):
     base = check_base(settings)
     diagnostic = target.name.startswith("diag-")
-    if startup_recovery and (not diagnostic or settings.scenario not in ("managed", "takeover")
-                             or settings.tier != "primary" or settings.os != "11" or "-rc." not in settings.version):
-        raise ValueError("Startup recovery requires a diagnostic-only Win11 managed/takeover local RC")
+    if startup_recovery:
+        version = r"[0-9]+\.[0-9]+\.[0-9]+"
+        if diagnostic:
+            version += r"-rc\.[1-9][0-9]*"
+        elif os.environ.get("HF_LAB_PHASE") != "candidate":
+            raise ValueError("Startup recovery requires candidate or diagnostic-only local RC")
+        if (settings.scenario not in ("managed", "takeover") or settings.os != "11"
+                or settings.tier != "primary" or not settings.installer
+                or not re.fullmatch(version, settings.version)):
+            raise ValueError("Expected Win11 primary managed/takeover candidate or diagnostic-only local RC")
     build = settings.build
     packages = Path(settings.packages)
     prefix = f"HyperFluent-{settings.version}-win-x64"
@@ -262,6 +272,7 @@ def run_checks(settings, target, startup_recovery=False):
         "Payload.ps1": guest_script("Payload.ps1", settings),
         "PackageVersion.ps1": b"\xef\xbb\xbf" + (HERE.parents[1] / "eng/PackageVersion.ps1").read_bytes(),
         "Runtime.ps1": b"\xef\xbb\xbf" + (HERE / "Runtime.ps1").read_bytes(),
+        "Inventory.ps1": b"\xef\xbb\xbf" + (HERE / "Inventory.ps1").read_bytes(),
         "Pickers.ps1": b"\xef\xbb\xbf" + (HERE / "Pickers.ps1").read_bytes(),
         "Version.txt": settings.version.encode("ascii"),
         "Scenario.txt": settings.scenario.encode("ascii"),
@@ -273,7 +284,8 @@ def run_checks(settings, target, startup_recovery=False):
     if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
         files["Previous.msi"] = Path(settings.previous)
     if startup_recovery:
-        files["Source.txt"] = f"local startup recovery {settings.version}, diagnostic only".encode("ascii")
+        if diagnostic:
+            files["Source.txt"] = f"local startup recovery {settings.version}, diagnostic only".encode("ascii")
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
     elif diagnostic:
         manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
@@ -309,7 +321,7 @@ def run_checks(settings, target, startup_recovery=False):
     messages = launch(settings, target, [target / "test.iso"])
     check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery)
     if not diagnostic:
-        write_receipt(target, settings, build, packages, messages)
+        write_receipt(target, settings, build, packages, messages, startup_recovery)
     if settings.discard:
         (target / "test.iso").unlink()
         (target / "disk.qcow2").unlink()
@@ -317,10 +329,34 @@ def run_checks(settings, target, startup_recovery=False):
 
 def check_result(messages, scenario, version, build, diagnostic, startup_recovery):
     lines = messages.splitlines()
-    if startup_recovery and lines.count(f"HF startup recovery verified {scenario}") != 1:
-        raise RuntimeError("Missing startup recovery evidence")
+    if startup_recovery:
+        stages = ["baseline", "installed", "deployed"] if scenario == "managed" else [
+            "baseline", "official-installed", "installed"]
+        stages.extend(["configured", f"startup recovery verified {scenario}", "after-startup-recovery",
+                       "reboot before checking enabled login startup", f"login enabled verified {scenario}",
+                       "after-login-enabled", "reboot before checking disabled login startup",
+                       f"login disabled verified {scenario}", "after-login-disabled", "before-uninstall"])
+        if scenario == "managed":
+            stages.append("uninstall-missing-source")
+        restarted = scenario == "managed" and "HF pending removal, reboot requested" in lines
+        stages.extend(["after-uninstall-restart" if restarted else "after-uninstall",
+                       f"ownership verified {scenario}"])
+        observed = []
+        for line in lines:
+            if line.startswith("HF ownership stage "):
+                match = re.fullmatch(r"HF ownership stage ([a-z-]+) hf=\d+ hfTasks=\d+ oem=\d+ oemTasks=\d+", line)
+                if not match:
+                    raise RuntimeError("Invalid ownership stage")
+                observed.append(match[1])
+            elif line.startswith(("HF startup recovery verified ", "HF login enabled verified ",
+                                  "HF login disabled verified ", "HF ownership verified ",
+                                  "HF reboot before checking enabled login", "HF reboot before checking disabled login")):
+                observed.append(line[3:])
+        if observed != stages:
+            raise RuntimeError("Missing startup recovery evidence or invalid stage order")
     marker = "HF DIAGNOSTIC PASS" if diagnostic else "HF PASS"
-    if "HF FAIL" in messages or lines[-1:] != [f"{marker} {scenario} {version} {build}"]:
+    passed = [line for line in lines if line.startswith(("HF PASS ", "HF DIAGNOSTIC PASS "))]
+    if "HF FAIL" in messages or passed != [f"{marker} {scenario} {version} {build}"] or lines[-1:] != passed:
         raise RuntimeError("Missing complete guest result")
 
 

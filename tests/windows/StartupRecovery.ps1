@@ -1,17 +1,43 @@
-# Executed from the diagnostic ISO after the real deployment wizard has exited.
+# Executed after the real deployment wizard has exited.
+param(
+    [switch]$HelpersOnly,
+    [ValidateSet('Fault','LoginEnabled','LoginDisabled')][string]$Stage = 'Fault'
+)
 $ErrorActionPreference = 'Stop'
-if ($env:COMPUTERNAME -cne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable' -or
-    !(Test-Path "$PSScriptRoot\Source.txt") -or $build -ne 26100 -or $version -notmatch '-rc\.\d+$' -or
-    $runtime -cne '6.0.2.47' -or $scenario -notin 'managed','takeover') {
-    throw 'Requires disposable Win11 diagnostic RC guest'
+
+function Get-LoginStartupValue {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+    if (!$key) { return $null }
+    try {
+        if ($key.GetValueNames() -notcontains 'HyperFluent') { return $null }
+        if ($key.GetValueKind('HyperFluent') -ne [Microsoft.Win32.RegistryValueKind]::String) {
+            throw 'HyperFluent Run value is not REG_SZ'
+        }
+        return $key.GetValue('HyperFluent', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally {
+        $key.Dispose()
+    }
 }
 
-# DiagnosticHistoryV1 stores 12-byte records (UTC ticks, persisted step, result, code).
-function Startup-Events {
-    $data = (Get-ItemProperty -LiteralPath $prefs).DiagnosticHistoryV1
+function Get-LoginStartupEvents([long]$FromTicks) {
+    $data = (Get-ItemProperty -LiteralPath 'HKCU:\Software\HyperFluent').DiagnosticHistoryV1
+    if ($null -eq $data) { return @() }
+    $events = @()
     for ($i = 0; $i -lt $data.Length; $i += 12) {
-        if ([BitConverter]::ToInt64($data, $i) -ge $since) {
-            "$($data[$i+8])/$($data[$i+9])"
+        if ([BitConverter]::ToInt64($data, $i) -ge $FromTicks) {
+            $events += "$($data[$i+8])/$($data[$i+9])"
+        }
+    }
+    return $events
+}
+
+function Find-LoginStartupToggle($Parent) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, '登录后启动互联')
+    foreach ($item in @($Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition))) {
+        $pattern = $null
+        if ($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+            return $item
         }
     }
 }
@@ -27,6 +53,324 @@ function Dismiss-XiaomiFirewall {
         if (($labels -match '小米|Xiaomi|MiSmartShare') -and ($labels -match 'firewall|public and private networks')) {
             Invoke-Control $window Cancel -ByName
             Write-Stage 'declined Windows Security firewall prompt for Xiaomi guest app'
+        }
+    }
+}
+
+function Invoke-LimitedLoginProcess {
+    param(
+        [Parameter(Mandatory)][string]$Executable,
+        [string]$Arguments = '',
+        [Parameter(Mandatory)][string]$Lab,
+        [int]$TimeoutSeconds = 30
+    )
+    $receipt = Join-Path $Lab ('login-startup-' + [guid]::NewGuid().ToString('N') + '.exit')
+    $escapedTarget = $Executable.Replace("'", "''")
+    $escapedReceipt = $receipt.Replace("'", "''")
+    $argumentClause = if ($Arguments) {
+        " -ArgumentList '$($Arguments.Replace("'", "''"))'"
+    } else {
+        ''
+    }
+    $command = "`$p = Start-Process -FilePath '$escapedTarget'$argumentClause -PassThru; " +
+        "if (`$p.WaitForExit($($TimeoutSeconds * 1000))) { [IO.File]::WriteAllText('$escapedReceipt', [string]`$p.ExitCode) } " +
+        "else { [IO.File]::WriteAllText('$escapedReceipt', 'timeout') }"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $taskName = 'HyperFluentLoginStartupActivation'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $encoded"
+    try {
+        Register-ScheduledTask -TaskName $taskName -User ([Environment]::UserName) -RunLevel Limited -Action $action -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+        Wait-For 'limited login activation' { Test-Path -LiteralPath $receipt } ($TimeoutSeconds + 15) | Out-Null
+        $exit = (Get-Content -LiteralPath $receipt -Raw).Trim()
+        Require ($exit -eq '0') "limited login activation exit=$exit"
+        Wait-For 'limited activation task finished' {
+            (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Ready'
+        } 10 | Out-Null
+    } finally {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-LoginStartupCase {
+    param(
+        [Parameter(Mandatory)][ValidateSet('Enabled','Disabled')][string]$Case,
+        [Parameter(Mandatory)][ValidateSet('Prepare','Verify')][string]$Stage,
+        [Parameter(Mandatory)][ValidateSet('managed','takeover')][string]$Scenario,
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string]$RuntimeRoot,
+        [Parameter(Mandatory)][string]$ExpectedVersion,
+        [string]$Lab = 'C:\HyperFluentLab',
+        [int]$WaitSeconds = 210,
+        [int]$ObserveSeconds = 15
+    )
+    $prefs = 'HKCU:\Software\HyperFluent'
+    $hostPath = Join-Path $RuntimeRoot 'MiSmartShare\MiSmartShareHost.exe'
+    $command = '"' + $Executable + '" --background'
+    $mode = if ($Scenario -eq 'managed') { '独立部署' } else { '接管互联' }
+    $statePath = Join-Path $Lab "login-startup-$Scenario-$Case.json"
+
+    if ($env:COMPUTERNAME -cne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable' -or
+        [Environment]::UserName -cne 'LabUser') {
+        throw 'Requires disposable HF-LAB LabUser guest'
+    }
+    if (!(Test-Path -LiteralPath $Executable -PathType Leaf) -or !(Test-Path -LiteralPath $hostPath -PathType Leaf)) {
+        throw 'Login startup executable or host missing'
+    }
+    $record = Get-ItemProperty -LiteralPath $prefs
+    if ($record.SetupMode -cne $mode -or $record.PSObject.Properties.Name -contains 'SetupDraft' -or
+        $record.KeepRunning -ne 0) {
+        throw 'Login startup fixture requires committed deployment with KeepRunning=0'
+    }
+    if ((Get-Item -LiteralPath $Executable).VersionInfo.ProductVersion.Split('+')[0] -cne $ExpectedVersion) {
+        throw 'Login startup executable version mismatch'
+    }
+
+    if ($Stage -eq 'Prepare') {
+        if (Test-Path -LiteralPath $statePath) { throw "Login startup checkpoint already exists: $statePath" }
+        Require (!(Get-Process HyperFluent.Desktop,MiSmartShareHost,XiaomiPCManager -ErrorAction SilentlyContinue)) `
+            'no competing desktop or host before login startup fixture'
+        $current = Get-LoginStartupValue
+        if ($Scenario -eq 'takeover') {
+            $transferJson = Get-StartupTransferValue
+            if ($transferJson) {
+                $transfer = $transferJson | ConvertFrom-Json
+                if ($Case -eq 'Enabled') {
+                    if ($transfer.AddedTarget -ine $Executable) {
+                        throw 'Takeover startup record does not match HyperFluent executable'
+                    }
+                    if ($current -ine $command) {
+                        throw 'Takeover startup record lacks expected HyperFluent Run entry'
+                    }
+                } elseif ($null -ne $transfer.AddedTarget) {
+                    throw 'Takeover startup record still targets HyperFluent before disabled case'
+                }
+            }
+        }
+        if ($Case -eq 'Enabled') {
+            if ($null -ne $current -and $current -ine $command) {
+                throw 'HyperFluent Run entry already points to a different command'
+            }
+            if ($current -ine $command) {
+                Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name HyperFluent -Value $command -Type String
+            }
+            Require ((Get-LoginStartupValue) -ieq $command) 'product HKCU Run entry prepared'
+        } else {
+            if ($null -ne $current) {
+                if ($current -ine $command) { throw 'HyperFluent Run entry points to a different command' }
+                Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name HyperFluent
+            }
+            Require ($null -eq (Get-LoginStartupValue)) 'product HKCU Run entry absent for negative case'
+        }
+        $bootTicks = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
+        $state = [ordered]@{
+            Case = $Case
+            Scenario = $Scenario
+            Executable = $Executable
+            RuntimeRoot = $RuntimeRoot
+            ExpectedVersion = $ExpectedVersion
+            Command = $command
+            PrepareUtcTicks = [DateTime]::UtcNow.Ticks
+            BootTicks = $bootTicks
+        }
+        [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 4))
+        Write-Stage "login startup prepared case=$Case scenario=$Scenario enabled=$($Case -eq 'Enabled')"
+        return
+    }
+
+    if (!(Test-Path -LiteralPath $statePath -PathType Leaf)) {
+        throw "Missing login startup checkpoint: $statePath"
+    }
+    $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    if ($saved.Case -cne $Case -or $saved.Scenario -cne $Scenario -or
+        $saved.Executable -ine $Executable -or $saved.RuntimeRoot -ine $RuntimeRoot -or
+        $saved.ExpectedVersion -cne $ExpectedVersion -or $saved.Command -cne $command) {
+        throw 'Login startup checkpoint does not match requested case'
+    }
+    $bootTicks = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
+    Require ($bootTicks -gt [long]$saved.BootTicks) 'guest rebooted after login startup preparation'
+    $since = [long]$saved.PrepareUtcTicks
+    $session = (Get-Process -Id $PID).SessionId
+
+    if ($Case -eq 'Disabled') {
+        Require ($null -eq (Get-LoginStartupValue)) 'login startup entry remains absent'
+        if ($Scenario -eq 'takeover') {
+            $transferJson = Get-StartupTransferValue
+            if ($transferJson) {
+                $transfer = $transferJson | ConvertFrom-Json
+                Require ($null -eq $transfer.AddedTarget) 'takeover startup record has no HyperFluent target during disabled login'
+            }
+        }
+        Wait-For 'interactive Explorer at login' {
+            @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session).Count -gt 0
+        } 60 | Out-Null
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        while ($watch.Elapsed.TotalSeconds -lt $ObserveSeconds) {
+            $unexpected = @(Get-CimInstance Win32_Process -Filter "Name='HyperFluent.Desktop.exe' OR Name='XiaomiPCManager.exe' OR Name='MiSmartShareHost.exe'")
+            if ($unexpected.Count) {
+                $names = ($unexpected | ForEach-Object { "$($_.Name):$($_.ProcessId)" }) -join ','
+                throw "Unexpected login process $names"
+            }
+            Start-Sleep -Milliseconds 350
+        }
+        $trace = @(Get-LoginStartupEvents $since)
+        Require (!($trace -contains '24/1' -or $trace -contains '20/1' -or $trace -contains '20/2')) `
+            'no background or host launch during disabled login'
+        Require (!(Get-Process HyperFluent.Desktop,XiaomiPCManager,MiSmartShareHost -ErrorAction SilentlyContinue)) `
+            'no login startup process after disabled observation'
+        Remove-Item -LiteralPath $statePath -Force
+        Write-Stage "ok real login startup Disabled $Scenario observed=$ObserveSeconds s"
+        Write-Stage "login disabled verified $Scenario"
+        return
+    }
+
+    Require ((Get-LoginStartupValue) -ieq $command) 'login startup entry retained through reboot'
+    $desktopInfo = Wait-For 'Windows login startup' {
+        $clients = @(Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'")
+        if ($clients.Count) { throw "Unexpected original client at login pid=$($clients[0].ProcessId)" }
+        $items = @(Get-CimInstance Win32_Process -Filter "Name='HyperFluent.Desktop.exe'")
+        if ($items.Count -gt 1) { throw "Duplicate login startup processes: $($items.ProcessId -join ',')" }
+        if ($items.Count -eq 0) { return $null }
+        $item = $items[0]
+        if ($item.ExecutablePath -ine $Executable) { throw "Unexpected login startup path: $($item.ExecutablePath)" }
+        if ($item.CommandLine -notmatch '(?:^|\s)--background(?:\s|$)') {
+            throw "Unexpected login startup command: $($item.CommandLine)"
+        }
+        if ($item.SessionId -ne $session) { throw "Login startup session $($item.SessionId) != $session" }
+        if ($item.ParentProcessId -eq $PID) { throw 'Login startup desktop was started by the lab task' }
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.ParentProcessId)"
+        if (!$parent -or $parent.Name -ine 'explorer.exe') {
+            throw "Login startup parent is $($parent.Name), expected explorer.exe"
+        }
+        $item
+    } ([Math]::Min($WaitSeconds, 90))
+    $desktop = Get-Process -Id $desktopInfo.ProcessId
+    Require ($desktop.Path -ieq $Executable -and $desktop.StartTime.ToUniversalTime().Ticks -gt $since) `
+        "new login desktop pid=$($desktop.Id)"
+    Write-Stage "login startup desktop pid=$($desktop.Id) parent=explorer session=$($desktop.SessionId)"
+
+    Wait-For 'owned host ready at login' {
+        if ($desktop.HasExited) { throw "Login desktop exited $($desktop.ExitCode)" }
+        if ($Scenario -eq 'managed') { Dismiss-XiaomiFirewall }
+        else {
+            $client = @(Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'")
+            if ($client.Count) { throw "Original client started during takeover login pid=$($client[0].ProcessId)" }
+        }
+        $events = @(Get-LoginStartupEvents $since)
+        [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1' -and
+            $events -contains '20/2'
+    } $WaitSeconds | Out-Null
+    $trace = @(Get-LoginStartupEvents $since)
+    Require ($trace -contains '24/1' -and $trace -contains '20/2' -and @($trace -eq '24/1').Count -eq 1) `
+        'real login background launch and host start recorded'
+    Require (!$desktop.HasExited) 'login desktop remains running'
+    $desktop.Refresh()
+    Require ($desktop.MainWindowHandle -eq [IntPtr]::Zero -and $trace -notcontains '25/1' -and
+        $trace -notcontains '27/1' -and $trace -notcontains '28/2') 'real login desktop remains hidden in background'
+    $hosts = @(Get-CimInstance Win32_Process -Filter "Name='MiSmartShareHost.exe'" | Where-Object {
+        $_.ExecutablePath -ieq $hostPath -and $_.SessionId -eq $session -and
+        $_.CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)"
+    })
+    Require ($hosts.Count -eq 1) "single login host owned by pid=$($desktop.Id)"
+    $hostPid = [int]$hosts[0].ProcessId
+    Write-Stage "login startup host pid=$hostPid owner=$($desktop.Id)"
+
+    Invoke-LimitedLoginProcess -Executable $Executable -Arguments '--background' -Lab $Lab
+    Wait-For 'duplicate background exited' {
+        @(Get-CimInstance Win32_Process -Filter "Name='HyperFluent.Desktop.exe'").Count -eq 1
+    } 15 | Out-Null
+    $trace = @(Get-LoginStartupEvents $since)
+    Require (@($trace -eq '24/1').Count -eq 1 -and $trace -notcontains '27/1' -and $trace -notcontains '28/2' -and
+        !$desktop.HasExited) 'duplicate background keeps hidden primary instance'
+    $sameHost = @(Get-CimInstance Win32_Process -Filter "ProcessId=$hostPid")
+    Require ($sameHost.Count -eq 1 -and $sameHost[0].ExecutablePath -ieq $hostPath) 'duplicate background keeps same host'
+
+    Invoke-LimitedLoginProcess -Executable $Executable -Lab $Lab
+    Wait-For 'foreground activation redirect' {
+        $events = @(Get-LoginStartupEvents $since)
+        $events -contains '27/1' -and $events -contains '28/2'
+    } 60 | Out-Null
+    $trace = @(Get-LoginStartupEvents $since)
+    Require (@($trace -eq '24/1').Count -eq 1 -and @($trace -eq '27/1').Count -eq 1 -and
+        @($trace -eq '28/2').Count -eq 1) 'foreground activation reused background instance'
+    $instances = @(Get-CimInstance Win32_Process -Filter "Name='HyperFluent.Desktop.exe'")
+    Require ($instances.Count -eq 1 -and $instances[0].ProcessId -eq $desktop.Id -and !$desktop.HasExited) `
+        'single desktop instance after duplicate activation'
+    $sameHost = @(Get-CimInstance Win32_Process -Filter "ProcessId=$hostPid")
+    Require ($sameHost.Count -eq 1 -and $sameHost[0].ExecutablePath -ieq $hostPath) `
+        'same owned host after duplicate activation'
+    $view = Deployment-View (App-Window $desktop)
+    Open-DeploymentSettings $view $mode $Scenario
+    $startupSettings = Wait-For 'startup settings section' { Find-Control $view StartupSettings } 30
+    $expand = $startupSettings.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $expand.Expand()
+    }
+    $toggle = Wait-For 'login startup switch' { Find-LoginStartupToggle $view } 30
+    $togglePattern = $toggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    Require ($togglePattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) `
+        'login UI shows enabled startup switch'
+    if ($Scenario -eq 'takeover' -and (Get-StartupTransferValue)) {
+        Wait-For 'takeover startup restore action' { Find-Control $view '恢复启动项' -ByName } 30 | Out-Null
+    }
+    Write-Stage "login startup foreground trace=$($trace -join ',')"
+
+    Require ((Get-LoginStartupValue) -ieq $command) 'login startup entry present before UI cleanup'
+    $togglePattern.Toggle()
+    Wait-For 'login startup UI disabled' {
+        $togglePattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off
+    } 30 | Out-Null
+    Wait-For 'login startup entry removed by product UI' { $null -eq (Get-LoginStartupValue) } 30 | Out-Null
+    if ($Scenario -eq 'takeover') {
+        $transferJson = Get-StartupTransferValue
+        if ($transferJson) {
+            $transfer = $transferJson | ConvertFrom-Json
+            Require ($null -eq $transfer.AddedTarget) 'takeover startup record cleared HyperFluent target'
+        }
+    }
+
+    $closed = $desktop.CloseMainWindow()
+    $exited = $closed -and $desktop.WaitForExit(20000)
+    Require ($exited -and $desktop.ExitCode -eq 0) 'login desktop clean exit'
+    Wait-For 'login host released' { !(Get-Process -Id $hostPid -ErrorAction SilentlyContinue) } 20 | Out-Null
+    Require (!(Get-Process HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'no desktop left after login cleanup'
+    Require ($null -eq (Get-LoginStartupValue)) 'login startup entry cleaned'
+    Remove-Item -LiteralPath $statePath -Force
+    Write-Stage "ok real login startup Enabled $Scenario"
+    Write-Stage "login enabled verified $Scenario"
+}
+
+if ($HelpersOnly) { return }
+
+$diagnostic = Test-Path "$PSScriptRoot\Source.txt"
+$versionPattern = if ($diagnostic) { '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$' } else { '^[0-9]+\.[0-9]+\.[0-9]+$' }
+if ($env:COMPUTERNAME -cne 'HF-LAB' -or (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable' -or
+    $build -ne 26100 -or $version -notmatch $versionPattern -or
+    $runtime -cne '6.0.2.47' -or $scenario -notin 'managed','takeover') {
+    throw 'Requires disposable Win11 startup recovery guest'
+}
+
+$runtimeRoot = if ($scenario -eq 'managed') { $managed } else { $official }
+if ($Stage -eq 'LoginEnabled') {
+    Invoke-LoginStartupCase -Case Enabled -Stage Verify -Scenario $scenario -Executable $exe `
+        -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab
+    Invoke-LoginStartupCase -Case Disabled -Stage Prepare -Scenario $scenario -Executable $exe `
+        -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab
+    return
+}
+if ($Stage -eq 'LoginDisabled') {
+    Invoke-LoginStartupCase -Case Disabled -Stage Verify -Scenario $scenario -Executable $exe `
+        -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab
+    return
+}
+
+# DiagnosticHistoryV1 stores 12-byte records (UTC ticks, persisted step, result, code).
+function Startup-Events {
+    $data = (Get-ItemProperty -LiteralPath $prefs).DiagnosticHistoryV1
+    for ($i = 0; $i -lt $data.Length; $i += 12) {
+        if ([BitConverter]::ToInt64($data, $i) -ge $since) {
+            "$($data[$i+8])/$($data[$i+9])"
         }
     }
 }
@@ -94,6 +438,9 @@ if ($scenario -eq 'takeover') {
     Require ($trace -contains '27/1' -and $trace -contains '28/2' -and !$replacement.HasExited) 'main window shown on request with same host'
     Close-DeploymentDesktop $desktop
     Write-Stage 'startup recovery verified takeover'
+    Assert-StartupOwnership 'after-startup-recovery'
+    Invoke-LoginStartupCase -Case Enabled -Stage Prepare -Scenario $scenario -Executable $exe `
+        -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab
     return
 }
 function Test-CastSupplement {
@@ -240,3 +587,6 @@ try {
 Close-DeploymentDesktop $desktop
 Require ((Core @('lan','restore')).state -eq 'restored') 'restored original service configuration'
 Write-Stage 'startup recovery verified managed'
+Assert-StartupOwnership 'after-startup-recovery'
+Invoke-LoginStartupCase -Case Enabled -Stage Prepare -Scenario $scenario -Executable $exe `
+    -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab

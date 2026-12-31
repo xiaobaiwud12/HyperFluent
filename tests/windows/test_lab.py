@@ -203,10 +203,65 @@ class LabRoles(unittest.TestCase):
             launch.return_value = result
             with self.assertRaisesRegex(RuntimeError, "Missing startup recovery evidence"):
                 lab.run_checks(settings, target, startup_recovery=True)
-            launch.return_value = "HF startup recovery verified managed\n" + result
+            launch.return_value = self.recovery_trace("managed") + result
             lab.run_checks(settings, target, startup_recovery=True)
             self.assertIn("StartupRecovery.ps1", disc.call_args.args[2])
             receipt.assert_not_called()
+
+    @staticmethod
+    def recovery_trace(scenario):
+        def owner(stage):
+            return f"HF ownership stage {stage} hf=0 hfTasks=0 oem=0 oemTasks=0\n"
+
+        trace = owner("baseline")
+        if scenario == "takeover":
+            trace += owner("official-installed")
+        trace += owner("installed")
+        if scenario == "managed":
+            trace += owner("deployed")
+        trace += owner("configured") + f"HF startup recovery verified {scenario}\n" + owner("after-startup-recovery")
+        for case in ("enabled", "disabled"):
+            trace += f"HF reboot before checking {case} login startup\nHF login {case} verified {scenario}\n"
+            trace += owner("after-login-" + case)
+        trace += owner("before-uninstall")
+        if scenario == "managed":
+            trace += owner("uninstall-missing-source")
+        return trace + owner("after-uninstall") + f"HF ownership verified {scenario}\n"
+
+    def test_candidate_recovery_receipt_requires_ordered_complete_evidence(self):
+        for scenario in ("managed", "takeover"):
+            settings = guest("11", scenario)
+            self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+            settings.base = settings.packages = self.base
+            settings.version, settings.name, settings.previous = "0.6.7", scenario, None
+            settings.tier, settings.installer, settings.redist = "primary", "original.exe", None
+            settings.img, settings.discard = "qemu-img", False
+            target = self.base / scenario
+            target.mkdir()
+            for extension in ("msi", "zip"):
+                (self.base / f"HyperFluent-0.6.7-win-x64.{extension}").write_bytes(b"mock")
+            receipt = target / "acceptance-receipt.json"
+            with (patch.object(lab, "disc") as disc, patch.object(lab, "launch") as launch,
+                  patch.object(lab.subprocess, "run"),
+                  patch.dict(lab.os.environ, HF_LAB_PHASE="published", HF_SOURCE_COMMIT="a" * 40)):
+                with self.assertRaises(ValueError):
+                    lab.run_checks(settings, target, True)
+                lab.os.environ["HF_LAB_PHASE"] = "candidate"
+                trace = self.recovery_trace(scenario).splitlines(keepends=True)
+                result = f"HF PASS {scenario} 0.6.7 26100\n"
+                for broken in (trace[::-1], trace * 2, *(trace[:i] + trace[i+1:] for i in range(len(trace)))):
+                    launch.return_value = "".join(broken) + result
+                    with self.assertRaises(RuntimeError):
+                        lab.run_checks(settings, target, True)
+                    self.assertFalse(receipt.exists())
+                launch.return_value = "".join(trace) + result
+                if scenario == "managed":
+                    launch.return_value = launch.return_value.replace("HF ownership stage after-uninstall ",
+                        "HF pending removal, reboot requested\nHF ownership stage after-uninstall-restart ")
+                lab.run_checks(settings, target, True)
+                self.assertNotIn("Source.txt", disc.call_args.args[2])
+                self.assertIn("Inventory.ps1", disc.call_args.args[2])
+                self.assertIs(json.loads(receipt.read_text(encoding="utf-8"))["startupRecovery"], True)
 
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
