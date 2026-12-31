@@ -12,6 +12,32 @@ function Write-Stage($Message) { $script:messages += $Message }
 function Get-StartupTransferValue { return $null }
 function Get-LifecycleInventory { $script:inventory }
 
+& {
+    $script:attempts = 0
+    function Get-ScheduledTask {
+        $script:attempts++
+        if ($script:attempts -eq 1) {
+            [pscustomobject]@{ TaskName = 'HyperFluentTransient'; Actions = @() }
+            throw [IO.FileNotFoundException]::new()
+        }
+        [pscustomobject]@{ TaskName = 'HyperFluentLab'; Actions = @() }
+    }
+    function Get-Item { return $null }
+    $rows = @(Get-InventoryTasks 'C:\HF' 'C:\OEM')
+    Require ($script:attempts -eq 2 -and $rows.Count -eq 1 -and $rows[0].Name -eq 'HyperFluentLab') 'Partial task list retained'
+    $script:attempts = 0
+    function Get-ScheduledTask {
+        $script:attempts++
+        throw [IO.FileNotFoundException]::new()
+    }
+    try { Get-InventoryTasks 'C:\HF' 'C:\OEM'; throw 'Incomplete task inventory accepted' }
+    catch [IO.FileNotFoundException] {}
+    Require ($script:attempts -eq 2) 'Unexpected number of attempts'
+    function Get-ScheduledTask { throw [UnauthorizedAccessException]::new() }
+    try { Get-InventoryTasks 'C:\HF' 'C:\OEM'; throw 'Unexpected success' }
+    catch [UnauthorizedAccessException] {}
+}
+
 $lab = Join-Path ([IO.Path]::GetTempPath()) ("hf-ledger-" + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($lab)
 try {

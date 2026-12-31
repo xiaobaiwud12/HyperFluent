@@ -377,7 +377,15 @@ function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot
 
 function Get-InventoryTasks([string]$HfRoot, [string]$OfficialRoot) {
     $rows = @()
-    foreach ($task in @(Get-ScheduledTask -ErrorAction Stop)) {
+    try {
+        $tasks = @(Get-ScheduledTask -ErrorAction Stop)
+    } catch {
+        # A task may disappear between enumeration and opening it at logon.
+        if ($_.FullyQualifiedErrorId -notmatch '0x80070002' -and $_.Exception.HResult -ne -2147024894) { throw }
+        Write-Stage "task enumeration interrupted $($_.FullyQualifiedErrorId), restarting inventory"
+        $tasks = @(Get-ScheduledTask -ErrorAction Stop)
+    }
+    foreach ($task in $tasks) {
         $actions = @($task.Actions)
         $actionPaths = @($actions | ForEach-Object { [string]$_.Execute } | Where-Object { $_ })
         $named = $task.TaskName -match 'Xiaomi|MiSmart|MiService|MiDevice|MiPlayCast|Timi|HyperFluent'
