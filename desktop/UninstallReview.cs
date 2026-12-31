@@ -43,10 +43,12 @@ public sealed partial class MainWindow
         await app.WaitForExitAsync(timeout.Token);
     }
 
-    private async Task RemoveIntegration()
+    private async Task RemoveIntegration(StartupRestore? restore)
     {
-        if (HasStartupTransfer) await ApplyStartupRestore(await PreviewStartupRestore());
-        if (ShellIntegration.StartupTarget() is { } target &&
+        if (HasStartupTransfer != (restore != null))
+            throw new InvalidOperationException("启动项记录已变化，请重新检查。");
+        if (restore != null) await ApplyStartupRestore(restore);
+        else if (ShellIntegration.StartupTarget() is { } target &&
             string.Equals(target, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
             ShellIntegration.SetStartup(target, false);
         if (FindExtension() is { } extension && OwnsExtension(extension))
@@ -115,8 +117,13 @@ public sealed partial class MainWindow
             if (silent && !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 return 1603;
             var managed = ManagerRuntime.Versions.Where(version => Directory.Exists(ManagerRuntime.ManagedPath(version))).ToArray();
-            bool official = HasStartupTransfer || ConfiguredMode is TakeoverMode or CoexistMode;
-            if (HasStartupTransfer) manager.SelectVersion(Path.GetFileName(ReadStartupTransfer().Source));
+            StartupRestore? restore = null;
+            if (HasStartupTransfer)
+            {
+                manager.SelectVersion(Path.GetFileName(ReadStartupTransfer().Source));
+                restore = await PreviewStartupRestore();
+            }
+            bool official = restore is { Detach: false } || ConfiguredMode is TakeoverMode or CoexistMode;
             if (!official && managed.Length > 1)
                 throw new InvalidOperationException("检测到多个托管运行时，请在组件页核对后再卸载。");
             bool removeRuntime = !official && managed.Length == 1;
@@ -125,8 +132,9 @@ public sealed partial class MainWindow
             status.Text = "请确认卸载范围。";
             string scope = removeRuntime
                 ? $"将退出托管的小米账号，可能影响本机同账号应用。清理本次部署的授权、缓存、日志和设置，移除小米 {ManagerRuntime.Version} 托管服务、驱动、直连规则和运行时。可能需要重启。"
-                : HasStartupTransfer ? "将恢复接管前的开机启动设置，保留原版管家及其服务和驱动。"
                 : "保留原版管家及其服务和驱动。";
+            if (restore != null) scope += "\n" + restore.Changes;
+            if (!removeRuntime && managed.Length != 0) scope += "\n当前使用原版，保留另存的托管运行时。";
             if (!removeRuntime) scope += "保留原版账号及其数据。";
             if (removeRuntime && !silent) scope += RuntimeBackupNotice(ManagerRuntime.Managed);
             if (!silent && !await Confirm("卸载 HyperFluent？", scope +
@@ -182,7 +190,7 @@ public sealed partial class MainWindow
                 manager.ReportStep = null;
             }
             Step("恢复开机启动设置，移除互传右键扩展和「发送到」快捷方式");
-            await RemoveIntegration();
+            await RemoveIntegration(restore);
             Step("核对并删除由 HyperFluent 下载的安装包");
             foreach (string version in ManagerRuntime.Versions)
             {

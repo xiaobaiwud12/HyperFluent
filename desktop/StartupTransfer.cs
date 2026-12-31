@@ -10,10 +10,18 @@ public sealed partial class MainWindow
     private const string TransferKey = "StartupTransfer";
     private static bool HasStartupTransfer => Registry.GetValue(Preferences, TransferKey, null) != null;
 
-    private static StartupTransfer ReadStartupTransfer() =>
-        Registry.GetValue(Preferences, TransferKey, null) is string json &&
-        JsonSerializer.Deserialize<StartupTransfer>(json) is { Source.Length: > 0 } transfer
-            ? transfer : throw new InvalidDataException("无法读取启动项接管记录，未修改启动项。");
+    private static StartupTransfer ReadStartupTransfer()
+    {
+        const string invalid = "无法读取启动项接管记录，未修改启动项。";
+        if (Registry.GetValue(Preferences, TransferKey, null) is not string json)
+            throw new InvalidDataException(invalid);
+        StartupTransfer? transfer;
+        try { transfer = JsonSerializer.Deserialize<StartupTransfer>(json); }
+        catch (JsonException) { throw new InvalidDataException(invalid); }
+        if (transfer is not { Source.Length: > 0 } || !Path.IsPathFullyQualified(transfer.Source))
+            throw new InvalidDataException(invalid);
+        return transfer with { Source = Path.TrimEndingDirectorySeparator(transfer.Source) };
+    }
 
     private static void SaveStartupTransfer(StartupTransfer transfer) =>
         Registry.SetValue(Preferences, TransferKey, JsonSerializer.Serialize(transfer));
@@ -46,7 +54,7 @@ public sealed partial class MainWindow
             }
         });
         return Row(restore ? "已记录原版启动项" : "沿用原版开机自启动",
-            restore ? "可核对并恢复接管前的启动设置。更换运行方式或卸载前建议先恢复。"
+            restore ? "可核对来源并恢复接管前的启动设置；来源已移除时只解除已核实的接管记录。更换运行方式或卸载前建议先处理。"
                 : "仅在原版已开启时改由 HyperFluent 随登录启动。确认前不会修改。", button, out _, "connection");
     }
 
@@ -77,23 +85,46 @@ public sealed partial class MainWindow
         Show("已改由 HyperFluent 登录后启动互联。", InfoBarSeverity.Success);
     }
 
-    private sealed record StartupRestore(StartupTransfer Transfer, bool Original, string? Remove, string Changes);
+    private sealed record StartupRestore(StartupTransfer Transfer, bool Detach, bool Original, string? Remove, string Changes);
+
+    private static StartupTransferSourceState InspectTransferSource(StartupTransfer transfer)
+    {
+        string version = Path.GetFileName(transfer.Source);
+        if (!ManagerRuntime.Versions.Contains(version)) return StartupTransferSourceState.Protected;
+        string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "MI", "XiaomiPCManager", version);
+        return StartupTransferPolicy.InspectSource(transfer.Source, expected);
+    }
 
     private async Task<StartupRestore> PreviewStartupRestore()
     {
         var transfer = ReadStartupTransfer();
-        if (!manager.Ready && ManagerRuntime.HasOfficialClient) await manager.ConnectAsync();
-        if (!manager.OfficialRuntime || manager.DirectoryPath != transfer.Source)
-            throw new InvalidOperationException($"原版安装与记录不符，未修改启动项。接管来源：{transfer.Source}");
-        bool original = await ReadManagerStartup();
+        var source = InspectTransferSource(transfer);
+        if (source == StartupTransferSourceState.Protected)
+            throw new InvalidOperationException($"无法核实接管来源或来源已被替换，未修改启动项和接管记录。接管来源：{transfer.Source}");
+        bool detach = source == StartupTransferSourceState.Removed;
+        bool original = false;
         string? remove = null;
-        string changes = original ? "原版自启动已开启，保持不变。" : "重新开启小米电脑管家的开机自启动。";
+        string changes;
+        if (detach)
+        {
+            changes = $"原版来源已移除：{transfer.Source}\n仅解除接管记录，不改动其他安装。";
+        }
+        else
+        {
+            await manager.ConnectAsync();
+            if (!manager.OfficialRuntime || !string.Equals(manager.DirectoryPath, transfer.Source, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("原版安装与记录不符，未修改启动项。");
+            original = await ReadManagerStartup();
+            changes = $"原版来源：{transfer.Source}\n" +
+                (original ? "原版自启动已开启，保持不变。" : "重新开启小米电脑管家的开机自启动。");
+        }
         if (transfer.AddedTarget != null)
         {
             try
             {
                 var target = ShellIntegration.StartupTarget();
-                if (string.Equals(target, transfer.AddedTarget, StringComparison.OrdinalIgnoreCase))
+                if (target != null && StartupTransferPolicy.CanRemoveAddedTarget(transfer.AddedTarget, target))
                 {
                     remove = target;
                     changes += $"\n移除接管时新增的登录启动项：{target}";
@@ -103,14 +134,14 @@ public sealed partial class MainWindow
             catch (InvalidOperationException error) { changes += $"\n{error.Message}"; }
         }
         else changes += "\n保留现有的 HyperFluent 登录设置。";
-        return new(transfer, original, remove, changes);
+        return new(transfer, detach, original, remove, changes);
     }
 
     private async Task ApplyStartupRestore(StartupRestore plan)
     {
         if (await PreviewStartupRestore() != plan || ReadStartupTransfer() != plan.Transfer)
-            throw new InvalidOperationException("启动设置已变化，未恢复。请重新核对。");
-        if (!plan.Original)
+            throw new InvalidOperationException("启动项接管状态已变化，未修改。请重新核对。");
+        if (!plan.Detach && !plan.Original)
         {
             await manager.SetManagerStartupAsync(true);
             if (!await ReadManagerStartup()) throw new InvalidOperationException("原版开机自启动未恢复，已保留接管记录。");
@@ -125,8 +156,52 @@ public sealed partial class MainWindow
     private async Task RestoreStartup()
     {
         var plan = await PreviewStartupRestore();
-        if (!await Confirm("恢复开机自启动", plan.Changes + "\n\n确认后清除接管记录。", "恢复")) return;
+        if (!await Confirm(plan.Detach ? "解除启动项接管记录" : "恢复开机自启动",
+            plan.Changes + "\n\n确认后清除接管记录。", plan.Detach ? "解除" : "恢复")) return;
         await ApplyStartupRestore(plan);
-        Show("已恢复原版开机自启动。", InfoBarSeverity.Success);
+        Show(plan.Detach ? "已解除失效的启动项接管记录，未确认归属的启动项保持不变。" : "已恢复原版开机自启动。",
+            InfoBarSeverity.Success);
     }
 }
+
+#region StartupTransferPolicy
+internal enum StartupTransferSourceState
+{
+    Present,
+    Removed,
+    Protected
+}
+
+internal static class StartupTransferPolicy
+{
+    internal static StartupTransferSourceState InspectSource(string source, string expectedRoot)
+    {
+        if (!System.IO.Path.IsPathRooted(source) ||
+            !string.Equals(source.TrimEnd('\\'), expectedRoot, System.StringComparison.OrdinalIgnoreCase))
+            return StartupTransferSourceState.Protected;
+        try
+        {
+            var path = System.IO.Path.GetPathRoot(expectedRoot);
+            if (string.IsNullOrEmpty(path)) return StartupTransferSourceState.Protected;
+            foreach (var part in expectedRoot.Substring(path.Length).Split('\\'))
+            {
+                path = System.IO.Path.Combine(path, part);
+                var attrs = System.IO.File.GetAttributes(path);
+                if ((attrs & (System.IO.FileAttributes.Directory | System.IO.FileAttributes.ReparsePoint)) != System.IO.FileAttributes.Directory)
+                    return StartupTransferSourceState.Protected;
+            }
+            var client = System.IO.File.GetAttributes(System.IO.Path.Combine(path, "XiaomiPCManager.exe"));
+            return (client & (System.IO.FileAttributes.Directory | System.IO.FileAttributes.ReparsePoint)) == 0
+                ? StartupTransferSourceState.Present : StartupTransferSourceState.Protected;
+        }
+        catch (System.IO.FileNotFoundException) { return StartupTransferSourceState.Removed; }
+        catch (System.IO.DirectoryNotFoundException) { return StartupTransferSourceState.Removed; }
+    }
+
+    internal static bool CanRemoveAddedTarget(string addedTarget, string currentTarget)
+    {
+        return !string.IsNullOrEmpty(addedTarget) &&
+            string.Equals(addedTarget, currentTarget, System.StringComparison.OrdinalIgnoreCase);
+    }
+}
+#endregion
