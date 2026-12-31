@@ -49,11 +49,7 @@ function Test-ProtectedRepair {
     [IO.File]::Move($dll, "$lab\saved-manager.dll")
     [IO.File]::Move($other, $saved)
     try {
-        $failure = "$lab\repair-error.txt"
-        $repair = Start-Process $core -ArgumentList "--runtime $runtime repair-manager $original missing" `
-            -WindowStyle Hidden -PassThru -RedirectStandardError $failure
-        Require ($repair.WaitForExit(900000) -and $repair.ExitCode -eq 1 -and
-            [IO.File]::ReadAllText($failure).Contains('xpmcli.exe')) 'repair rejected missing second component'
+        Core @('repair-manager',$original,'missing') -ExpectedError 'xpmcli.exe'
         Require (!(Test-Path $dll) -and !(Get-ChildItem -LiteralPath $managed -Force -Filter '.repair-*')) 'failed repair left target absent and staging clean'
         Assert-Preserved $managed
         Assert-ReentryOwnership $deployed

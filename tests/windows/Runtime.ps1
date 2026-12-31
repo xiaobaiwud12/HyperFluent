@@ -308,7 +308,7 @@ function Complete-StartupOwnership([string]$FinalStage) {
     Write-Stage "ownership verified $scenario"
 }
 
-function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetupRestart) {
+function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetupRestart, [string]$ExpectedError) {
     Write-Stage "core $($Arguments[0])"
     $argsText = (@('--runtime',$runtime)+($Arguments | ForEach-Object { '"' + $_ + '"' })) -join ' '
     $start = [Diagnostics.ProcessStartInfo]::new($core, $argsText)
@@ -320,6 +320,12 @@ function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetup
     $output = $job.StandardOutput.ReadToEndAsync()
     $failure = $job.StandardError.ReadToEndAsync()
     if (!$job.WaitForExit(900000)) { throw "Core timed out $($Arguments[0])" }
+    if ($ExpectedError) {
+        Write-Stage "core $($Arguments[0]) exit=$($job.ExitCode) stderr=$($failure.Result.Trim())"
+        Require ($job.ExitCode -eq 1) "$($Arguments[0]) failed as expected"
+        Require ($failure.Result.Contains($ExpectedError)) "reported missing $ExpectedError"
+        return
+    }
     if ($MissingRuntime) {
         Require ($job.ExitCode -eq 1 -and $failure.Result.Contains('Microsoft Visual C++ v14')) 'missing VC runtime reported before deployment'
         return
