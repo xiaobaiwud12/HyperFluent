@@ -19,10 +19,12 @@ public sealed partial class MainWindow
     private ToastCard? fileNotice;
     private ToastCard? trustNotice;
     private ToastCard? conflictNotice;
+    private readonly FileServiceSessions fileSessions = new();
     private bool FileAccessPending => fileRequest is { Type: 1, Closed: false } || trustRequest is { Type: VerifyPin, Closed: false };
 
     private void ClearFileNotices()
     {
+        fileSessions.Clear();
         fileRequest = trustRequest = null;
         DismissToast(fileNotice);
         DismissToast(trustNotice);
@@ -41,6 +43,11 @@ public sealed partial class MainWindow
 
         switch (method)
         {
+            case "server.openClose":
+                if (EventFlag(data, "subscribed")) return;
+                var change = FileServiceSessions.Read(data);
+                Dispatch(() => fileSessions.Update(change));
+                break;
             case "distFile.showToast":
                 int id = Number("id");
                 string title = source.Find("title") ?? string.Empty;

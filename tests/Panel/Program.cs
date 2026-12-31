@@ -21,6 +21,7 @@ internal static class Program
         await HostStartupChecks();
         ListenerChecks();
         ResponseChecks();
+        FileSessionChecks();
         ComputerDetailsChecks();
         PlacementChecks();
         PadConnectionChecks();
@@ -86,6 +87,32 @@ internal static class Program
         Check("other source cannot end selection", !front.MatchesError(7, "TV", [front]));
         Check("anonymous remote failure", !front.MatchesError(7, null, [front]));
         Check("local initialization failure", front.MatchesError(2, null, [front]));
+    }
+
+    private static void FileSessionChecks()
+    {
+        var sessions = new FileServiceSessions();
+        int changes = 0;
+        sessions.Changed += () => changes++;
+        static (string, bool) Read(object data) => FileServiceSessions.Read(JsonSerializer.SerializeToElement(data));
+        var phone = Read(new { deviceId = "phone", open = true });
+        sessions.Update(phone);
+        sessions.Update(phone);
+        sessions.Update(Read(new { deviceId = "pad", open = true }));
+        Check("file service deduplicates opens per device", sessions.Count == 2 && changes == 2);
+        sessions.Update(Read(new { deviceId = "phone", open = false }));
+        sessions.Update(Read(new { deviceId = "other", open = false }));
+        Check("closing phone preserves tablet", sessions.Count == 1 && changes == 3);
+        sessions.Update(Read(new { deviceId = "pad" }));
+        Check("missing open follows server default", sessions.Count == 0);
+        var pending = new Queue<Action>();
+        var listener = new ListenerQueue(pending.Enqueue);
+        sessions.Update(phone);
+        listener.TryEnqueue(() => sessions.Update(phone));
+        listener.Close();
+        sessions.Clear();
+        pending.Dequeue()();
+        Check("retired listener cannot reopen file service", sessions.Count == 0 && changes == 6);
     }
 
     private static void ResponseChecks()

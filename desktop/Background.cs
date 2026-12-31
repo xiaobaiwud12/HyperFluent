@@ -43,6 +43,7 @@ public sealed partial class MainWindow
     {
         var tasks = await manager.InvokeSessionAsync("midrop.task.status.get", new { }, () => manager.Listening);
         if (FileAccessPending) throw new InvalidOperationException("请先处理跨设备文件访问请求，再试一次。");
+        if (fileSessions.Count != 0) throw new InvalidOperationException("请先在手机或平板上结束对这台电脑的文件访问。");
         if (noticeResponses != 0) throw new InvalidOperationException("请等待文件或热点请求应答完成后再试。");
         if (phoneCalls.Count != 0) throw new InvalidOperationException("请先结束通话，再试一次。");
         if (EarphoneBusy) throw new InvalidOperationException("请先完成耳机操作，再试一次。");
