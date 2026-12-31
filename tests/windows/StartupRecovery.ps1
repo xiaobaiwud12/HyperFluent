@@ -250,17 +250,29 @@ function Invoke-LoginStartupCase {
         "new login desktop pid=$($desktop.Id)"
     Write-Stage "login startup desktop pid=$($desktop.Id) parent=explorer session=$($desktop.SessionId)"
 
-    Wait-For 'owned host ready at login' {
-        if ($desktop.HasExited) { throw "Login desktop exited $($desktop.ExitCode)" }
-        if ($Scenario -eq 'managed') { Dismiss-XiaomiFirewall }
-        else {
-            $client = @(Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'")
-            if ($client.Count) { throw "Original client started during takeover login pid=$($client[0].ProcessId)" }
+    if ($Scenario -eq 'managed') {
+        $loginServices = @(Get-CimInstance Win32_Service | Where-Object Name -in $serviceNames)
+        foreach ($item in $loginServices) {
+            Write-Stage "login service $($item.Name) $($item.StartMode) $($item.State)"
         }
-        $events = @(Get-LoginStartupEvents $since)
-        [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1' -and
-            $events -contains '20/2'
-    } $WaitSeconds | Out-Null
+        Require (@($loginServices | Where-Object StartMode -eq 'Auto').Count -eq $serviceNames.Count) 'automatic services retained through reboot'
+    }
+    try {
+        Wait-For 'owned host ready at login' {
+            if ($desktop.HasExited) { throw "Login desktop exited $($desktop.ExitCode)" }
+            if ($Scenario -eq 'managed') { Dismiss-XiaomiFirewall }
+            else {
+                $client = @(Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'")
+                if ($client.Count) { throw "Original client started during takeover login pid=$($client[0].ProcessId)" }
+            }
+            $events = @(Get-LoginStartupEvents $since)
+            [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\xpm2_mi_smart_share_host_thrift_v1' -and
+                $events -contains '20/2'
+        } $WaitSeconds | Out-Null
+    } catch {
+        Write-Stage "login startup trace $((Get-LoginStartupEvents $since) -join ',')"
+        throw
+    }
     $trace = @(Get-LoginStartupEvents $since)
     Require ($trace -contains '24/1' -and $trace -contains '20/2' -and @($trace -eq '24/1').Count -eq 1) `
         'real login background launch and host start recorded'
@@ -591,5 +603,9 @@ Close-DeploymentDesktop $desktop
 Require ((Core @('lan','restore')).state -eq 'restored') 'restored original service configuration'
 Write-Stage 'startup recovery verified managed'
 Assert-StartupOwnership 'after-startup-recovery'
+# Login starts the desktop. Start the managed services through SCM at boot.
+Core (@('services','automatic') + $serviceNames)
+$automatic = @(Get-CimInstance Win32_Service | Where-Object { $_.Name -in $serviceNames -and $_.StartMode -eq 'Auto' })
+Require ($automatic.Count -eq $serviceNames.Count) 'managed services configured for automatic start before login'
 Invoke-LoginStartupCase -Case Enabled -Stage Prepare -Scenario $scenario -Executable $exe `
     -RuntimeRoot $runtimeRoot -ExpectedVersion $version -Lab $lab
