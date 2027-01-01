@@ -13,6 +13,47 @@ function Get-StartupTransferValue { return $null }
 function Get-LifecycleInventory { $script:inventory }
 
 & {
+    function Get-PnpDevice {
+        [pscustomobject]@{ InstanceId='private-1'; Service='BTHUSB'; HardwareID='USB\VID_0E8D&PID_7961&MI_00' }
+        [pscustomobject]@{ InstanceId='private-2'; Service='BTHUSB'; HardwareID='USB\VID_0CB8&PID_C558' }
+        [pscustomobject]@{ InstanceId='private-3'; Service='BTHUSB'; HardwareID='other' }
+        [pscustomobject]@{ InstanceId='private-4'; Service='Other'; HardwareID='other' }
+        [pscustomobject]@{ InstanceId='private-5'; Service='UnrelatedNic'; HardwareID='PCI\VEN_8086&DEV_100E' }
+        [pscustomobject]@{ InstanceId='private-6'; HardwareID='ACPI\IOTD0000' }
+    }
+    function Get-CimInstance {
+        [pscustomobject]@{ DeviceID='private-4'; InfName='oem7.inf'; DriverProviderName='MediaTek' }
+        [pscustomobject]@{ DeviceID='private-1'; InfName='bth.inf'; DriverProviderName='Microsoft' }
+    }
+    function Get-PnpDeviceProperty($InstanceId, $KeyName) {
+        if ($KeyName -contains 'DEVPKEY_Device_LowerFilters') {
+            if ($InstanceId -eq 'private-1') {
+                [pscustomobject]@{ KeyName='DEVPKEY_Device_LowerFilters'; Data=@('private-filter','MTKBTFilterX64') }
+            }
+            if ($InstanceId -eq 'private-3') {
+                [pscustomobject]@{ KeyName='DEVPKEY_Device_UpperFilters'; Data=@('RtkBtFilter') }
+            }
+        }
+        if ($InstanceId -eq 'private-4' -and $KeyName -contains 'DEVPKEY_Device_DriverInfPath') {
+            [pscustomobject]@{ Data='oem7.inf' }
+        }
+    }
+    $packages = @(@{ Driver='oem7.inf'; Inf='mtkwl6ex.inf'; Owner='external' },@{ Driver='oem8.inf'; Inf='rtkfilter.inf' })
+    $kernel = @([pscustomobject]@{ Name='MTKBTFilterx64'; State='Stopped' },[pscustomobject]@{ Name='RtkBtFilter'; State='Running' })
+    $rows = @(Get-InventoryBindings $packages '' '' $kernel)
+    Require ($rows.Count -eq 5 -and $rows.Hardware -contains 'ACPI\IOTD0000') 'unexpected device selection'
+    Require (($rows | Where-Object Hardware -eq 'MediaTek-BT').Filters -ceq 'LowerFilters=MTKBTFilterx64/Stopped') 'bound but inactive'
+    Require (($rows | Where-Object Hardware -eq 'Realtek-BT').Filters -ceq 'none') 'staged package is not a binding'
+    Require ($rows.Filters -contains 'UpperFilters=RtkBtFilter/Running') 'active filter on another BTHUSB'
+    Require (($rows | Where-Object Inf -eq 'oem7.inf').Owner -eq 'external') 'published package mapping'
+    Require (($rows | ConvertTo-Json) -notmatch 'private|UnrelatedNic|VID_|VEN_') 'unrelated or identifying data'
+    Require ((Get-WirelessTarget 'PCI\VEN_14C3&DEV_0616&SUBSYS_E0D1105B') -eq 'MediaTek-WLAN') 'subsystem match'
+    Require ((Get-WirelessTarget 'PCI\VEN_10EC&DEV_B852&SUBSYS_00000000') -eq 'WLAN-trigger-only') 'script only'
+    Require (!(Get-WirelessTarget 'USB\VID_0CB8&PID_C549') -and !(Get-WirelessTarget 'USB\VID_0E8D&PID_7961&MI_01')) 'unsupported USB'
+    'PASS wireless package, filter state, hardware selection and redaction'
+}
+
+& {
     $script:attempts = 0
     function Get-ScheduledTask {
         $script:attempts++

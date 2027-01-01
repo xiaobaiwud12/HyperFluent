@@ -384,6 +384,33 @@ class LabRoles(unittest.TestCase):
             self.assertIn("Source.txt", files)
             receipt.assert_not_called()
 
+    def test_tm2424_only_overrides_overlay_board_and_requires_two_restarts(self):
+        settings = guest("11", "oem-tm2424")
+        base = lab.base_record(settings)
+        self.write_base(json.dumps(base), settings.ready)
+        settings.base, settings.tier = self.base, "primary"
+        settings.installer, settings.accept_xiaomi_terms = "original.exe", True
+        settings.discard = settings.startup_recovery = False
+        settings.packages = settings.version = settings.previous = settings.old_builds = None
+        settings.fixture = settings.redist = settings.webview = None
+        trace = ["HF OEM control clean", "HF reboot before checking OEM installation",
+                 "HF OEM control installed TM2424", "HF OEM control uninstalled",
+                 "HF reboot before checking OEM removal", "HF OEM control retained",
+                 "HF DIAGNOSTIC PASS oem-tm2424 6.0.2.47 26100"]
+        with (patch.object(lab, "run_overlay", return_value="\n".join(trace)) as overlay,
+              patch.object(lab.subprocess, "check_output", return_value="a" * 40)):
+            lab.run_checks(settings, self.base / "diag-tm2424")
+            files = overlay.call_args.args[3]
+            self.assertIn("TM2424", files["Guest.ps1"].decode("utf-8-sig"))
+            self.assertEqual(settings.hardware, [arg.replace("TM2420", "TM2424")
+                                                 for arg in guest("11", "takeover").hardware])
+            self.assertIn("TM2420", (self.base / "ready").read_text())
+            self.assertEqual(files["Scenario.txt"], b"oem-tm2424")
+            for i in range(len(trace)):
+                with self.assertRaises(RuntimeError):
+                    lab.check_result("\n".join(trace[:i] + trace[i+1:]), settings.scenario, "6.0.2.47",
+                                     "26100", True, False)
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")

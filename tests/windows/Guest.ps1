@@ -145,7 +145,7 @@ function Install-VcRuntime {
 if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
     Install-VcRuntime
 }
-if ($scenario -eq 'oem-netfilter') {
+if ($scenario -in 'oem-netfilter','oem-tm2424') {
     . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
     . "$PSScriptRoot\OemNetFilter.ps1"
     return

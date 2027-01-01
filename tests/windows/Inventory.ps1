@@ -290,25 +290,60 @@ function Get-InventoryFilters($Packages, [string]$HfRoot, [string]$OfficialRoot)
     }
 }
 
-function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot) {
+# Driver_Install.cmd selects PCI products. The two WLAN INFs additionally require SUBSYS.
+$script:WirelessSubsystems = @{
+    '0B48&DEV_7922' = '79220B48'
+    '14C3&DEV_0608' = '060814C3','E0C517AA','E0D0105B'
+    '14C3&DEV_0616' = '061614C3','E0C617AA','E0C717AA','E0CB105B','E0CD105B','E0CF105B','E0D1105B'
+    '14C3&DEV_7902' = '55201A3B','55211A3B','790214C3','E0DD17AA'
+    '14C3&DEV_7920' = '792014C3'
+    '14C3&DEV_7922' = '380411AD','51411A3B','53001A3B','53011A3B','59111A3B','59131A3B','792214C3'
+    '14C3&DEV_7961' = '380211AD','381217AA','46801A3B','46811A3B','46821A3B','796114C3','E0B7105B','E0BC17AA'
+    '10EC&DEV_B852' = '00AB1E26','24781057','485317AA','54701A3B','54711A3B','54721A3B','54731A3B',
+        '54801A3B','88E3103C','B05210EC','B15210EC','B25210EC','B81111AD','B85210EC','B88510EC',
+        'B88610EC','B88710EC','C8261D3E','E111105B'
+    '10EC&DEV_B85B' = '88E6103C','B88110EC'
+}
+
+function Get-WirelessTarget($Hardware) {
+    $trigger = $false
+    foreach ($id in $Hardware) {
+        if ($id -match '^USB\\VID_(0489&PID_E0(CD|D7|D8|D9|E5|F4)|04CA&PID_3812|0E8D&PID_(0608|0616|7902|7922|7961|A608)|13D3&PID_(3564|3576|3585|3598)|35F5&PID_7922)&MI_00$') {
+            return 'MediaTek-BT'
+        }
+        if ($id -match '^USB\\VID_0CB8&PID_C55[89]$') { return 'Realtek-BT' }
+        if ($id -notmatch '^PCI\\VEN_([A-F0-9]{4}&DEV_[A-F0-9]{4})(?:&SUBSYS_([A-F0-9]{8}))?(?:&REV_[A-F0-9]+)?$') { continue }
+        $pci = $Matches[1]
+        if ($pci -in '0B48&DEV_7922','14C3&DEV_7961','10EC&DEV_B852') { $trigger = $true }
+        if ($Matches[2] -and $Matches[2] -in $script:WirelessSubsystems[$pci]) {
+            if ($pci.StartsWith('10EC',[StringComparison]::OrdinalIgnoreCase)) { return 'Realtek-WLAN' }
+            return 'MediaTek-WLAN'
+        }
+    }
+    if ($trigger) { return 'WLAN-trigger-only' }
+}
+
+function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot, $Kernel) {
     $present = @(Get-PnpDevice -PresentOnly -ErrorAction Stop)
     $signed = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
     $signedByDevice = @{}
     $signedCandidates = @{}
+    $packageByDriver = @{}
+    foreach ($package in $Packages) {
+        if ($package.Driver) { $packageByDriver[$package.Driver] = $package }
+    }
     foreach ($item in $signed) {
         if (!$item.DeviceID) { continue }
         $signedByDevice[[string]$item.DeviceID] = $item
         if ($item.DriverProviderName -match 'Xiaomi|Timi' -or
+            $packageByDriver.ContainsKey([string]$item.InfName) -or
             $script:LifecycleInfNames -contains [string]$item.InfName -or
             $script:LifecycleKernelServices -contains [string]$item.Service) {
             $signedCandidates[[string]$item.DeviceID] = $true
         }
     }
-    $packageByDriver = @{}
-    foreach ($package in $Packages) {
-        if ($package.Driver) { $packageByDriver[$package.Driver] = $package }
-    }
     $knownIds = @(
+        'ACPI\IOTD0000',
         'Xiaomi\VirtualHID',
         'Xiaomi\VirtualDisplayDriver',
         'Xiaomi\VirtualAudio',
@@ -319,15 +354,30 @@ function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot
     )
     $candidates = @()
     $tokens = @{}
+    $filters = @{}
     foreach ($device in $present) {
         $hardware = @($device.HardwareID)
         $instance = [string]$device.InstanceId
-        $isCandidate = ($device.Service -in $script:LifecycleKernelServices) -or
+        $wireless = Get-WirelessTarget $hardware
+        $bound = @()
+        if ($device.Service -eq 'BTHUSB' -or $device.Class -eq 'Bluetooth' -or $wireless -like '*-BT') {
+            $properties = Get-PnpDeviceProperty -InstanceId $instance -KeyName 'DEVPKEY_Device_LowerFilters','DEVPKEY_Device_UpperFilters' -ErrorAction SilentlyContinue
+            $bound = @(foreach ($property in $properties) {
+                foreach ($name in 'MTKBTFilterx64','RtkBtFilter') {
+                    if ($property.Data -notcontains $name) { continue }
+                    $driver = $Kernel | Where-Object Name -eq $name
+                    $state = if ($driver) { $driver.State } else { 'missing' }
+                    "$($property.KeyName.Substring('DEVPKEY_Device_'.Length))=$name/$state"
+                }
+            })
+        }
+        $isCandidate = $wireless -or $bound.Count -or ($device.Service -in $script:LifecycleKernelServices) -or
             $signedCandidates.ContainsKey($instance) -or
-            $instance -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator)' -or
-            [bool]($hardware | Where-Object { $_ -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator$|VirtualDisplayDriver$)' })
+            $instance -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator|ACPI\\IOTD0000\\)' -or
+            [bool]($hardware | Where-Object { $_ -match '^(Xiaomi\\|Root\\XiaomiBusEnumerator$|VirtualDisplayDriver$|ACPI\\IOTD0000$)' })
         if (!$isCandidate) { continue }
-        $token = ''
+        $filters[$instance] = if ($bound.Count) { $bound -join ',' } else { 'none' }
+        $token = $wireless
         foreach ($known in $knownIds) {
             if ($instance.Equals($known, [StringComparison]::OrdinalIgnoreCase) -or
                 $instance.StartsWith($known + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -370,6 +420,7 @@ function Get-InventoryBindings($Packages, [string]$HfRoot, [string]$OfficialRoot
             Parent = $parent
             Hardware = $tokens[$instance]
             Provider = $provider
+            Filters = $filters[$instance]
         }
     }
     return @($rows | Sort-Object Hardware, Service, Inf, Status, Parent)
@@ -528,7 +579,7 @@ function Get-LifecycleInventory {
     $services = @(Get-InventoryServices $HfRoot $OfficialRoot)
     $kernel = @(Get-InventoryKernelServices $packages $HfRoot $OfficialRoot)
     $filterData = Get-InventoryFilters $packages $HfRoot $OfficialRoot
-    $bindings = @(Get-InventoryBindings $packages $HfRoot $OfficialRoot)
+    $bindings = @(Get-InventoryBindings $packages $HfRoot $OfficialRoot $kernel)
     $tasks = @(Get-InventoryTasks $HfRoot $OfficialRoot)
     $accounts = @(Get-InventoryAccounts $AccountSentinel $HfRoot $OfficialRoot)
     [pscustomobject]@{
@@ -602,7 +653,7 @@ function Write-NetFilterEvidence($Inventory, [string]$Stage) {
                 $present -and $same -eq $true) 'netfilter2 unregistered and system image retained'
         }
     }
-    if ($scenario -eq 'oem-netfilter') {
+    if ($scenario -in 'oem-netfilter','oem-tm2424') {
         $key = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2'
         $plugin = Test-Path -LiteralPath "$official\Plugins\PluginNetProtect.dll" -PathType Leaf
         $packages = @($Inventory.Packages | Where-Object Inf -eq 'netfilter2.inf')
@@ -663,7 +714,7 @@ function Write-LifecycleSnapshot {
     Write-Stage "$prefix packages $packageText"
     $bindingText = if ($inventory.Bindings.Count) {
         ($inventory.Bindings | ForEach-Object {
-            "$($_.Class)|$($_.Service)|$($_.Inf)|v=$($_.Version)|$($_.Status)|problem=$($_.Problem)|$($_.Owner)|parent=$($_.Parent)|hw=$($_.Hardware)|provider=$($_.Provider)"
+            "$($_.Class)|$($_.Service)|$($_.Inf)|v=$($_.Version)|$($_.Status)|problem=$($_.Problem)|$($_.Owner)|parent=$($_.Parent)|hw=$($_.Hardware)|provider=$($_.Provider)|filters=$($_.Filters)"
         }) -join ';'
     } else { 'none' }
     Write-Stage "$prefix bindings $bindingText"
@@ -677,7 +728,8 @@ function Write-LifecycleSnapshot {
         "$($_.Kind)|$($_.Name)|$($_.State)|$($_.Owner)|app=$($_.AppId)|managed=$($_.Managed)|v=$($_.Version)|$($_.Detail)"
     }) -join ';'
     Write-Stage "$prefix accounts $accountText"
-    if ($scenario -in 'device','takeover','coexist','takeover-upgrade','oem-netfilter') {
+    if ($scenario -eq 'oem-tm2424') { Write-OemConfiguration $Stage }
+    if ($scenario -in 'device','takeover','coexist','takeover-upgrade','oem-netfilter','oem-tm2424') {
         Write-NetFilterEvidence $inventory $Stage
     }
 }
