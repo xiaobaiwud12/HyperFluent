@@ -9,6 +9,33 @@ public sealed partial class MainWindow
     private readonly List<OptionalTool> optionalTools = [];
     private bool closingTools;
 
+    private Grid ComponentStatusRow(string title, string icon, Func<Task<string>> read, out Action refresh)
+    {
+        var button = Compact.Tool("\uE72C", $"刷新{title}状态");
+        var row = Row(title, "正在检查…", button, out var detail, icon);
+        async void Refresh()
+        {
+            if (closingTools || quitting || !button.IsEnabled) return;
+            button.IsEnabled = false;
+            detail.Text = "正在检查…";
+            string status;
+            try
+            {
+                status = await read();
+            }
+            catch (Exception error) when (IsOperationError(error))
+            {
+                status = $"查询失败，{error.Message}";
+            }
+            if (closingTools || quitting) return;
+            detail.Text = status;
+            button.IsEnabled = true;
+        }
+        refresh = Refresh;
+        button.Click += (_, _) => Refresh();
+        return row;
+    }
+
     private Task StopToolDownloads()
     {
         closingTools = true;
@@ -24,6 +51,7 @@ public sealed partial class MainWindow
         private readonly string title;
         private readonly Button action = new() { MinWidth = 84 };
         private readonly TextBlock description;
+        private readonly Action? refreshService;
         private State? state;
         private bool busy;
         private bool Replacement => key == "replacement_assistant";
@@ -37,7 +65,11 @@ public sealed partial class MainWindow
             this.owner = owner;
             this.key = key;
             this.title = title;
-            owner.ComputerTools.Children.Add(owner.Row(title, "正在检查…", action, out description, icon));
+            string label = key == "remote_control" ? "远程控制工具" : title;
+            owner.ComputerTools.Children.Add(owner.Row(label, "正在检查…", action, out description, icon));
+            if (key == "remote_control")
+                owner.ComputerTools.Children.Add(owner.ComponentStatusRow("本机被控服务", icon,
+                    () => Task.Run(OptionalServiceStatus.RemoteDesktop), out refreshService));
             SetAction("检查中", false);
             action.Click += (_, _) =>
             {
@@ -76,7 +108,11 @@ public sealed partial class MainWindow
         private async Task<State> ReadAsync() =>
             (State)(await owner.manager.BusinessAsync($"get_{key}_state", new { })).GetProperty("state").GetInt32();
 
-        internal Task RefreshAsync() => RunAsync(false);
+        internal Task RefreshAsync()
+        {
+            refreshService?.Invoke();
+            return RunAsync(false);
+        }
 
         private async Task RunAsync(bool clicked)
         {

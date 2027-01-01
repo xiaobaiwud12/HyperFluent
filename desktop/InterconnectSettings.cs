@@ -333,9 +333,9 @@ public sealed partial class MainWindow
                 };
                 activity.Unloaded += (_, _) => fileSessions.Changed -= UpdateActivity;
                 options.Children.Add(activity);
-                var refreshFiles = Compact.Tool("\uE72C", "刷新手机文件访问状态");
-                options.Children.Add(Row("访问手机文件", manager.FileClientStatus(), refreshFiles, out var clientStatus, "remoteFileManagement"));
-                refreshFiles.Click += (_, _) => clientStatus.Text = manager.FileClientStatus();
+                options.Children.Add(ComponentStatusRow("访问手机文件", "remoteFileManagement",
+                    manager.FileClientStatusAsync, out var refreshFiles));
+                refreshFiles();
                 if (rows == SettingRows && modules.TryGetValue("netCollab", out var network))
                 {
                     Section("热点共享");

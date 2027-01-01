@@ -251,32 +251,34 @@ internal sealed class ManagerRuntime
         CheckFileClientReleased();
     }
 
-    internal string FileClientStatus()
+    internal async Task<string> FileClientStatusAsync()
     {
-        if (!Ready) return "互联运行时尚未就绪。";
-        if (!File.Exists(Executable(FileClient.Name))) return "缺少文件访问组件 distfile.exe。";
-        if (!File.Exists(Path.Combine(DirectoryPath, @"MiSmartShare\dokan2.dll"))) return "缺少挂载组件 dokan2.dll。";
-        return FileClientProcess() switch
+        int current = revision;
+        string? root = Ready ? DirectoryPath : null;
+        string status = await Task.Run(() =>
         {
-            FileClientState.Running => "原厂文件访问进程正在运行。",
-            FileClientState.Released => "当前运行时的文件访问进程未运行。",
-            _ => "无法核对文件访问进程的路径。"
-        };
+            string driver = OptionalServiceStatus.FileSystem();
+            if (root == null) return driver + "\n互联运行时尚未就绪。";
+            string client = Path.Combine(root, FileClient.Name + ".exe");
+            return FileClient.Describe(driver, FileClientProcess(client), File.Exists(client),
+                File.Exists(Path.Combine(root, @"MiSmartShare\dokan2.dll")));
+        });
+        return current == revision && root == (Ready ? DirectoryPath : null) ? status : "运行时已变更，请刷新。";
     }
 
-    private FileClientState FileClientProcess()
+    private static FileClientState FileClientProcess(string expected)
     {
         var paths = new List<string?>();
         foreach (var process in Process.GetProcessesByName(Path.GetFileName(FileClient.Name)))
         {
             using (process) paths.Add(ProcessPath(process.Id));
         }
-        return FileClient.Inspect(Executable(FileClient.Name), paths);
+        return FileClient.Inspect(expected, paths);
     }
 
     private void CheckFileClientReleased()
     {
-        var state = FileClientProcess();
+        var state = FileClientProcess(Executable(FileClient.Name));
         if (state == FileClientState.Unknown)
             throw new InvalidOperationException("无法核对 distfile.exe 的路径，请确认跨设备文件访问已结束后再试。");
         if (state == FileClientState.Running)

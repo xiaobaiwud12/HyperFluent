@@ -22,6 +22,7 @@ internal static class Program
         ListenerChecks();
         ResponseChecks();
         FileSessionChecks();
+        OptionalServiceChecks();
         ComputerDetailsChecks();
         PlacementChecks();
         PadConnectionChecks();
@@ -87,6 +88,29 @@ internal static class Program
         Check("other source cannot end selection", !front.MatchesError(7, "TV", [front]));
         Check("anonymous remote failure", !front.MatchesError(7, null, [front]));
         Check("local initialization failure", front.MatchesError(2, null, [front]));
+    }
+
+    private static void OptionalServiceChecks()
+    {
+        const string driver = "VirtualFileSystem2";
+        const string remote = "MiRemoteDeskService";
+        string running = OptionalServiceStatus.Read(driver, _ => "Running");
+        string idle = FileClient.Describe(running, FileClientState.Released, true, true);
+        Check("registered driver with idle file client",
+            idle == "VirtualFileSystem2 已登记，运行中\n当前运行时的 distfile.exe 进程未运行。", idle);
+        string missing = OptionalServiceStatus.Read(driver, _ => null);
+        string active = FileClient.Describe(missing, FileClientState.Running, true, false);
+        Check("running client does not imply a registered driver",
+            active == "VirtualFileSystem2 未登记\n当前运行时的 distfile.exe 进程运行中。缺少 dokan2.dll。", active);
+        string denied = OptionalServiceStatus.Read(driver, _ => throw new UnauthorizedAccessException("拒绝访问"));
+        string partial = FileClient.Describe(denied, FileClientState.Unknown, false, true);
+        Check("failed query preserves file diagnostics",
+            partial == "VirtualFileSystem2 查询失败，拒绝访问\n当前运行时的 distfile.exe 进程无法核对路径。缺少 distfile.exe。", partial);
+        Check("remote service missing", OptionalServiceStatus.Read(remote, _ => null) == "MiRemoteDeskService 未登记");
+        Check("remote service stopped", OptionalServiceStatus.Read(remote, _ => "Stopped") == "MiRemoteDeskService 已登记，已停止");
+        Check("remote service starting", OptionalServiceStatus.Read(remote, _ => "Start Pending") == "MiRemoteDeskService 已登记，正在启动");
+        Check("remote service state unknown", OptionalServiceStatus.Read(remote, _ => "Unknown") == "MiRemoteDeskService 已登记，运行状态未知");
+        Check("remote service running only", OptionalServiceStatus.Read(remote, _ => "Running") == "MiRemoteDeskService 已登记，运行中");
     }
 
     private static void FileSessionChecks()
