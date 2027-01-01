@@ -406,6 +406,16 @@ class LabRoles(unittest.TestCase):
                                                  for arg in guest("11", "takeover").hardware])
             self.assertIn("TM2420", (self.base / "ready").read_text())
             self.assertEqual(files["Scenario.txt"], b"oem-tm2424")
+            self.assertNotIn("OemVfs.cs", files)
+            settings.vfs_probe = True
+            lab.configure_guest(settings)
+            with self.assertRaisesRegex(RuntimeError, "Incomplete VFS"):
+                lab.run_checks(settings, self.base / "diag-vfs")
+            lab.configure_guest(settings)
+            overlay.return_value = "\n".join(trace[:2] + ["HF VFS complete installed"] + trace[2:5]
+                                             + ["HF VFS complete removed"] + trace[5:])
+            lab.run_checks(settings, self.base / "diag-vfs")
+            self.assertIn("OemVfs.cs", overlay.call_args.args[3])
             for i in range(len(trace)):
                 with self.assertRaises(RuntimeError):
                     lab.check_result("\n".join(trace[:i] + trace[i+1:]), settings.scenario, "6.0.2.47",
