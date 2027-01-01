@@ -246,6 +246,8 @@ internal sealed class ManagerRuntime
         foreach (var group in new[] { "camera-drivers", "cast-drivers", "pad-drivers" })
             if (!DriverState.Unmanaged(await PadDriverStatusAsync(group)))
                 throw new InvalidOperationException("请先在「组件」中检查并移除托管的摄像头、投屏和键鼠驱动。");
+        if (await PadDriverStatusAsync("vfs-drivers") is "installed" or "partial")
+            throw new InvalidOperationException("请先在「组件」中检查并移除托管的手机文件访问驱动。");
         if (Running(ShareHost) || Running("XiaomiPCManager") || Running("XiaomiHost") || Running("XiaomiClipboard"))
             throw new InvalidOperationException("请先退出管家、独立互联和业务宿主。");
         CheckFileClientReleased();
