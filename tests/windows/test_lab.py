@@ -452,6 +452,50 @@ class LabRoles(unittest.TestCase):
                     lab.check_result("\n".join(trace[:i] + trace[i+1:]), settings.scenario, "6.0.2.47",
                                      "26100", True, False)
 
+    def test_device_vfs_needs_a_local_device_guest_and_both_controls(self):
+        settings = guest("11", "device-vfs")
+        self.assertEqual(settings.base_key, "11-device")
+        self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
+        settings.base = settings.packages = self.base
+        settings.version, settings.tier = "0.6.7-rc.8", "primary"
+        settings.installer, settings.accept_xiaomi_terms = "original.exe", True
+        settings.discard, settings.redist = False, None
+        target = self.base / "diag-device-vfs"
+        signed = "HF ok same signed Xiaomi dokan2.dll 2.1.0.1000"
+        trace = [
+            "HF VFS baseline clean", signed, "HF VFS baseline api=210 driver=0 device=False mounts=null/0",
+            "HF VFS baseline create=-3", "HF VFS complete baseline", "HF VFS only driver added", signed,
+            "HF VFS installed api=210 driver=400 device=True mounts=null/0", "HF VFS installed create=0",
+            "HF VFS installed mounted=list/1", "HF VFS installed enumerated=1", "HF VFS installed read=HF01",
+            "HF VFS installed write-readback=HF02 callbacks=1/2/1", "HF VFS installed released=null/0",
+            "HF VFS complete installed", "HF VFS only driver deleted", "HF reboot before checking VFS removal",
+            "HF VFS registration absent image retained", signed, "HF VFS removed api=210 driver=0 device=False mounts=null/0",
+            "HF VFS removed create=-3", "HF VFS complete removed",
+            "HF DIAGNOSTIC PASS device-vfs 0.6.7-rc.8 26100",
+        ]
+        with (patch.object(lab, "run_overlay", return_value="\n".join(trace)) as overlay,
+              patch.object(lab, "write_receipt") as receipt,
+              patch.object(lab.subprocess, "check_output", return_value="a" * 40)):
+            for key, bad in (("version", "0.6.7"), ("tier", "compatible"), ("base_key", "11-oem"),
+                             ("installer", None), ("accept_xiaomi_terms", False)):
+                with patch.object(settings, key, bad), self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            with self.assertRaises(ValueError):
+                lab.run_checks(settings, self.base / "formal")
+            overlay.assert_not_called()
+            lab.run_checks(settings, target)
+            files = overlay.call_args.args[3]
+            self.assertIn("OemVfs.cs", files)
+            self.assertIn("DeviceVfs.ps1", files)
+            receipt.assert_not_called()
+            for i in range(len(trace)):
+                overlay.return_value = "\n".join(trace[:i] + trace[i+1:])
+                with self.assertRaises(RuntimeError):
+                    lab.run_checks(settings, target)
+            overlay.return_value = "\n".join(trace).replace("removed create=-3", "removed create=0")
+            with self.assertRaises(RuntimeError):
+                lab.run_checks(settings, target)
+
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
         self.assertEqual(settings.base_key, "11")
