@@ -502,12 +502,21 @@ class LabRoles(unittest.TestCase):
                    "HF VFS reinstalled", "HF reboot before checking VFS MSI removal", "HF VFS MSI registration removed"]
             external = [*trace[:5], "HF VFS external image protected", "HF VFS external service protected",
                         "HF reboot before checking VFS MSI removal", "HF VFS external registration retained"]
-            for scenario, stages in (("device-vfs-cli", cli), ("device-vfs-external", external)):
+            restart = ["HF VFS deployment previous", "HF VFS deployment upgraded", *cli[:8],
+                       "HF reboot before checking registered VFS", "HF ok VFS registered checkpoint",
+                       "HF VFS deployment restarted", "HF VFS registered status=installed", *trace[6:15], *cli[-2:]]
+            settings.previous = "stable.msi"
+            for scenario, stages in (("device-vfs-cli", cli), ("device-vfs-external", external),
+                                     ("device-vfs-restart", restart)):
                 settings.scenario = scenario
                 lab.configure_guest(settings)
                 self.assertEqual(settings.base_key, "11-device")
                 overlay.return_value = "\n".join(stages + [f"HF DIAGNOSTIC PASS {scenario} 0.6.7-rc.8 26100"])
                 lab.run_checks(settings, target)
+                if scenario == "device-vfs-restart":
+                    self.assertEqual(overlay.call_args.args[3]["Previous.msi"], Path(settings.previous))
+                    with self.assertRaises(RuntimeError):
+                        lab.check_vfs(overlay.return_value.replace("status=installed", "status=external"), scenario)
                 for i in range(len(stages)):
                     with self.assertRaises(RuntimeError):
                         lab.check_vfs("\n".join(stages[:i] + stages[i+1:]), scenario)

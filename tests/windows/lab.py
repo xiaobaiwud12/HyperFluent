@@ -12,7 +12,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
-DEVICE_VFS = ("device-vfs", "device-vfs-cli", "device-vfs-external")
+DEVICE_VFS = ("device-vfs", "device-vfs-cli", "device-vfs-external", "device-vfs-restart")
 
 
 def configure_guest(settings):
@@ -310,6 +310,12 @@ def check_vfs(messages, scenario="oem-tm2424"):
                "HF VFS registration absent image retained", signed, *negative]
     if scenario == "device-vfs":
         expected = [*baseline, "HF VFS only driver added", signed, *positive, "HF VFS only driver deleted", *removal]
+    elif scenario == "device-vfs-restart":
+        expected = ["HF VFS deployment previous", "HF VFS deployment upgraded", *baseline,
+                    "HF ok VFS CLI install", "HF ok VFS installed readback", "HF VFS CLI installed",
+                    "HF reboot before checking registered VFS", "HF ok VFS registered checkpoint",
+                    "HF VFS deployment restarted", "HF VFS registered status=installed", signed, *positive,
+                    "HF reboot before checking VFS MSI removal", "HF VFS MSI registration removed"]
     elif scenario == "device-vfs-cli":
         positive.insert(3, "HF VFS protected mount")
         expected = [*baseline, "HF ok VFS CLI install", "HF ok VFS installed readback", "HF VFS CLI installed",
@@ -384,7 +390,7 @@ def run_checks(settings, target, startup_recovery=False):
     }
     if settings.evaluation:
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
-    if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
+    if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "device-vfs-restart"):
         files["Previous.msi"] = Path(settings.previous)
     if startup_recovery:
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
@@ -531,7 +537,7 @@ def main():
         required = {"--base": settings.base}
         if settings.scenario not in ("oem-netfilter", "oem-tm2424"):
             required.update({"--packages": settings.packages, "--version": settings.version})
-        if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064"):
+        if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "device-vfs-restart"):
             required["--previous"] = settings.previous
         if settings.scenario == "recovery-064":
             required["--old-builds"] = settings.old_builds

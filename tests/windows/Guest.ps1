@@ -145,7 +145,7 @@ function Install-VcRuntime {
 if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
     Install-VcRuntime
 }
-if ($scenario -in 'device-vfs','device-vfs-cli','device-vfs-external') {
+if ($scenario -in 'device-vfs','device-vfs-cli','device-vfs-external','device-vfs-restart') {
     . "$PSScriptRoot\Payload.ps1"
     . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
     . "$PSScriptRoot\DeviceVfs.ps1"
