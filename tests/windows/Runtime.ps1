@@ -308,7 +308,7 @@ function Complete-StartupOwnership([string]$FinalStage) {
     Write-Stage "ownership verified $scenario"
 }
 
-function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetupRestart, [string]$ExpectedError) {
+function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetupRestart, [string]$ExpectedError, [switch]$VfsRestart) {
     Write-Stage "core $($Arguments[0])"
     $argsText = (@('--runtime',$runtime)+($Arguments | ForEach-Object { '"' + $_ + '"' })) -join ' '
     $start = [Diagnostics.ProcessStartInfo]::new($core, $argsText)
@@ -320,6 +320,11 @@ function Core([string[]]$Arguments, [switch]$MissingRuntime, [switch]$AllowSetup
     $output = $job.StandardOutput.ReadToEndAsync()
     $failure = $job.StandardError.ReadToEndAsync()
     if (!$job.WaitForExit(900000)) { throw "Core timed out $($Arguments[0])" }
+    if ($VfsRestart) {
+        Require (($Arguments -join ' ') -ceq 'vfs-drivers remove' -and $job.ExitCode -eq 3010 -and
+            ($output.Result | ConvertFrom-Json).state -ceq 'pending') 'VFS pending removal 3010'
+        return
+    }
     if ($ExpectedError) {
         Write-Stage "core $($Arguments[0]) exit=$($job.ExitCode) stderr=$($failure.Result.Trim())"
         Require ($job.ExitCode -eq 1) "$($Arguments[0]) failed as expected"
