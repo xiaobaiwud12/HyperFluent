@@ -49,8 +49,15 @@ function Assert-DeploymentIdentity([string]$Stage) {
     } else {
         Require ($id -ceq [IO.File]::ReadAllText($identity)) 'original runtime directory retained'
     }
-    $owned = @((Core @('services','status')) | Where-Object { $_.name -in $serviceNames -and $_.state -eq 'running' })
-    Require (!(Compare-Object $serviceNames @($owned.name))) 'six managed services running'
+    $services = Core @('services','status')
+    $expected = if ($Stage -eq 'restarted') { 'stopped' } else { 'running' }
+    foreach ($name in $serviceNames) {
+        $item = @($services | Where-Object name -eq $name)
+        Require ($item.Count -eq 1 -and $item[0].startType -eq 3 -and
+            $item[0].state -ceq $expected) "owned manual $name $($item.state) expected=$expected"
+    }
+    $device = @($services | Where-Object name -eq 'MiDeviceService')
+    Require ($device.Count -eq 1 -and $device[0].startType -eq 2 -and $device[0].state -eq 'running') 'owned automatic MiDeviceService running'
     Write-Stage "VFS deployment $Stage"
 }
 
