@@ -69,6 +69,11 @@ function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected
     Assert-DeploymentPreferences $Mode
     Require (!(Get-Process XiaomiPCManager,MiSmartShareHost,HyperFluent.Desktop -ErrorAction SilentlyContinue)) 'no competing process'
     $desktop = Start-Process $exe -PassThru
+    Assert-DeploymentDesktop $desktop $Mode $Root $Expected
+    return $desktop
+}
+
+function Assert-DeploymentDesktop($Desktop, [string]$Mode, [string]$Root, [string]$Expected) {
     $window = App-Window $desktop
     Require ($desktop.Path -eq $exe -and $desktop.MainModule.FileVersionInfo.ProductVersion.Split('+')[0] -ceq $Expected) "normal launch $Expected"
     Wait-For 'interconnect host pipe' {
@@ -88,7 +93,33 @@ function Start-DeploymentDesktop([string]$Mode, [string]$Root, [string]$Expected
     Require ($active.Count -eq 1 -and $active[0].ExecutablePath -eq "$Root\MiSmartShare\MiSmartShareHost.exe" -and
         $active[0].CommandLine -match "(?:^|\s)--owner-pid\s+$($desktop.Id)(?:\s|$)" -and
         !$desktop.HasExited -and !(Get-Process XiaomiPCManager -ErrorAction SilentlyContinue)) "live host owned by desktop pid=$($desktop.Id)"
-    return $desktop
+}
+
+function Install-AndLaunchUpgrade($Previous, [string]$Baseline) {
+    . "$PSScriptRoot\Update.ps1" -HelpersOnly
+    . "$PSScriptRoot\StartupRecovery.ps1" -StartupHelpersOnly
+    $unlock = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+    if (!(Test-Path $unlock)) { New-Item $unlock | Out-Null }
+    Set-ItemProperty $unlock AllowDevelopmentWithoutDevLicense 1 -Type DWord
+    $extension = Join-Path (Split-Path $exe) 'MiDropExt'
+    Add-AppxPackage -Register "$extension\AppxManifest.xml"
+    Require ((Get-AppxPackage HyperFluent.MiDropExt).Version -eq "$Baseline.0") 'previous context menu registered'
+
+    $since = [DateTime]::UtcNow.Ticks
+    $msi = Start-Process msiexec.exe -ArgumentList "/i $PSScriptRoot\Candidate.msi /norestart /L*v $lab\finish.log" -PassThru
+    Complete-InteractiveInstall -LaunchDesktop
+    Require ($msi.WaitForExit(45000) -and $msi.ExitCode -eq 0 -and $Previous.HasExited) 'MSI upgraded and closed old desktop'
+    $opened = Wait-For 'MSI launched desktop' { Get-Process HyperFluent.Desktop -ErrorAction SilentlyContinue }
+    Assert-DeploymentDesktop $opened '接管互联' $official $version
+    Wait-For 'context menu registration completed' { (Get-LoginStartupEvents $since) -contains '32/2' } | Out-Null
+    $trace = @(Get-LoginStartupEvents $since)
+    Write-Stage "MSI finish trace=$($trace -join ',')"
+    Require (@($trace -eq '25/1').Count -eq 1 -and $trace -contains '20/2' -and
+        [array]::IndexOf($trace,'20/2') -lt [array]::IndexOf($trace,'32/1')) 'first host ready before extension registration'
+    $package = Get-AppxPackage HyperFluent.MiDropExt
+    Require ($package.Version -eq (($version -split '-')[0] + '.0') -and $package.Status -eq 'Ok' -and
+        $package.InstallLocation -eq $extension) 'updated context menu at installed path'
+    Close-DeploymentDesktop $opened
 }
 
 function Close-DeploymentDesktop($Desktop) {
@@ -204,7 +235,8 @@ function Test-DeploymentUpgrade {
                     !(Test-Path $custom)) 'baseline has unexpanded OSD archive'
                 [IO.File]::WriteAllText($custom, 'preserve')
             }
-            Install-Msi Candidate
+            if ($takeover -and $build -eq 26100) { Install-AndLaunchUpgrade $previous $baseline }
+            else { Install-Msi Candidate }
             Require ($previous.HasExited) 'upgrade closed the running old desktop'
             Assert-Installed
             Assert-Product Candidate $version

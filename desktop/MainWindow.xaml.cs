@@ -124,18 +124,6 @@ public sealed partial class MainWindow : Window
             else await ConnectWithConfirmation();
             if (ExitPending) return;
             UpdateFnKWatcher();
-            try { await RegisterDefaultExtension(startup); }
-            catch (Exception error) when (IsOperationError(error))
-            {
-                if (ExitPending) return;
-                if (startup) ShowToast(null, "warning", "互传右键菜单未更新", "点击查看 Windows 集成设置。", 6, () =>
-                {
-                    Reopen([], false);
-                    OpenSection((NavigationViewItem)Nav.SettingsItem, PageSection.Integration);
-                });
-                else Show($"互传右键菜单未更新 · {error.Message}", InfoBarSeverity.Warning);
-            }
-            if (ExitPending) return;
             if (!startup)
             {
                 if (pinned == null || mode == null) CompleteDeviceGuide();
@@ -158,6 +146,10 @@ public sealed partial class MainWindow : Window
             else Reopen(arguments);
         }
         if (startup && !loginWait.IsEnabled) FinishLogin();
+        // AppX registration can outlive the MSI launch. Keep it off the host
+        // startup path and release Busy so service polling can run meanwhile.
+        if (!configure && !quick && mode != LocalMode && manager.Ready && !ExitPending)
+            await UpdateExtensionOnLaunch(startup);
     }
 
     private void OpenTool(NavigationViewItem page, PageSection section = PageSection.Top)
@@ -377,11 +369,7 @@ public sealed partial class MainWindow : Window
         if (quitting) return;
         if (maintenanceRequested)
         {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                maintenanceRequested = false;
-                ExitForMaintenance();
-            });
+            ResumeMaintenance();
             return;
         }
         if (dismissInactiveQuick) DispatcherQueue.TryEnqueue(DismissInactiveQuick);
@@ -393,6 +381,16 @@ public sealed partial class MainWindow : Window
         }
         else if (loadPending) LoadSelectedPage();
         else if (deviceReviewRequested) ReviewDeviceUpgrade();
+    }
+
+    private void ResumeMaintenance()
+    {
+        if (updatingExtension || Busy.IsActive) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            maintenanceRequested = false;
+            ExitForMaintenance();
+        });
     }
 
     private void UpdateDashboard()

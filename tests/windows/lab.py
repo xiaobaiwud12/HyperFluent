@@ -434,7 +434,7 @@ def run_checks(settings, target, startup_recovery=False):
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
     if settings.scenario in ("lifecycle", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "device-vfs-restart"):
         files["Previous.msi"] = Path(settings.previous)
-    if startup_recovery:
+    if startup_recovery or settings.scenario == "takeover-upgrade":
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
     if settings.scenario == "reentry":
         files["Reentry.ps1"] = guest_script("Reentry.ps1", settings)
@@ -452,7 +452,7 @@ def run_checks(settings, target, startup_recovery=False):
             source = (f"diagnostic scripts={script} product={manifest['sourceCommit']} "
                       f"run={manifest['sourceRunId']} attempt={manifest['sourceAttempt']}")
         files["Source.txt"] = source.encode("ascii")
-    if settings.scenario in ("update", "recovery-064"):
+    if settings.scenario in ("update", "recovery-064", "takeover-upgrade"):
         files["Update.ps1"] = guest_script("Update.ps1", settings)
     if settings.scenario == "update":
         files["Offline.dll"] = Path(settings.fixture)

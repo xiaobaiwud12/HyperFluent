@@ -15,7 +15,8 @@ namespace HyperFluent.Desktop
         Deploy = 1, Verify, ManagerDll, Repair, AccountDeploy, AccountStart, Clients, Consent,
         Login, LoginCheck, RecoverLogin, DriverSetup, Bus, Cast, Camera, Hardware, Disk,
         ServiceChange, RemoveRuntime, HostStart, DeviceDeploy, HostExit, DriverTool,
-        BackgroundLaunch, MainLaunch, QuickLaunch, RedirectMain, BackgroundWindow, ServiceWait, HostRetry, RepairHandoff
+        BackgroundLaunch, MainLaunch, QuickLaunch, RedirectMain, BackgroundWindow, ServiceWait, HostRetry, RepairHandoff,
+        RegisterExtension
     }
 
     internal enum DiagnosticResult : byte
@@ -49,7 +50,8 @@ namespace HyperFluent.Desktop
             { DiagnosticStep.BackgroundLaunch, "后台登录启动" }, { DiagnosticStep.MainLaunch, "普通启动" },
             { DiagnosticStep.QuickLaunch, "快捷入口启动" }, { DiagnosticStep.RedirectMain, "收到二次启动主窗口请求" },
             { DiagnosticStep.BackgroundWindow, "后台实例显示主窗口" }, { DiagnosticStep.ServiceWait, "等待互联服务" },
-            { DiagnosticStep.HostRetry, "重试启动互联宿主" }, { DiagnosticStep.RepairHandoff, "修复应用接力" }
+            { DiagnosticStep.HostRetry, "重试启动互联宿主" }, { DiagnosticStep.RepairHandoff, "修复应用接力" },
+            { DiagnosticStep.RegisterExtension, "注册互传右键菜单" }
         };
         private static readonly Dictionary<DiagnosticResult, string> Results = new Dictionary<DiagnosticResult, string>
         {

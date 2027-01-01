@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Win32;
 using System.Xml.Linq;
@@ -147,15 +148,47 @@ public sealed partial class MainWindow
         return "核对模块后将注册右键「使用小米互传发送」和系统分享入口。此入口与互传模块开关分开管理。";
     }
 
+    private bool updatingExtension;
+
+    private async Task UpdateExtensionOnLaunch(bool startup)
+    {
+        updatingExtension = true;
+        ExtensionRow.IsEnabled = false;
+        try
+        {
+            await RegisterDefaultExtension(startup);
+            if (!ExitPending && Settings.Visibility == Visibility.Visible) RefreshExtension();
+        }
+        catch (Exception error) when (IsOperationError(error))
+        {
+            if (ExitPending) return;
+            if (startup) ShowToast(null, "warning", "互传右键菜单未更新", "点击查看 Windows 集成设置。", 6, () =>
+            {
+                Reopen([], false);
+                OpenSection((NavigationViewItem)Nav.SettingsItem, PageSection.Integration);
+            });
+            else if (!Notice.IsOpen || Notice.Severity != InfoBarSeverity.Error)
+                Show($"互传右键菜单未更新 · {error.Message}", InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            updatingExtension = false;
+            if (!windowClosed)
+            {
+                ExtensionRow.IsEnabled = true;
+                if (maintenanceRequested) ResumeMaintenance();
+            }
+        }
+    }
+
     private async Task RegisterDefaultExtension(bool startup = false)
     {
         if (!ExtensionAvailable || ExtensionDisabled || !ExtensionAllowed || manager.UseOfficialHost) return;
         var installed = FindExtension();
-        if (installed != null)
-        {
-            if (UpgradeInPlace(installed)) await SetExtension(true, installed, "");
-        }
-        else if (!startup && OtherShareExtensions().Length == 0) await SetExtension(true, null, "");
+        if (installed != null && !UpgradeInPlace(installed)) return;
+        if (installed == null && (startup || OtherShareExtensions().Length != 0)) return;
+        await DiagnosticHistory.Track(DiagnosticStep.RegisterExtension,
+            () => SetExtension(true, installed, ""), _ => DiagnosticResult.Completed);
     }
 
     private void RefreshExtension()

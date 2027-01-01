@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     internal async void ExitForMaintenance()
     {
         if (quitting) return;
-        if (Busy.IsActive || closingTools)
+        if (Busy.IsActive || closingTools || updatingExtension)
         {
             maintenanceRequested = true;
             return;

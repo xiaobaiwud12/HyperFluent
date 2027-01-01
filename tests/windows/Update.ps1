@@ -34,6 +34,21 @@ function Installer-Control([string]$Pattern, [int]$Seconds = 90) {
     } $Seconds
 }
 
+function Complete-InteractiveInstall([switch]$LaunchDesktop) {
+    $accept = Installer-Control '^我接受许可协议'
+    $accept.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $install = Installer-Control '^安装\('
+    $install.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $finish = Installer-Control '^完成\(' 600
+    if ($LaunchDesktop) {
+        $open = Installer-Control '^启动 HyperFluent'
+        $toggle = $open.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -eq 'Off') { $toggle.Toggle() }
+        Require ($toggle.Current.ToggleState -eq 'On') 'MSI launch checked'
+    }
+    $finish.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
 if ($HelpersOnly) { return }
 Assert-Clean
 [IO.File]::WriteAllText($sentinel,'preserve')
@@ -66,12 +81,7 @@ foreach ($file in $module,'App.xbf','MainWindow.xbf','HyperFluent.Desktop.pri') 
     (Get-Item "$folder\$file").IsReadOnly = $false
 }
 $msiWindow = Open-Update $exe msi
-$accept = Installer-Control '^我接受许可协议'
-$accept.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-$install = Installer-Control '^安装\('
-$install.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-$finish = Installer-Control '^完成\(' 600
-$finish.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Complete-InteractiveInstall
 Require ($client.HasExited) 'installed update closed the old client'
 Assert-Installed
 Require ((Get-FileHash "$folder\$module").Hash -eq $expectedModule) 'installed DLL is the production payload'
