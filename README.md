@@ -29,9 +29,9 @@
 
 **不是小米笔记本也能试。** 在非小米 Windows 11 电脑上已实测双向复制文字和文件互传。连接和传输仍由小米原厂组件负责。性能档位、键盘背光等本机控制则按机型适配，可以从 GitHub 下载插件或导入自己构建的 DLL。
 
-> **[下载最新正式版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)** · [0.6.6 Hotfix 更新说明](docs/releases/0.6.6.md) · [0.6.4 实测清单](docs/releases/0.6.4-checklist.md)
+> **[下载 HyperFluent 0.6.8 正式版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)** · [0.6.8 更新说明](docs/releases/0.6.8.md) · [使用手册](docs/guide.md)
 >
-> **0.6.6 Hotfix** 修复了修改 `XiaomiPCManager.dll` 后互联受阻、还原入口消失的问题。现在可以选择「确认修改并继续运行」，也可以取消，在设置中用 MIPCPlus 检查和还原补丁。从 0.6.5 升级后，保留修改需要确认一次。
+> **0.6.8** 在 MSI 独立部署中自动检测并恢复持续挂起的应用接力；安装完成后勾选启动时，先启动互联，再更新互传右键菜单。本版还改进投屏驱动补装、文件访问和卸载检查，详见[更新说明](docs/releases/0.6.8.md)。
 
 ## 留在当前窗口，接着做事
 

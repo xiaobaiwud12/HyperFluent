@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [下载最新版](https://github.com/xiaobaiwud12/HyperFluent/releases/latest)
 
-HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机的小米电脑管家运行时。当前桌面版本为 **0.6.6 Hotfix**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
+HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连接本机的小米电脑管家运行时。当前桌面版本为 **0.6.8**，默认使用 **小米电脑管家 6.0.2.47**，可选 6.0.0.39（部分实机验证）。仓库不分发小米安装包或二进制文件。性能档位和厂商硬件控制通过可独立导入的机型插件提供。
 
 ## 安装与更新
 
@@ -13,7 +13,7 @@ HyperFluent 是独立的 Windows 桌面入口，用 WinUI 3 和 Rust 核心连�
 - **MSI 安装版**：点「下载并安装」，待互联任务结束后打开安装向导。确认升级时安装程序会请求旧版退出。
 - **ZIP 便携版**：点「下载 ZIP」→「打开文件位置」，退出应用后解压到新目录。不会自动覆盖原目录；自行放入程序目录的插件请手动迁移。
 
-**升级到 0.6.6** 前请先结束传输和设备协作。0.6.5 可直接用新 MSI 覆盖安装。若旧测试包留下多条安装记录，请勿逐条卸载或手动替换 DLL。便携版请解压到新目录。详见[更新说明](releases/0.6.6.md)。
+**升级到 0.6.8** 前请先结束传输和设备协作。0.6.6 正式版和 0.6.7 公开预览版可直接用新 MSI 覆盖安装。若旧测试包留下多条安装记录，请勿逐条卸载或手动替换 DLL。便携版请解压到新目录。详见[更新说明](releases/0.6.8.md)。
 
 Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜单启动；也可解压完整 ZIP 后运行 `HyperFluent.Desktop.exe`。两者包含前端所需的 .NET 和 Windows App SDK 运行时。打开原厂管家还需要 x64 版 .NET 8 桌面运行时。「组件 → 选择安装包」可直接从小米官网下载，或选择本地 EXE、ZIP。
 
@@ -171,10 +171,10 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 
 | 目录 | 内容 |
 | --- | --- |
-| `desktop/` | WinUI 3 桌面应用（0.6.6，非打包，x64） |
+| `desktop/` | WinUI 3 桌面应用（0.6.8，非打包，x64） |
 | `hardware/`、`plugins/` | 硬件插件契约与 ThinkBook 适配 |
 | `midrop/` | 独立 MiDropExt 的构建脚本和 HyperFluent 转发程序 |
-| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.6），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
+| `src/` | Rust 核心 `hyperfluent-core.exe`（0.6.8），负责校验、部署、进程、服务和键鼠、投屏、摄像头驱动管理 |
 | `cli/` | 诊断 CLI（0.1.0）：仅提供 `inspect`、`stage`、`component` |
 | `docs/` | 首次配置、硬件插件和 MIPCPlus 集成说明 |
 
@@ -190,11 +190,11 @@ Windows x64 可用 MSI 安装到 `%ProgramFiles%\HyperFluent\App`，从开始菜
 dotnet build .\desktop\HyperFluent.Desktop.csproj -c Release -p:DesktopRcNumber=1
 ```
 
-桌面编译默认带 `rc.1`。本地打包在 PowerShell 7.3 或以上执行 `.\publish.ps1 -RcNumber 1`，生成 `release/HyperFluent-0.6.6-rc.1-win-x64.zip` 和同名 MSI。每次重建递增序号（1–99），可用 `-Destination` 选择输出目录。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。发布包附带独立扩展的对应源码。若只需从未运行过的本地 RC 目录生成 MSI，使用 `.\installer\Build.ps1 -AppFolder <目录> -RcNumber 1`，序号须与目录内程序一致。修复已装产品请使用当时的原始 MSI。
+桌面编译默认带 `rc.1`。本地打包在 PowerShell 7.3 或以上执行 `.\publish.ps1 -RcNumber 1`，生成 `release/HyperFluent-0.6.8-rc.1-win-x64.zip` 和同名 MSI。每次重建递增序号（1–99），可用 `-Destination` 选择输出目录。首次构建需要 Git 和网络，WiX 5 通过 NuGet 还原。发布包附带独立扩展的对应源码。若只需从未运行过的本地 RC 目录生成 MSI，使用 `.\installer\Build.ps1 -AppFolder <目录> -RcNumber 1`，序号须与目录内程序一致。修复已装产品请使用当时的原始 MSI。
 
-对本机生成的可信包运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.6-rc.1-win-x64.zip -Destination .\.local\layout066rc1`。脚本核准[版本与升级规则](engineering.md#本地-rc-和发行版本)，用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容。请指定未使用的目录，映像和日志保留供复查。安装、升级、修复和卸载另在隔离系统验收。
+对本机生成的可信包运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.8-rc.1-win-x64.zip -Destination .\.local\layout068rc1`。脚本核准[版本与升级规则](engineering.md#本地-rc-和发行版本)，用同名 MSI 做管理提取，逐文件比较应用目录的相对路径、大小和内容。请指定未使用的目录，映像和日志保留供复查。安装、升级、修复和卸载另在隔离系统验收。
 
-本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.6-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
+本体实装后可在启动应用前运行 `.\installer\VerifyLayout.ps1 -Zip .\release\HyperFluent-0.6.8-win-x64.zip -Installed`，只读比较 `%ProgramFiles%\HyperFluent\App` 和对应 ZIP，不检查或修改小米运行时。
 
 应用、剪贴板与互传的 ICO 和 PNG 已随源码提供。修改 SVG 后，使用 Node.js 和 `@resvg/resvg-js@2.6.2` 执行 `node desktop/Assets/render-icons.cjs` 重新生成，不是发布依赖。
 
@@ -294,7 +294,7 @@ dotnet build .\cli\HyperFluent.csproj -c Release
 总线异常时点「检查总线驱动」，总线正常时点「检查投屏驱动」。也可进入「组件」分别检查这两组驱动。检查不需要停止互联。安装或移除前先结束传输和投屏，停止独立互联并退出原版管家。
 
 - 选择与当前运行时同版本的管家原包后，将小米虚拟显示和音频驱动包加入 Windows 驱动仓库。另在「平板键鼠共享驱动」核对虚拟总线。
-- **0.6.7 开发版**中，已有外部显示或音频驱动包且对应设备未在使用时，可选择「核对并补装」。应用分别比对两组驱动文件，复用匹配的包，仅登记本次新增的包。
+- **0.6.8** 中，已有外部显示或音频驱动包且对应设备未在使用时，可选择「核对并补装」。应用分别比对两组驱动文件，复用匹配的包，仅登记本次新增的包。
 - 发现外部安装、登记不符或匹配的设备仍在使用时，不执行移除。入库不等于已经连接平板，不会解除原厂的多屏限制。
 - 命令行：`hyperfluent-core cast-drivers status`、`hyperfluent-core cast-drivers install <原始安装包>`、`hyperfluent-core cast-drivers remove`。后两项需要管理员权限。
 
@@ -302,7 +302,7 @@ dotnet build .\cli\HyperFluent.csproj -c Release
 
 **电脑访问手机文件**时，在「远程文件管理 → 访问手机文件」刷新状态。VirtualFileSystem2 负责在 Windows 上挂载文件系统，distfile.exe 是当前小米运行时的文件访问进程。驱动和进程都运行后，仍需按手机提示授权，再在资源管理器中确认能列出和打开文件。
 
-0.6.7 开发版使用 6.0.2.47 独立部署时，可到「组件 → 手机文件访问驱动」选择「检查驱动」。补装范围按原厂机型清单确定。更改前先结束文件访问、停止独立互联并退出原版管家。
+0.6.8 使用 6.0.2.47 独立部署时，可到「组件 → 手机文件访问驱动」选择「检查驱动」。补装范围按原厂机型清单确定。更改前先结束文件访问、停止独立互联并退出原版管家。
 
 - 缺少驱动时选择「安装驱动」，提供同版本小米电脑管家原包并确认管理员授权。
 - 已登记的托管驱动停止运行时，可用同版原包「核对并启用」。检测到外部驱动时，请通过原安装程序管理。
