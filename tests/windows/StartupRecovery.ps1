@@ -226,13 +226,25 @@ function Invoke-LoginStartupCase {
     }
 
     Require ((Get-LoginStartupValue) -ieq $command) 'login startup entry retained through reboot'
+    $launch = @{ ProcessId = $null }
     $desktopInfo = Wait-For 'Windows login startup' {
         $clients = @(Get-CimInstance Win32_Process -Filter "Name='XiaomiPCManager.exe'")
         if ($clients.Count) { throw "Unexpected original client at login pid=$($clients[0].ProcessId)" }
         $items = @(Get-CimInstance Win32_Process -Filter "Name='HyperFluent.Desktop.exe'")
         if ($items.Count -gt 1) { throw "Duplicate login startup processes: $($items.ProcessId -join ',')" }
+        if ($launch.ProcessId -and (!$items.Count -or $items[0].ProcessId -ne $launch.ProcessId)) {
+            throw "Login startup desktop exited before its path was readable: $($launch.ProcessId)"
+        }
         if ($items.Count -eq 0) { return $null }
         $item = $items[0]
+        # At logon CIM can list the new process before exposing its image path.
+        if (!$item.ExecutablePath) {
+            if (!$launch.ProcessId) {
+                $launch.ProcessId = $item.ProcessId
+                Write-Stage "waiting for login executable path pid=$($item.ProcessId)"
+            }
+            return $null
+        }
         if ($item.ExecutablePath -ine $Executable) { throw "Unexpected login startup path: $($item.ExecutablePath)" }
         if ($item.CommandLine -notmatch '(?:^|\s)--background(?:\s|$)') {
             throw "Unexpected login startup command: $($item.CommandLine)"
