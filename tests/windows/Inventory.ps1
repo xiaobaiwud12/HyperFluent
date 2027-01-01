@@ -602,7 +602,7 @@ function Write-NetFilterEvidence($Inventory, [string]$Stage) {
                 $present -and $same -eq $true) 'netfilter2 unregistered and system image retained'
         }
     }
-    if ($scenario -eq 'oem-netfilter') {
+    if ($scenario -in 'oem-netfilter','oem-tm2424') {
         $key = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\netfilter2'
         $plugin = Test-Path -LiteralPath "$official\Plugins\PluginNetProtect.dll" -PathType Leaf
         $packages = @($Inventory.Packages | Where-Object Inf -eq 'netfilter2.inf')
@@ -677,7 +677,8 @@ function Write-LifecycleSnapshot {
         "$($_.Kind)|$($_.Name)|$($_.State)|$($_.Owner)|app=$($_.AppId)|managed=$($_.Managed)|v=$($_.Version)|$($_.Detail)"
     }) -join ';'
     Write-Stage "$prefix accounts $accountText"
-    if ($scenario -in 'device','takeover','coexist','takeover-upgrade','oem-netfilter') {
+    if ($scenario -eq 'oem-tm2424') { Write-OemConfiguration $Stage }
+    if ($scenario -in 'device','takeover','coexist','takeover-upgrade','oem-netfilter','oem-tm2424') {
         Write-NetFilterEvidence $inventory $Stage
     }
 }
