@@ -308,6 +308,7 @@ def check_vfs(messages, device=False):
             "HF VFS baseline clean", signed, "HF VFS baseline api=210 driver=0 device=False mounts=null/0",
             "HF VFS baseline create=-3", "HF VFS complete baseline", "HF VFS only driver added",
             signed, *positive, "HF VFS only driver deleted", "HF reboot before checking VFS removal",
+            "HF ok VFS removal checkpoint",
             "HF VFS registration absent image retained", signed, *negative,
         ]
     else:

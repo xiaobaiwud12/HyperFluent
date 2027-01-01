@@ -469,6 +469,7 @@ class LabRoles(unittest.TestCase):
             "HF VFS installed mounted=list/1", "HF VFS installed enumerated=1", "HF VFS installed read=HF01",
             "HF VFS installed write-readback=HF02 callbacks=1/2/1", "HF VFS installed released=null/0",
             "HF VFS complete installed", "HF VFS only driver deleted", "HF reboot before checking VFS removal",
+            "HF ok VFS removal checkpoint",
             "HF VFS registration absent image retained", signed, "HF VFS removed api=210 driver=0 device=False mounts=null/0",
             "HF VFS removed create=-3", "HF VFS complete removed",
             "HF DIAGNOSTIC PASS device-vfs 0.6.7-rc.8 26100",
