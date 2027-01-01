@@ -1,5 +1,5 @@
 # Dot-sourced only after the per-boot Guest.ps1 evaluation, OEM and elevation checks.
-if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cnotin 'device-vfs','device-vfs-cli','device-vfs-external' -or
+if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cnotin 'device-vfs','device-vfs-cli','device-vfs-external','device-vfs-restart' -or
     $build -ne 26100 -or $board.Manufacturer -cne 'Xiaomi' -or $board.Product -cne 'TM2420' -or
     (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluent/Disposable' -or
     $runtime -cne '6.0.2.47' -or $version -cnotmatch '^\d+\.\d+\.\d+-rc\.[1-9]\d?$' -or
@@ -37,6 +37,21 @@ function Assert-VfsRegistration {
         $config.ErrorControl -eq 0 -and !$config.Group -and !$config.DependOnService -and
         $service.State -eq 'Running') 'exact OEM VFS registration running'
     Assert-VfsFile
+}
+
+function Assert-DeploymentIdentity([string]$Stage) {
+    Require ((Core @('verify',$managed)).runtime -ceq $runtime) "verified managed runtime $Stage"
+    $id = & fsutil.exe file queryfileid $managed
+    Require ($LASTEXITCODE -eq 0 -and $id -match '0x[0-9a-f]+') 'runtime directory file ID'
+    $identity = "$lab\managed-id.txt"
+    if ($Stage -eq 'previous') {
+        [IO.File]::WriteAllText($identity,$id)
+    } else {
+        Require ($id -ceq [IO.File]::ReadAllText($identity)) 'original runtime directory retained'
+    }
+    $owned = @((Core @('services','status')) | Where-Object { $_.name -in $serviceNames -and $_.state -eq 'running' })
+    Require (!(Compare-Object $serviceNames @($owned.name))) 'six managed services running'
+    Write-Stage "VFS deployment $Stage"
 }
 
 function Invoke-Probe([string]$Stage) {
@@ -83,6 +98,20 @@ if (Test-Path -LiteralPath $phase) {
         shutdown.exe /s /t 0
         return
     }
+    if ($scenario -eq 'device-vfs-restart') {
+        Require ([IO.File]::ReadAllText($phase) -ceq "registered-$version-$runtime") 'VFS registered checkpoint'
+        Assert-Installed
+        Assert-Product Candidate $version
+        Write-LifecycleSnapshot 'after-registered-restart'
+        Assert-VfsRegistration
+        Assert-DeploymentIdentity 'restarted'
+        $state = (Core @('vfs-drivers','status')).state
+        Write-Stage "VFS registered status=$state"
+        Require ($state -ceq 'installed') 'registered driver still owned after restart'
+        Invoke-Probe 'installed'
+        Complete-VfsMsi
+        return
+    }
     Require ([IO.File]::ReadAllText($phase) -ceq "$scenario-$version-$runtime") 'VFS removal checkpoint'
     Assert-Installed
     Require ((Core @('verify',$managed)).runtime -eq $runtime) 'same HF deployment after restart'
@@ -108,13 +137,24 @@ Assert-Clean
 Assert-NoVfs
 Require (!(Test-Path $official) -and !(Test-Path $managed) -and !(Test-Path $copy)) 'clean device guest'
 [IO.File]::WriteAllText($sentinel,'preserve')
+if ($scenario -eq 'device-vfs-restart') {
+    Install-Msi Previous
+    Assert-Product Previous '0.6.6'
+    Require ((Core @('inspect',$original)).runtime -eq $runtime) 'previous signed primary installer'
+    Core @('setup',$original,'--device-service=TM2420') | Out-Null
+    Assert-DeploymentIdentity 'previous'
+}
 Install-Msi Candidate
 Assert-Installed
 Assert-Product Candidate $version
 Assert-Payload
 Require ((Core @('inspect',$original)).runtime -eq $runtime) 'signed primary installer'
-Core @('setup',$original,'--device-service=TM2420') | Out-Null
-Require ((Core @('verify',$managed)).runtime -eq $runtime) 'HF managed deployment verified'
+if ($scenario -eq 'device-vfs-restart') {
+    Assert-DeploymentIdentity 'upgraded'
+} else {
+    Core @('setup',$original,'--device-service=TM2420') | Out-Null
+    Require ((Core @('verify',$managed)).runtime -eq $runtime) 'HF managed deployment verified'
+}
 Write-LifecycleSnapshot 'managed-vfs-baseline'
 Write-Stage "device payload dll=$(Test-Path $library) sys=$(Test-Path $source)"
 Assert-NoVfs
@@ -126,12 +166,18 @@ Write-Stage "device VFS source signature=$($signature.Status) version=$((Get-Ite
 Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -ceq 'Xiaomi Communications Co., Ltd.' -and
     (Get-Item $source).VersionInfo.FileVersion -ceq '2.1.0.1001') 'signed original VFS driver'
 Assert-NoVfs
-if ($scenario -eq 'device-vfs-cli') {
+if ($scenario -in 'device-vfs-cli','device-vfs-restart') {
     Require ((Core @('vfs-drivers','status')).state -ceq 'missing') 'initial VFS missing'
     Require ((Core @('vfs-drivers','install',$original)).state -ceq 'installed') 'VFS CLI install'
     Assert-VfsRegistration
     Require ((Core @('vfs-drivers','status')).state -ceq 'installed') 'VFS installed readback'
     Write-Stage 'VFS CLI installed'
+    if ($scenario -eq 'device-vfs-restart') {
+        [IO.File]::WriteAllText($phase,"registered-$version-$runtime")
+        Write-Stage 'reboot before checking registered VFS'
+        shutdown.exe /r /t 0
+        return
+    }
     Invoke-Probe 'installed'
     Core @('services','remove','XiaomiService','dist_service') | Out-Null
     Require (!(Get-Service -Name XiaomiService,dist_service -ErrorAction SilentlyContinue)) 'base services detached'
