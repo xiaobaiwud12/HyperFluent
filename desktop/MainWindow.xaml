@@ -430,6 +430,18 @@
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="CameraDriversAction" Content="检查摄像头驱动" Click="ManagePadDrivers"/>
                             </Grid>
+                            <Grid x:Name="VfsDriversPanel" Visibility="Collapsed" Style="{StaticResource Panel}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Image Source="ms-appx:///Assets/Icons/remoteFileManagement.svg" Width="32" Height="32"/>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="手机文件访问驱动" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                    <TextBlock Style="{StaticResource Detail}" Text="可选。用于在电脑上访问手机文件，仍需在手机端授权。"/>
+                                    <TextBlock x:Name="VfsDriversHint" Style="{StaticResource Detail}" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Center">
+                                    <Button x:Name="VfsDriversAction" Content="检查驱动" Click="ManageVfsDrivers"/>
+                                    <Button x:Name="VfsRemove" Content="移除驱动" Visibility="Collapsed" Click="ManageVfsDrivers"/>
+                                </StackPanel>
+                            </Grid>
                             <TextBlock Text="进程" Style="{StaticResource Section}"/>
                             <StackPanel x:Name="ProcessRows" Spacing="6"/>
                             <TextBlock Text="系统服务" Style="{StaticResource Section}"/>

@@ -58,4 +58,5 @@ foreach (string version in new[] { "0.6.7", "0.6.8" })
 Check(InstallerFeedback.Review("3010:0.6.7", "0.6.6")?.Contains("重启") == true, "restart before upgrade");
 Check(InstallerFeedback.Review("3010:0.6.7", "0.6.7")?.Contains("重启") == true, "restart after upgrade");
 Check(InstallerFeedback.Review("3010:bad", "0.6.7") == null, "invalid update record");
+await MainWindow.CheckVfs(Check);
 Console.WriteLine($"PASS {checks} interaction checks");
