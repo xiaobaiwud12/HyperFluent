@@ -496,6 +496,22 @@ class LabRoles(unittest.TestCase):
             overlay.return_value = "\n".join(trace).replace("removed create=-3", "removed create=0")
             with self.assertRaises(RuntimeError):
                 lab.run_checks(settings, target)
+            cli = [*trace[:5], "HF ok VFS CLI install", "HF ok VFS installed readback", "HF VFS CLI installed",
+                   *trace[6:10], "HF VFS protected mount", *trace[10:15], "HF ok VFS pending removal 3010",
+                   "HF ok VFS pending status", "HF VFS detached after base services", *trace[16:-1],
+                   "HF VFS reinstalled", "HF reboot before checking VFS MSI removal", "HF VFS MSI registration removed"]
+            external = [*trace[:5], "HF VFS external image protected", "HF VFS external service protected",
+                        "HF reboot before checking VFS MSI removal", "HF VFS external registration retained"]
+            for scenario, stages in (("device-vfs-cli", cli), ("device-vfs-external", external)):
+                settings.scenario = scenario
+                lab.configure_guest(settings)
+                self.assertEqual(settings.base_key, "11-device")
+                overlay.return_value = "\n".join(stages + [f"HF DIAGNOSTIC PASS {scenario} 0.6.7-rc.8 26100"])
+                lab.run_checks(settings, target)
+                for i in range(len(stages)):
+                    with self.assertRaises(RuntimeError):
+                        lab.check_vfs("\n".join(stages[:i] + stages[i+1:]), scenario)
+            receipt.assert_not_called()
 
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")

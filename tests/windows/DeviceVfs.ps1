@@ -1,5 +1,5 @@
 # Dot-sourced only after the per-boot Guest.ps1 evaluation, OEM and elevation checks.
-if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cne 'device-vfs' -or
+if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cnotin 'device-vfs','device-vfs-cli','device-vfs-external' -or
     $build -ne 26100 -or $board.Manufacturer -cne 'Xiaomi' -or $board.Product -cne 'TM2420' -or
     (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluent/Disposable' -or
     $runtime -cne '6.0.2.47' -or $version -cnotmatch '^\d+\.\d+\.\d+-rc\.[1-9]\d?$' -or
@@ -44,12 +44,45 @@ function Invoke-Probe([string]$Stage) {
     Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -ceq '北京小米智能科技有限公司' -and
         (Get-Item -LiteralPath $copy).VersionInfo.FileVersion -ceq '2.1.0.1000' -and
         (Get-FileHash -LiteralPath $copy).Hash -ceq (Get-FileHash -LiteralPath $library).Hash) 'same signed Xiaomi dokan2.dll 2.1.0.1000'
-    [OemVfs]::Probe(($Stage -eq 'installed'), [Action[string]]{ param($line) Write-Stage "VFS $Stage $line" })
+    [OemVfs]::Probe(($Stage -eq 'installed'), [Action[string]]{
+        param($line)
+        Write-Stage "VFS $Stage $line"
+        if ($scenario -eq 'device-vfs-cli' -and $line -ceq 'mounted=list/1') {
+            Core @('vfs-drivers','remove') -ExpectedError '仍有挂载'
+            Core @('uninstall-preview',$original) -ExpectedError '仍有挂载'
+            Write-Stage 'VFS protected mount'
+        }
+    })
     Write-Stage "VFS complete $Stage"
 }
 
 Add-Type -TypeDefinition ([IO.File]::ReadAllText("$PSScriptRoot\OemVfs.cs"))
+function Complete-VfsMsi {
+    [IO.File]::Copy($source,"$lab\reference.sys")
+    Invoke-ManagedRemoval
+    Require ($script:msiCode -eq 3010) 'device MSI restart'
+    [IO.File]::WriteAllText($phase, "msi-$scenario-$version-$runtime")
+    Write-Stage 'reboot before checking VFS MSI removal'
+    shutdown.exe /r /t 0
+}
+
 if (Test-Path -LiteralPath $phase) {
+    if ($scenario -ne 'device-vfs' -and [IO.File]::ReadAllText($phase) -ceq "msi-$scenario-$version-$runtime") {
+        $source = "$lab\reference.sys"
+        Write-LifecycleSnapshot 'after-uninstall-restart'
+        Assert-Removed
+        if ($scenario -eq 'device-vfs-external') {
+            Assert-VfsRegistration
+            Write-Stage 'VFS external registration retained'
+        } else {
+            Assert-NoVfs -Retained
+            Assert-VfsFile
+            Write-Stage 'VFS MSI registration removed'
+        }
+        Write-Stage "PASS $scenario $version $build"
+        shutdown.exe /s /t 0
+        return
+    }
     Require ([IO.File]::ReadAllText($phase) -ceq "$scenario-$version-$runtime") 'VFS removal checkpoint'
     Assert-Installed
     Require ((Core @('verify',$managed)).runtime -eq $runtime) 'same HF deployment after restart'
@@ -57,6 +90,15 @@ if (Test-Path -LiteralPath $phase) {
     Assert-VfsFile
     Write-Stage 'VFS registration absent image retained'
     Invoke-Probe 'removed'
+    if ($scenario -eq 'device-vfs-cli') {
+        Core @('services','start','XiaomiService','dist_service') | Out-Null
+        Require ((Core @('vfs-drivers','status')).state -ceq 'missing') 'detached image reusable'
+        Require ((Core @('vfs-drivers','install',$original)).state -ceq 'installed') 'reinstall with retained image'
+        Assert-VfsRegistration
+        Write-Stage 'VFS reinstalled'
+        Complete-VfsMsi
+        return
+    }
     Write-Stage "PASS $scenario $version $build"
     shutdown.exe /s /t 0
     return
@@ -84,13 +126,45 @@ Write-Stage "device VFS source signature=$($signature.Status) version=$((Get-Ite
 Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -ceq 'Xiaomi Communications Co., Ltd.' -and
     (Get-Item $source).VersionInfo.FileVersion -ceq '2.1.0.1001') 'signed original VFS driver'
 Assert-NoVfs
+if ($scenario -eq 'device-vfs-cli') {
+    Require ((Core @('vfs-drivers','status')).state -ceq 'missing') 'initial VFS missing'
+    Require ((Core @('vfs-drivers','install',$original)).state -ceq 'installed') 'VFS CLI install'
+    Assert-VfsRegistration
+    Require ((Core @('vfs-drivers','status')).state -ceq 'installed') 'VFS installed readback'
+    Write-Stage 'VFS CLI installed'
+    Invoke-Probe 'installed'
+    Core @('services','remove','XiaomiService','dist_service') | Out-Null
+    Require (!(Get-Service -Name XiaomiService,dist_service -ErrorAction SilentlyContinue)) 'base services detached'
+    Core @('uninstall',$original) -ExpectedError '请先移除托管文件服务驱动'
+    Core @('vfs-drivers','remove') -VfsRestart
+    Require ((Core @('vfs-drivers','status')).state -ceq 'pending') 'VFS pending status'
+    Write-Stage 'VFS detached after base services'
+    [IO.File]::WriteAllText($phase,"$scenario-$version-$runtime")
+    Write-Stage 'reboot before checking VFS removal'
+    shutdown.exe /r /t 0
+    return
+}
 [IO.File]::Copy($source, $systemFile)
 Assert-VfsFile
+if ($scenario -eq 'device-vfs-external') {
+    Require ((Core @('vfs-drivers','status')).state -ceq 'external') 'external image alone'
+    Core @('vfs-drivers','install',$original) -ExpectedError 'external'
+    Assert-NoVfs -Retained
+    Write-Stage 'VFS external image protected'
+}
 & "$env:SystemRoot\System32\sc.exe" create $driver type= filesys start= auto error= ignore binPath= $image
 Require ($LASTEXITCODE -eq 0) "create VFS code=$LASTEXITCODE"
 & "$env:SystemRoot\System32\sc.exe" start $driver
 Require ($LASTEXITCODE -eq 0) "start VFS code=$LASTEXITCODE"
 Assert-VfsRegistration
+if ($scenario -eq 'device-vfs-external') {
+    Require ((Core @('vfs-drivers','status')).state -ceq 'external') 'external service'
+    Require ((Core @('vfs-drivers','remove')).state -ceq 'external') 'no external removal'
+    Assert-VfsRegistration
+    Write-Stage 'VFS external service protected'
+    Complete-VfsMsi
+    return
+}
 Write-Stage 'VFS only driver added'
 Invoke-Probe 'installed'
 Assert-VfsRegistration

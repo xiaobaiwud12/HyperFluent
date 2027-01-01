@@ -12,13 +12,14 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
+DEVICE_VFS = ("device-vfs", "device-vfs-cli", "device-vfs-external")
 
 
 def configure_guest(settings):
     settings.build = "19044" if settings.os == "10" else "26100"
     settings.role = {"takeover": "oem", "takeover-upgrade": "oem", "coexist": "oem",
                      "oem-netfilter": "oem", "oem-tm2424": "oem", "device": "device",
-                     "device-vfs": "device"}.get(settings.scenario, "standard")
+                     **dict.fromkeys(DEVICE_VFS, "device")}.get(settings.scenario, "standard")
     oem = settings.role != "standard"
     settings.base_key = f"{settings.os}-{settings.role}" if oem else settings.os
     # The device service needs the separator. Each boot task accepts exactly one ID.
@@ -290,7 +291,7 @@ def run_oem_control(settings, target, base):
         (target / "disk.qcow2").unlink()
 
 
-def check_vfs(messages, device=False):
+def check_vfs(messages, scenario="oem-tm2424"):
     signed = "HF ok same signed Xiaomi dokan2.dll 2.1.0.1000"
     positive = [
         "HF VFS installed api=210 driver=400 device=True mounts=null/0",
@@ -303,14 +304,21 @@ def check_vfs(messages, device=False):
         "HF VFS removed api=210 driver=0 device=False mounts=null/0",
         "HF VFS removed create=-3", "HF VFS complete removed",
     ]
-    if device:
-        expected = [
-            "HF VFS baseline clean", signed, "HF VFS baseline api=210 driver=0 device=False mounts=null/0",
-            "HF VFS baseline create=-3", "HF VFS complete baseline", "HF VFS only driver added",
-            signed, *positive, "HF VFS only driver deleted", "HF reboot before checking VFS removal",
-            "HF ok VFS removal checkpoint",
-            "HF VFS registration absent image retained", signed, *negative,
-        ]
+    baseline = ["HF VFS baseline clean", signed, "HF VFS baseline api=210 driver=0 device=False mounts=null/0",
+                "HF VFS baseline create=-3", "HF VFS complete baseline"]
+    removal = ["HF reboot before checking VFS removal", "HF ok VFS removal checkpoint",
+               "HF VFS registration absent image retained", signed, *negative]
+    if scenario == "device-vfs":
+        expected = [*baseline, "HF VFS only driver added", signed, *positive, "HF VFS only driver deleted", *removal]
+    elif scenario == "device-vfs-cli":
+        positive.insert(3, "HF VFS protected mount")
+        expected = [*baseline, "HF ok VFS CLI install", "HF ok VFS installed readback", "HF VFS CLI installed",
+                    signed, *positive, "HF ok VFS pending removal 3010", "HF ok VFS pending status",
+                    "HF VFS detached after base services", *removal, "HF VFS reinstalled",
+                    "HF reboot before checking VFS MSI removal", "HF VFS MSI registration removed"]
+    elif scenario == "device-vfs-external":
+        expected = [*baseline, "HF VFS external image protected", "HF VFS external service protected",
+                    "HF reboot before checking VFS MSI removal", "HF VFS external registration retained"]
     else:
         expected = [
             "HF reboot before checking OEM installation",
@@ -342,7 +350,7 @@ def run_checks(settings, target, startup_recovery=False):
             raise ValueError("Local RC requires a diagnostic-only non-update scenario")
     elif not re.fullmatch(version, settings.version):
         raise ValueError("Invalid package version")
-    if settings.scenario == "device-vfs" and (
+    if settings.scenario in DEVICE_VFS and (
             not local_rc or settings.base_key != "11-device" or settings.tier != "primary"
             or not settings.installer or not settings.accept_xiaomi_terms or startup_recovery):
         raise ValueError("VFS requires a diagnostic-only local Win11 device RC and accepted primary installer")
@@ -382,7 +390,7 @@ def run_checks(settings, target, startup_recovery=False):
         files["StartupRecovery.ps1"] = guest_script("StartupRecovery.ps1", settings)
     if settings.scenario == "reentry":
         files["Reentry.ps1"] = guest_script("Reentry.ps1", settings)
-    if settings.scenario == "device-vfs":
+    if settings.scenario in DEVICE_VFS:
         files["DeviceVfs.ps1"] = guest_script("DeviceVfs.ps1", settings)
         files["OemVfs.cs"] = (HERE / "OemVfs.cs").read_bytes()
     if diagnostic:
@@ -417,8 +425,8 @@ def run_checks(settings, target, startup_recovery=False):
         files["WebView.zip"] = Path(settings.webview)
     messages = run_overlay(settings, target, base, files)
     check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery)
-    if settings.scenario == "device-vfs":
-        check_vfs(messages, device=True)
+    if settings.scenario in DEVICE_VFS:
+        check_vfs(messages, settings.scenario)
     if not diagnostic:
         write_receipt(target, settings, build, packages, messages, startup_recovery)
     if settings.discard:
@@ -501,12 +509,12 @@ def main():
     parser.add_argument("--version")
     parser.add_argument("--scenario", choices=[
         "lifecycle", "clean", "interrupt", "pickers", "managed", "account", "device", "takeover",
-        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry", "oem-netfilter", "oem-tm2424", "device-vfs",
+        "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry", "oem-netfilter", "oem-tm2424", *DEVICE_VFS,
     ], default="lifecycle")
     settings = parser.parse_args()
     if settings.vfs_probe and settings.scenario != "oem-tm2424":
         parser.error("--vfs-probe requires the TM2424 OEM control")
-    if settings.scenario in ("recovery-064", "reentry", "oem-netfilter", "oem-tm2424", "device-vfs") and settings.action != "run":
+    if settings.scenario in ("recovery-064", "reentry", "oem-netfilter", "oem-tm2424", *DEVICE_VFS) and settings.action != "run":
         parser.error("Recovery is a run-only diagnostic")
     if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
         if settings.tier != "primary" or settings.fixture or (settings.version == "0.6.4" and not settings.redist):
@@ -531,7 +539,7 @@ def main():
         if settings.scenario == "update":
             required["--fixture"] = settings.fixture
         if settings.scenario in ("managed", "account", "device", "takeover", "coexist", "managed-upgrade",
-                                 "takeover-upgrade", "reentry", "oem-netfilter", "oem-tm2424", "device-vfs"):
+                                 "takeover-upgrade", "reentry", "oem-netfilter", "oem-tm2424", *DEVICE_VFS):
             required["--installer"] = settings.installer
             required["--accept-xiaomi-terms"] = settings.accept_xiaomi_terms
         if settings.scenario == "coexist":
