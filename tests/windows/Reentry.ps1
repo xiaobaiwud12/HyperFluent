@@ -174,6 +174,8 @@ if (Test-Path $managed) {
     Assert-Preserved $retained
 }
 Write-Stage 'reentry removal resumed'
-$next = @{ version = $version; suffix = ($retained -split '-')[-1]; interruptedPid = $interruptedPid }
+$next = @{ version = $version.ToString(); suffix = ($retained -split '-')[-1]; interruptedPid = $interruptedPid }
 [IO.File]::WriteAllText($phase, ($next | ConvertTo-Json))
+$saved = [IO.File]::ReadAllText($phase) | ConvertFrom-Json
+Require ($saved.version -ceq $version -and "$managed-保留-$($saved.suffix)" -ceq $retained) 'serialized removal checkpoint'
 $script:reentryReboot = $true
