@@ -47,6 +47,29 @@ function Write-OemConfiguration([string]$Stage) {
     }
 }
 
+function Test-OemVfs([string]$Stage) {
+    if (!(Test-Path -LiteralPath "$PSScriptRoot\OemVfs.cs")) { return }
+    Require ($scenario -ceq 'oem-tm2424' -and [Environment]::Is64BitProcess) 'VFS control guest'
+    $dll = "$lab\dokan2.dll"
+    $record = "$lab\dokan2-reference.txt"
+    $driver = Get-CimInstance Win32_SystemDriver -Filter "Name='VirtualFileSystem2'"
+    if ($Stage -eq 'installed') {
+        Require ($driver.State -eq 'Running' -and !(Test-Path -LiteralPath $dll)) 'VFS running before probe'
+        $source = "$official\MiSmartShare\dokan2.dll"
+        [IO.File]::WriteAllText($record, (Get-FileHash -LiteralPath $source).Hash)
+        [IO.File]::Copy($source, $dll)
+    } else {
+        Require (!$driver -and !(Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\VirtualFileSystem2')) 'VFS absent before control'
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $dll
+    Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -ceq '北京小米智能科技有限公司' -and
+        (Get-Item -LiteralPath $dll).VersionInfo.FileVersion -ceq '2.1.0.1000' -and
+        (Get-FileHash -LiteralPath $dll).Hash -ceq [IO.File]::ReadAllText($record)) 'same signed Xiaomi dokan2.dll 2.1.0.1000'
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText("$PSScriptRoot\OemVfs.cs"))
+    [OemVfs]::Probe(($Stage -eq 'installed'), [Action[string]]{ param($line) Write-Stage "VFS $Stage $line" })
+    Write-Stage "VFS complete $Stage"
+}
+
 Assert-Clean
 $client = "$clients\XiaomiPCManager"
 $uninstaller = "$official\Uninstall.exe"
@@ -56,6 +79,7 @@ if ($checkpoint -ceq "removed-$scenario-$runtime") {
     Require ($null -ne $final.Present) 'final OEM driver inventory'
     $result = if ($final.Present) { 'retained' } else { 'removed' }
     Require (!(Test-Path $client) -and !(Test-Path "$official\XiaomiPCManager.exe")) 'OEM client removed after reboot'
+    Test-OemVfs 'removed'
     Write-Stage "OEM control $result"
     Write-Stage "PASS $scenario $version $build"
     shutdown.exe /s /t 0
@@ -65,6 +89,7 @@ if ($checkpoint -ceq "removed-$scenario-$runtime") {
 if (Test-Path -LiteralPath $phase) {
     Require ($scenario -ceq 'oem-tm2424' -and $checkpoint -ceq "installed-$scenario-$runtime") 'matched OEM install checkpoint'
     Write-LifecycleSnapshot 'after-install-restart' | Out-Null
+    Test-OemVfs 'installed'
 } else {
     $baseline = Write-LifecycleSnapshot 'baseline'
     Require (!(Test-Path (Split-Path $official)) -and !(Test-Path $client) -and

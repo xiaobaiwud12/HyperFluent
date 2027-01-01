@@ -273,6 +273,8 @@ def run_oem_control(settings, target, base):
         settings.hardware[index] = "type=2,manufacturer=Xiaomi,product=TM2424,serial=DisposableBoard"
     files = {name: guest_script(name, settings) for name in
              ("Guest.ps1", "Ui.ps1", "Inventory.ps1", "Runtime.ps1", "OemNetFilter.ps1")}
+    if getattr(settings, "vfs_probe", False):
+        files["OemVfs.cs"] = (HERE / "OemVfs.cs").read_bytes()
     files.update({"Scenario.txt": settings.scenario.encode("ascii"), "Version.txt": b"6.0.2.47", "Runtime.txt": b"6.0.2.47",
                   "Source.txt": f"diagnostic scripts={script} OEM only".encode("ascii"),
                   "Xiaomi.exe": Path(settings.installer)})
@@ -280,9 +282,38 @@ def run_oem_control(settings, target, base):
         files["Evaluation.json"] = json.dumps(settings.evaluation).encode("ascii")
     messages = run_overlay(settings, target, base, files)
     check_result(messages, settings.scenario, "6.0.2.47", settings.build, True, False)
+    if getattr(settings, "vfs_probe", False):
+        check_vfs(messages)
     if settings.discard:
         (target / "test.iso").unlink()
         (target / "disk.qcow2").unlink()
+
+
+def check_vfs(messages):
+    signed = "HF ok same signed Xiaomi dokan2.dll 2.1.0.1000"
+    expected = [
+        "HF reboot before checking OEM installation",
+        "HF ok VFS control guest", "HF ok VFS running before probe", signed,
+        "HF VFS installed api=210 driver=400 device=True mounts=null/0",
+        "HF VFS installed create=0", "HF VFS installed mounted=list/1",
+        "HF VFS installed enumerated=1", "HF VFS installed read=HF01",
+        re.compile(r"HF VFS installed write-readback=HF02 callbacks=[1-9]\d*/[1-9]\d*/[1-9]\d*"),
+        "HF VFS installed released=null/0", "HF VFS complete installed",
+        "HF OEM control installed TM2424", "HF OEM control uninstalled",
+        "HF reboot before checking OEM removal",
+        "HF ok VFS control guest", "HF ok VFS absent before control", signed,
+        "HF VFS removed api=210 driver=0 device=False mounts=null/0",
+        "HF VFS removed create=-3", "HF VFS complete removed",
+    ]
+    prefixes = ("HF VFS ", "HF ok VFS ", "HF ok same signed ", "HF reboot before ",
+                "HF OEM control installed ", "HF OEM control uninstalled")
+    observed = [line for line in messages.splitlines() if line.startswith(prefixes)]
+    if len(observed) != len(expected):
+        raise RuntimeError("Incomplete VFS control or unexpected result")
+    for required, line in zip(expected, observed):
+        matches = required.fullmatch(line) if isinstance(required, re.Pattern) else required == line
+        if not matches:
+            raise RuntimeError(f"Unexpected VFS evidence: {line}")
 
 
 def run_checks(settings, target, startup_recovery=False):
@@ -441,6 +472,7 @@ def main():
     parser.add_argument("--tier", choices=["primary", "compatible"], default="primary")
     parser.add_argument("--discard", action="store_true")
     parser.add_argument("--startup-recovery", action="store_true")
+    parser.add_argument("--vfs-probe", action="store_true")
     parser.add_argument("--redist")
     parser.add_argument("--webview")
     parser.add_argument("--version")
@@ -449,6 +481,8 @@ def main():
         "coexist", "update", "managed-upgrade", "takeover-upgrade", "recovery-064", "reentry", "oem-netfilter", "oem-tm2424",
     ], default="lifecycle")
     settings = parser.parse_args()
+    if settings.vfs_probe and settings.scenario != "oem-tm2424":
+        parser.error("--vfs-probe requires the TM2424 OEM control")
     if settings.scenario in ("recovery-064", "reentry", "oem-netfilter", "oem-tm2424") and settings.action != "run":
         parser.error("Recovery is a run-only diagnostic")
     if settings.action == "run" and settings.scenario in ("managed-upgrade", "takeover-upgrade"):
