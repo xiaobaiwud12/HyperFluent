@@ -110,7 +110,7 @@ public static class OemVfs
         return QueryDosDevice(name, new StringBuilder(1024), 1024) > 0;
     }
 
-    public static void Probe(Action<string> log)
+    public static void Probe(bool installed, Action<string> log)
     {
         if (Environment.MachineName != "HF-LAB" || IntPtr.Size != 8 || Assigned(Drive))
             throw new InvalidOperationException("Requires a disposable x64 guest and free R:");
@@ -128,8 +128,11 @@ public static class OemVfs
         try
         {
             string before = Mounts();
-            log("api=" + DokanVersion() + " driver=" + DokanDriverVersion() +
-                " device=" + Assigned("VirtualFileSystem_2") + " mounts=" + before);
+            uint api = DokanVersion(), driver = DokanDriverVersion();
+            bool device = Assigned("VirtualFileSystem_2");
+            log("api=" + api + " driver=" + driver + " device=" + device + " mounts=" + before);
+            if (api != 210 || driver != (installed ? 400 : 0) || device != installed || before != "null/0")
+                throw new IOException("unexpected VFS baseline");
             // DOKAN_OPTIONS: version 210, single worker, current session only.
             options[0] = 210;
             options[2] = 1;
@@ -140,10 +143,14 @@ public static class OemVfs
             IntPtr instance;
             int status = DokanCreateFileSystem(config.AddrOfPinnedObject(), operations.AddrOfPinnedObject(), out instance);
             log("create=" + status);
-            if (status != 0) return;
+            if (!installed && status == -3) return;
+            if (status != 0) throw new IOException("unexpected mount failure");
             try
             {
-                log("mounted=" + Mounts());
+                if (!installed) throw new IOException("mounted without VFS");
+                string mounted = Mounts();
+                log("mounted=" + mounted);
+                if (mounted != "list/1") throw new IOException("unexpected mount count");
                 var files = Directory.GetFiles(Drive + @"\");
                 if (files.Length != 1 || files[0] != Drive + Leaf || finds == 0)
                     throw new IOException("directory enumeration");
@@ -161,7 +168,6 @@ public static class OemVfs
                     throw new IOException("write or readback");
                 log("write-readback=HF02 callbacks=" + finds + "/" + reads + "/" + writes);
             }
-            catch (IOException error) { log("io-failed=" + error.HResult + " " + error.Message); }
             finally { DokanCloseHandle(instance); }
             string after = Mounts();
             if (Assigned(Drive) || after != before) throw new IOException("mount still present");

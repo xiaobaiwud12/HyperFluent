@@ -66,7 +66,7 @@ function Test-OemVfs([string]$Stage) {
         (Get-Item -LiteralPath $dll).VersionInfo.FileVersion -ceq '2.1.0.1000' -and
         (Get-FileHash -LiteralPath $dll).Hash -ceq [IO.File]::ReadAllText($record)) 'same signed Xiaomi dokan2.dll 2.1.0.1000'
     Add-Type -TypeDefinition ([IO.File]::ReadAllText("$PSScriptRoot\OemVfs.cs"))
-    [OemVfs]::Probe([Action[string]]{ param($line) Write-Stage "VFS $Stage $line" })
+    [OemVfs]::Probe(($Stage -eq 'installed'), [Action[string]]{ param($line) Write-Stage "VFS $Stage $line" })
     Write-Stage "VFS complete $Stage"
 }
 

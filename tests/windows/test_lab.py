@@ -412,10 +412,41 @@ class LabRoles(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Incomplete VFS"):
                 lab.run_checks(settings, self.base / "diag-vfs")
             lab.configure_guest(settings)
-            overlay.return_value = "\n".join(trace[:2] + ["HF VFS complete installed"] + trace[2:5]
-                                             + ["HF VFS complete removed"] + trace[5:])
+            signed = "HF ok same signed Xiaomi dokan2.dll 2.1.0.1000"
+            installed = [
+                "HF ok VFS control guest", "HF ok VFS running before probe", signed,
+                "HF VFS installed api=210 driver=400 device=True mounts=null/0",
+                "HF VFS installed create=0", "HF VFS installed mounted=list/1",
+                "HF VFS installed enumerated=1", "HF VFS installed read=HF01",
+                "HF VFS installed write-readback=HF02 callbacks=1/2/1",
+                "HF VFS installed released=null/0", "HF VFS complete installed",
+            ]
+            removed = [
+                "HF ok VFS control guest", "HF ok VFS absent before control", signed,
+                "HF VFS removed api=210 driver=0 device=False mounts=null/0",
+                "HF VFS removed create=-3", "HF VFS complete removed",
+            ]
+            full = trace[:2] + installed + trace[2:5] + removed + trace[5:]
+            overlay.return_value = "\n".join(full)
             lab.run_checks(settings, self.base / "diag-vfs")
             self.assertIn("OemVfs.cs", overlay.call_args.args[3])
+            for i in range(1, len(full) - 2):
+                with self.assertRaises(RuntimeError):
+                    lab.check_vfs("\n".join(full[:i] + full[i+1:]))
+            for valid, bad in (("installed create=0", "installed create=-3"),
+                               ("removed create=-3", "removed create=0"),
+                               ("removed create=-3", "removed create=-5"),
+                               ("driver=400", "driver=0"), ("HF02", "HF01"),
+                               ("HF02 callbacks=1/2/1", "HF02"),
+                               ("callbacks=1/2/1", "callbacks=1/2"),
+                               ("callbacks=1/2/1", "callbacks=1/2/1/1"),
+                               ("callbacks=1/2/1", "callbacks=1/2/0"),
+                               ("HF VFS complete installed", "HF VFS installed io-failed=5\nHF VFS complete installed"),
+                               ("HF VFS complete removed", "HF VFS complete removed\nHF VFS complete removed")):
+                with self.assertRaises(RuntimeError):
+                    lab.check_vfs(overlay.return_value.replace(valid, bad))
+            with self.assertRaises(RuntimeError):
+                lab.check_vfs("\n".join(trace[:2] + removed + trace[2:5] + installed + trace[5:]))
             for i in range(len(trace)):
                 with self.assertRaises(RuntimeError):
                     lab.check_result("\n".join(trace[:i] + trace[i+1:]), settings.scenario, "6.0.2.47",
