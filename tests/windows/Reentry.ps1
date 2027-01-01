@@ -1,9 +1,8 @@
 # Loaded only after Guest.ps1 has checked the disposable guest and evaluation window.
 if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cne 'reentry' -or
     $build -ne 26100 -or $runtime -cne '6.0.2.47' -or
-    (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable' -or
-    $version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]?$' -or
-    !(Test-Path "$PSScriptRoot\Source.txt")) { throw 'Requires disposable local Win11 RC diagnostic' }
+    (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluentDisposable') { throw 'Requires disposable standard Win11 guest' }
+Assert-ControlSource
 
 $parent = Split-Path $managed
 $journal = "$parent\.removing-$runtime"

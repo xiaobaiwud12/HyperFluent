@@ -145,6 +145,25 @@ function Install-VcRuntime {
 if ($scenario -in 'lifecycle','update' -and !(Test-Path $phase) -and (Test-Path "$PSScriptRoot\VcRedist.exe")) {
     Install-VcRuntime
 }
+function Assert-ControlSource {
+    $source = "$PSScriptRoot\Source.txt"
+    $candidate = "$PSScriptRoot\Candidate.txt"
+    $escaped = [regex]::Escape($version)
+    if (Test-Path $source) {
+        if ((Test-Path $candidate) -or $version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]?$' -or
+            [IO.File]::ReadAllText($source) -cnotmatch "^diagnostic scripts=[0-9a-f]{40} local=$escaped\z") {
+            throw 'Invalid local control source'
+        }
+        return
+    }
+    $identity = [IO.File]::ReadAllText($candidate)
+    if ($scenario -cnotin 'reentry','device-vfs-cli','device-vfs-external' -or
+        $version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+        $identity -cnotmatch "^candidate v$escaped-rc\.[1-9][0-9]* commit=[0-9a-f]{40} run=[1-9][0-9]* attempt=[1-9][0-9]*\z") {
+        throw 'Invalid candidate control source'
+    }
+    Write-Stage $identity
+}
 if ($scenario -in 'device-vfs','device-vfs-cli','device-vfs-external','device-vfs-restart') {
     . "$PSScriptRoot\Payload.ps1"
     . "$PSScriptRoot\Runtime.ps1" -HelpersOnly
