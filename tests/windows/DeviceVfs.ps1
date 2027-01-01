@@ -2,10 +2,10 @@
 if ($env:COMPUTERNAME -cne 'HF-LAB' -or !$Serial -or $scenario -cnotin 'device-vfs','device-vfs-cli','device-vfs-external','device-vfs-restart' -or
     $build -ne 26100 -or $board.Manufacturer -cne 'Xiaomi' -or $board.Product -cne 'TM2420' -or
     (Get-CimInstance Win32_BIOS).SerialNumber -cne 'HyperFluent/Disposable' -or
-    $runtime -cne '6.0.2.47' -or $version -cnotmatch '^\d+\.\d+\.\d+-rc\.[1-9]\d?$' -or
-    !(Test-Path "$PSScriptRoot\Source.txt") -or ![Environment]::Is64BitProcess) {
-    throw 'Requires a disposable Win11 device diagnostic'
+    $runtime -cne '6.0.2.47' -or ![Environment]::Is64BitProcess) {
+    throw 'Requires a disposable Win11 device guest'
 }
+Assert-ControlSource
 
 $driver = 'VirtualFileSystem2'
 $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$driver"

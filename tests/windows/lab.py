@@ -13,6 +13,7 @@ import time
 HERE = Path(__file__).resolve().parent
 DEFAULT_ACCEL = "whpx" if os.name == "nt" else "kvm"
 DEVICE_VFS = ("device-vfs", "device-vfs-cli", "device-vfs-external", "device-vfs-restart")
+CANDIDATE_CONTROLS = ("reentry", "device-vfs-cli", "device-vfs-external")
 
 
 def configure_guest(settings):
@@ -62,11 +63,36 @@ def source_commit():
     ).strip()
 
 
-def write_receipt(target, settings, build, packages, guest_output, startup_recovery=False):
+def package_assets(packages, version):
     assets = []
     for extension in ("msi", "zip"):
-        path = packages / f"HyperFluent-{settings.version}-win-x64.{extension}"
+        path = packages / f"HyperFluent-{version}-win-x64.{extension}"
         assets.append({"name": path.name, "size": path.stat().st_size, "sha256": sha256(path)})
+    return assets
+
+
+def candidate_source(packages, version):
+    commit = os.environ.get("HF_SOURCE_COMMIT", "")
+    run = os.environ.get("HF_SOURCE_RUN_ID", "")
+    attempt = os.environ.get("HF_SOURCE_ATTEMPT", "")
+    tag = os.environ.get("HF_RELEASE_TAG", "")
+    if (os.environ.get("HF_LAB_PHASE") != "candidate" or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or not re.fullmatch(r"[1-9][0-9]*", run) or not re.fullmatch(r"[1-9][0-9]*", attempt)
+            or not re.fullmatch(rf"v{re.escape(version)}-rc\.[1-9][0-9]*", tag)
+            or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip() != commit):
+        raise ValueError("Missing or inconsistent candidate identity")
+    manifest = json.loads((packages / "release-manifest.json").read_text(encoding="utf-8-sig"))
+    if (manifest["schema"] != 2 or manifest["version"] != version or manifest["sourceCommit"] != commit
+            or manifest["sourceRunId"] != run or manifest["sourceAttempt"] != attempt
+            or sorted(manifest["assets"], key=lambda asset: asset["name"]) != package_assets(packages, version)):
+        raise ValueError("Candidate source or assets differ from CI manifest")
+    return f"candidate {tag} commit={commit} run={run} attempt={attempt}", manifest["assets"]
+
+
+def write_receipt(target, settings, build, packages, guest_output, startup_recovery=False, expected_assets=None):
+    assets = package_assets(packages, settings.version)
+    if expected_assets is not None and assets != sorted(expected_assets, key=lambda asset: asset["name"]):
+        raise RuntimeError("Candidate assets changed during the run")
     receipt = {
         "schema": 2,
         "completedAt": int(time.time()),
@@ -291,7 +317,26 @@ def run_oem_control(settings, target, base):
         (target / "disk.qcow2").unlink()
 
 
-def check_vfs(messages, scenario="oem-tm2424"):
+def control_evidence(messages, prefixes, expected, candidate, label):
+    if candidate:
+        boot = ["HF BOOT 26100", f"HF {candidate}"]
+        ordered = boot.copy()
+        for step in expected:
+            ordered.append(step)
+            if isinstance(step, str) and step.startswith("HF reboot before "):
+                ordered.extend(boot)
+        expected = ordered
+        prefixes += ("HF BOOT ", "HF candidate ", "HF diagnostic ")
+    observed = [line for line in messages.splitlines() if line.startswith(prefixes)]
+    if len(observed) != len(expected):
+        raise RuntimeError(f"Incomplete {label} control or unexpected result")
+    for required, line in zip(expected, observed):
+        matches = required.fullmatch(line) if isinstance(required, re.Pattern) else required == line
+        if not matches:
+            raise RuntimeError(f"Unexpected {label} evidence: {line}")
+
+
+def check_vfs(messages, scenario="oem-tm2424", candidate=None):
     signed = "HF ok same signed Xiaomi dokan2.dll 2.1.0.1000"
     positive = [
         "HF VFS installed api=210 driver=400 device=True mounts=null/0",
@@ -335,13 +380,7 @@ def check_vfs(messages, scenario="oem-tm2424"):
         ]
     prefixes = ("HF VFS ", "HF ok VFS ", "HF ok same signed ", "HF reboot before ",
                 "HF OEM control installed ", "HF OEM control uninstalled")
-    observed = [line for line in messages.splitlines() if line.startswith(prefixes)]
-    if len(observed) != len(expected):
-        raise RuntimeError("Incomplete VFS control or unexpected result")
-    for required, line in zip(expected, observed):
-        matches = required.fullmatch(line) if isinstance(required, re.Pattern) else required == line
-        if not matches:
-            raise RuntimeError(f"Unexpected VFS evidence: {line}")
+    control_evidence(messages, prefixes, expected, candidate, "VFS")
 
 
 def run_checks(settings, target, startup_recovery=False):
@@ -356,14 +395,17 @@ def run_checks(settings, target, startup_recovery=False):
             raise ValueError("Local RC requires a diagnostic-only non-update scenario")
     elif not re.fullmatch(version, settings.version):
         raise ValueError("Invalid package version")
-    if settings.scenario in DEVICE_VFS and (
-            not local_rc or settings.base_key != "11-device" or settings.tier != "primary"
-            or not settings.installer or not settings.accept_xiaomi_terms or startup_recovery):
-        raise ValueError("VFS requires a diagnostic-only local Win11 device RC and accepted primary installer")
-    if settings.scenario == "reentry" and (
-            not local_rc or settings.base_key != "11" or settings.tier != "primary"
-            or not settings.installer or not settings.accept_xiaomi_terms):
-        raise ValueError("Reentry requires a diagnostic-only local Win11 RC with the primary installer and accepted terms")
+    candidate = None
+    expected_assets = None
+    if settings.scenario in (*DEVICE_VFS, "reentry"):
+        expected_base = "11" if settings.scenario == "reentry" else "11-device"
+        if (settings.base_key != expected_base or settings.tier != "primary" or not settings.installer
+                or not settings.accept_xiaomi_terms or startup_recovery):
+            raise ValueError(f"Expected {expected_base} and accepted primary installer")
+        if not local_rc:
+            if diagnostic or settings.scenario not in CANDIDATE_CONTROLS:
+                raise ValueError("Expected local RC diagnostic or supported candidate control")
+            candidate, expected_assets = candidate_source(Path(settings.packages), settings.version)
     if startup_recovery:
         if not diagnostic and os.environ.get("HF_LAB_PHASE") != "candidate":
             raise ValueError("Startup recovery requires candidate or diagnostic-only local RC")
@@ -399,6 +441,8 @@ def run_checks(settings, target, startup_recovery=False):
     if settings.scenario in DEVICE_VFS:
         files["DeviceVfs.ps1"] = guest_script("DeviceVfs.ps1", settings)
         files["OemVfs.cs"] = (HERE / "OemVfs.cs").read_bytes()
+    if candidate:
+        files["Candidate.txt"] = candidate.encode("ascii")
     if diagnostic:
         script = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
         if local_rc:
@@ -430,17 +474,17 @@ def run_checks(settings, target, startup_recovery=False):
     if settings.scenario == "coexist":
         files["WebView.zip"] = Path(settings.webview)
     messages = run_overlay(settings, target, base, files)
-    check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery)
+    check_result(messages, settings.scenario, settings.version, build, diagnostic, startup_recovery, candidate)
     if settings.scenario in DEVICE_VFS:
-        check_vfs(messages, settings.scenario)
+        check_vfs(messages, settings.scenario, candidate)
     if not diagnostic:
-        write_receipt(target, settings, build, packages, messages, startup_recovery)
+        write_receipt(target, settings, build, packages, messages, startup_recovery, expected_assets)
     if settings.discard:
         (target / "test.iso").unlink()
         (target / "disk.qcow2").unlink()
 
 
-def check_result(messages, scenario, version, build, diagnostic, startup_recovery):
+def check_result(messages, scenario, version, build, diagnostic, startup_recovery, candidate=None):
     lines = messages.splitlines()
     if scenario in ("oem-netfilter", "oem-tm2424"):
         observed = [line for line in lines if line.startswith(("HF OEM control ", "HF reboot before "))]
@@ -456,9 +500,7 @@ def check_result(messages, scenario, version, build, diagnostic, startup_recover
                     "HF reentry repair protected", "HF reentry repair recovered",
                     "HF reentry removal interrupted", "HF reentry removal resumed",
                     "HF reboot before reentry cleanup check", "HF reentry cleanup verified"]
-        observed = [line for line in lines if line.startswith(("HF reentry ", "HF reboot before reentry "))]
-        if not diagnostic or observed != expected:
-            raise RuntimeError("Incomplete reentry diagnostic")
+        control_evidence(messages, ("HF reentry ", "HF reboot before "), expected, candidate, "reentry")
     if startup_recovery:
         stages = ["baseline", "installed", "deployed"] if scenario == "managed" else [
             "baseline", "official-installed", "installed"]

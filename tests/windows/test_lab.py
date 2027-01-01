@@ -300,7 +300,65 @@ class LabRoles(unittest.TestCase):
             disc.assert_not_called()
             receipt.assert_not_called()
 
-    def test_reentry_requires_local_primary_and_all_fault_boundaries(self):
+    def assert_candidate_control(self, settings, stages):
+        settings.version = "0.6.7"
+        settings.previous = None
+        settings.name = "candidate-" + settings.scenario
+        target = self.base / settings.name
+        target.mkdir()
+        receipt = target / "acceptance-receipt.json"
+        for ext in ("msi", "zip"):
+            (self.base / f"HyperFluent-0.6.7-win-x64.{ext}").write_bytes(ext.encode())
+        commit = "b" * 40
+        tag = "v0.6.7-rc.1"
+        identity = f"candidate {tag} commit={commit} run=123 attempt=1"
+        manifest = {"schema": 2, "version": settings.version, "sourceCommit": commit, "sourceRunId": "123",
+                    "sourceAttempt": "1", "assets": lab.package_assets(self.base, settings.version)}
+        path = self.base / "release-manifest.json"
+        path.write_text(json.dumps(manifest))
+        env = {"HF_LAB_PHASE": "candidate", "HF_SOURCE_COMMIT": commit, "HF_SOURCE_RUN_ID": "123",
+               "HF_SOURCE_ATTEMPT": "1", "HF_RELEASE_TAG": tag}
+        boot = ["HF BOOT 26100", "HF " + identity]
+        trace = boot.copy()
+        for line in stages:
+            trace.append(line)
+            if line.startswith("HF reboot before "):
+                trace.extend(boot)
+        trace.append(f"HF PASS {settings.scenario} 0.6.7 26100")
+        with (patch.dict(lab.os.environ, env), patch.object(lab, "run_overlay") as overlay,
+              patch.object(lab.subprocess, "check_output", return_value=commit)):
+            for key, value in (("HF_LAB_PHASE", "published"), ("HF_SOURCE_COMMIT", "a" * 40),
+                               ("HF_SOURCE_RUN_ID", ""), ("HF_SOURCE_ATTEMPT", "2"), ("HF_RELEASE_TAG", "v0.6.7")):
+                with patch.dict(lab.os.environ, {key: value}), self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            for scenario in ("device-vfs", "device-vfs-restart"):
+                with patch.object(settings, "scenario", scenario), self.assertRaises(ValueError):
+                    lab.run_checks(settings, target)
+            path.write_text(json.dumps(dict(manifest, assets=manifest["assets"][:1])))
+            with self.assertRaises(ValueError):
+                lab.run_checks(settings, target)
+            path.write_text(json.dumps(manifest))
+            overlay.assert_not_called()
+            for broken in (trace[1:], trace[:1] + trace[2:], trace[:-3] + trace[-2:],
+                           trace[:2] + trace[3:4] + trace[2:3] + trace[4:], trace[:-1] + ["HF DIAGNOSTIC PASS"]):
+                overlay.return_value = "\n".join(broken)
+                with self.assertRaises(RuntimeError):
+                    lab.run_checks(settings, target)
+                self.assertFalse(receipt.exists())
+            overlay.return_value = "\n".join(trace)
+            with patch.object(lab, "package_assets", side_effect=[manifest["assets"], []]), self.assertRaises(RuntimeError):
+                lab.run_checks(settings, target)
+            self.assertFalse(receipt.exists())
+            lab.run_checks(settings, target)
+            files = overlay.call_args.args[3]
+            self.assertNotIn("Source.txt", files)
+            self.assertEqual(files["Candidate.txt"], identity.encode())
+            record = json.loads(receipt.read_text())
+            self.assertEqual(record["guest"]["receipt"], trace[-1])
+            self.assertEqual(record["phase"], "candidate")
+            self.assertEqual(record["assets"], manifest["assets"])
+
+    def test_reentry_requires_primary_and_all_fault_boundaries(self):
         settings = guest("11", "reentry")
         self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
         settings.base = settings.packages = self.base
@@ -341,6 +399,7 @@ class LabRoles(unittest.TestCase):
                 if marker.startswith("HF reentry "):
                     self.assertIn("Write-Stage '" + marker[3:] + "'", script)
             receipt.assert_not_called()
+        self.assert_candidate_control(settings, trace[:-1])
 
     def test_oem_netfilter_is_an_isolated_original_only_control(self):
         settings = guest("11", "oem-netfilter")
@@ -452,7 +511,7 @@ class LabRoles(unittest.TestCase):
                     lab.check_result("\n".join(trace[:i] + trace[i+1:]), settings.scenario, "6.0.2.47",
                                      "26100", True, False)
 
-    def test_device_vfs_needs_a_local_device_guest_and_both_controls(self):
+    def test_device_vfs_needs_a_device_guest_and_both_controls(self):
         settings = guest("11", "device-vfs")
         self.assertEqual(settings.base_key, "11-device")
         self.write_base(json.dumps(lab.base_record(settings)), settings.ready)
@@ -521,6 +580,9 @@ class LabRoles(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         lab.check_vfs("\n".join(stages[:i] + stages[i+1:]), scenario)
             receipt.assert_not_called()
+        for scenario, stages in (("device-vfs-cli", cli), ("device-vfs-external", external)):
+            settings.scenario = scenario
+            self.assert_candidate_control(settings, stages)
 
     def test_managed_upgrade_diagnostic_stays_separate(self):
         settings = guest("11", "managed-upgrade")
