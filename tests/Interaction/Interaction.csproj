@@ -12,5 +12,7 @@
     <Compile Include="../../desktop/InstallerFeedback.cs" />
     <Compile Include="../../desktop/PackageTransfer.cs" />
     <Compile Include="../../desktop/UpdateRelease.cs" />
+    <Compile Include="../../desktop/VfsDrivers.cs" />
+    <Compile Include="../../desktop/FileClientState.cs" />
   </ItemGroup>
 </Project>
