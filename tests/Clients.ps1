@@ -50,11 +50,13 @@ Invoke-Clients status registered
     function Get-Process($Name, $ErrorAction) { if ($process) { $process } }
     $process = $package = $null
     Invoke-Clients netfilter-scope exclusive
+    Invoke-Clients vfs-scope exclusive
     $records[$manager].Values.HyperFluentManaged = '0'
     Invoke-Clients netfilter-scope $null
     $records[$manager].Values.HyperFluentManaged = '1'
     $records[$manager].Values.InstallPath = 'C:\Other'
     Invoke-Clients netfilter-scope $null
+    Invoke-Clients vfs-scope $null
     $records[$manager].Values.InstallPath = $env:HF_MANAGED_ROOT
     $process = @{ ProcessName = 'XiaomiPcHost'; Path = 'C:\Other\XiaomiPcHost.exe' }
     Invoke-Clients netfilter-scope $null
@@ -66,6 +68,7 @@ Invoke-Clients status registered
     $official = "$env:ProgramFiles\MI\XiaomiPCManager"
     $records[$official] = $true
     Invoke-Clients netfilter-scope $null
+    Invoke-Clients vfs-scope $null
     $records.Remove($official)
     'PASS netfilter2 external registration, process, package and official installation'
 }

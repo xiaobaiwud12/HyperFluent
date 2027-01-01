@@ -14,6 +14,7 @@ use windows_sys::Win32::System::Services::*;
 mod handoff;
 pub mod lan;
 pub(crate) mod netfilter;
+pub(crate) mod vfs;
 
 const MICONT: (&str, &str) = ("micont_service", r"MiSmartShare\micont_service.exe");
 const HANDOFF: (&str, &str) = ("handoff_service", r"MiSmartShare\handoff\handoff_svc.exe");
@@ -275,6 +276,49 @@ fn service_ownership_requires_the_exact_managed_executable() {
     }
     assert!(INTERCONNECT.iter().all(|name| !protected(name)));
     assert!(protected("MiService") && protected("MiDeviceService"));
+}
+
+fn service_key_time(path: *const u16) -> Result<Option<u64>> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FILETIME};
+    use windows_sys::Win32::System::Registry::*;
+    let mut key = null_mut();
+    let mut time = FILETIME::default();
+    unsafe {
+        let result = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path,
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        );
+        if result == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if result != ERROR_SUCCESS {
+            return Err(Error::from_raw_os_error(result as i32).into());
+        }
+        let result = RegQueryInfoKeyW(
+            key,
+            null_mut(),
+            null_mut(),
+            null(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut time,
+        );
+        RegCloseKey(key);
+        if result != ERROR_SUCCESS {
+            return Err(Error::from_raw_os_error(result as i32).into());
+        }
+    }
+    Ok(Some(
+        (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime),
+    ))
 }
 
 fn connect() -> Result<Handle> {

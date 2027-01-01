@@ -56,13 +56,18 @@ fn run() -> Result<()> {
     if let [command, action, rest @ ..] = args
         && matches!(
             command.as_str(),
-            "pad-drivers" | "cast-drivers" | "camera-drivers"
+            "pad-drivers" | "cast-drivers" | "camera-drivers" | "vfs-drivers"
         )
     {
         let state = match (action.as_str(), rest) {
             ("diagnose", []) if command == "cast-drivers" => {
                 print!("{}", drivers::diagnose(profile)?);
                 return Ok(());
+            }
+            ("status", []) if command == "vfs-drivers" => services::vfs::status(profile)?.into(),
+            ("remove", []) if command == "vfs-drivers" => services::vfs::remove(profile)?.into(),
+            ("install", [path]) if command == "vfs-drivers" => {
+                services::vfs::install(profile, Path::new(path))?.into()
             }
             ("status" | "remove", []) => drivers::run(profile, command, action, None)?,
             ("install", [path]) => drivers::install(profile, command, Path::new(path))?,
@@ -155,7 +160,7 @@ fn run() -> Result<()> {
         }
         [command, path, output, ids @ ..] if command == "stage" => (path, Some((output, ids))),
         _ => bail!(
-            "hyperfluent-core [--runtime <版本>] inspect <exe> | stage <exe> <新目录> <组件...> | deploy <exe> | setup <exe> [--account] [--device-service=TMxxxx] [驱动组...] | setup-drivers <exe> <驱动组...> | deploy-account <exe> | deploy-device <exe> <TMxxxx> | verify <版本目录> | repair-manager <exe> <原文件 SHA256 或 missing> | uninstall-preview <exe> | uninstall <exe> | services <操作> [名称...] | lan status/apply/restore | lan recover <pid> | direct status/enable/remove | (pad-drivers|cast-drivers|camera-drivers) status/install <exe>/remove | clients status/register/remove"
+            "hyperfluent-core [--runtime <版本>] inspect <exe> | stage <exe> <新目录> <组件...> | deploy <exe> | setup <exe> [--account] [--device-service=TMxxxx] [驱动组...] | setup-drivers <exe> <驱动组...> | deploy-account <exe> | deploy-device <exe> <TMxxxx> | verify <版本目录> | repair-manager <exe> <原文件 SHA256 或 missing> | uninstall-preview <exe> | uninstall <exe> | services <操作> [名称...] | lan status/apply/restore | lan recover <pid> | direct status/enable/remove | (pad-drivers|cast-drivers|camera-drivers|vfs-drivers) status/install <exe>/remove | clients status/register/remove"
         ),
     };
     if !groups.is_empty() {

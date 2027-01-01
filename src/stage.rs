@@ -687,6 +687,9 @@ pub fn uninstall(
     if !renamed {
         crate::runtime::verify(profile, &root)
             .context("请先在「检查与修复」中恢复同版本原件，再卸载")?;
+        if full || !apply {
+            crate::services::vfs::cleanup(profile, &root, false)?;
+        }
         crate::services::check_removal(profile, &root)?;
         crate::runtime::check_client_removal(profile)?;
         crate::direct::run(profile, "status")?;
@@ -700,6 +703,7 @@ pub fn uninstall(
         }
     }
     if apply && !full {
+        crate::services::vfs::require_detached(profile, &root)?;
         crate::services::require_detached(&root)?;
     }
     let parent = if apply {
@@ -770,7 +774,8 @@ pub fn uninstall(
         ensure!(!retained.try_exists()?, "保留目录已存在");
         if let Some(entry) = &record {
             crate::progress::next("核对账号和设备服务归属并检查局域网配置还原");
-            pending = crate::services::remove_owned(profile, &root)?;
+            pending |= crate::services::vfs::cleanup(profile, &root, true)? == "pending";
+            pending |= crate::services::remove_owned(profile, &root)?;
             crate::progress::next("移除托管直连规则");
             crate::direct::run(profile, "remove")?;
             crate::progress::next("清理本次部署生成的小米服务日志");

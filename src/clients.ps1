@@ -2,6 +2,11 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = $env:HF_MANAGED_ROOT
 $action = $env:HF_CLIENT_ACTION
+if ($action -eq 'vfs-model') {
+    $board = @(Get-CimInstance Win32_BaseBoard -Property Product)
+    if ($board.Count -eq 1) { $board[0].Product }
+    return
+}
 function Get-DeviceTask($Folder) {
     try { return $Folder.GetTask('XiaomiPCHostTask') }
     catch {
@@ -51,10 +56,10 @@ if ($action -in 'check-device-task','remove-device-task') {
     return
 }
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
-if ($action -eq 'netfilter-scope') {
+if ($action -in 'netfilter-scope','vfs-scope') {
     # The driver is machine-wide. A second client, package or consumer rules out exclusive use.
     if ((Test-Path -LiteralPath "$env:ProgramFiles\MI\XiaomiPCManager") -or
-        (Get-ChildItem -LiteralPath "$env:SystemRoot\System32\DriverStore\FileRepository" -Filter 'netfilter2.inf_*')) {
+        ($action -eq 'netfilter-scope' -and (Get-ChildItem -LiteralPath "$env:SystemRoot\System32\DriverStore\FileRepository" -Filter 'netfilter2.inf_*'))) {
         return
     }
     foreach ($base in $clients, $clients.Replace('SOFTWARE\', 'SOFTWARE\WOW6432Node\')) {
