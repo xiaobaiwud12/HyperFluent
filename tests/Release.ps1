@@ -277,6 +277,10 @@ try {
         }
         $prefix = Get-LabPrefix $manifest $phase $tag $publication
         $cases = @(Get-LabCases $phase)
+        $maintenance = '11-reentry','11-device-vfs-cli','11-device-vfs-external'
+        foreach ($key in $maintenance) {
+            if (($key -cin $cases.key) -ne ($phase -eq 'candidate')) { throw "Wrong maintenance scope: $phase $key" }
+        }
         $upgrades = @($cases | Where-Object upgrade | ForEach-Object key)
         $expectedUpgrades = @(
             '10-lifecycle','10-managed-upgrade','10-takeover-upgrade',
@@ -310,6 +314,10 @@ try {
                 $saved | ConvertTo-Json -Depth 6 | Set-Content "$directory/acceptance-receipt.json"
             }
             $inputs = @(Get-LabInputArguments $test $settings 'previous.msi' 'offline.dll' $baseline)
+            if ($test.key -in $maintenance -and ($test.runtime -cne '6.0.2.47' -or
+                ($inputs -join ' ') -cne '--installer primary.exe --tier primary --accept-xiaomi-terms')) {
+                throw "Wrong maintenance inputs: $($test.key)"
+            }
             if (($inputs -contains '--startup-recovery') -ne $recovery) { throw "Wrong recovery inputs: $phase $($test.key)" }
             if ($test.upgrade) {
                 $expected = switch ($test.key) {
@@ -339,7 +347,7 @@ try {
             $expectedBase = switch ($test.key) {
                 { $_ -in '10-takeover','10-coexist','10-takeover-upgrade' } { '10-oem' }
                 { $_ -in '11-takeover','11-coexist','11-takeover-upgrade' } { '11-oem' }
-                '11-device' { '11-device' }
+                { $_ -in '11-device','11-device-vfs-cli','11-device-vfs-external' } { '11-device' }
                 default { $test.os }
             }
             if ($test.baseKey -cne $expectedBase) { throw "Incorrect base for $($test.key)" }
@@ -367,7 +375,7 @@ try {
             if ($recovery) { $entry.startupRecovery = $receipt.startupRecovery }
             $entry
         }
-        $expectedCount = if ($phase -eq 'candidate') { 21 } else { 7 }
+        $expectedCount = if ($phase -eq 'candidate') { 24 } else { 7 }
         if ($guests.Count -ne $expectedCount) { throw "Wrong matrix size: $phase" }
         $record = @{
             schema=2; status='passed'; sourceCommit=$source; sourceRunId=$run; version=$version
@@ -429,6 +437,16 @@ try {
             $record.guests = $guests
         }
         if ($phase -eq 'candidate') {
+            $record.guests = @($guests | Where-Object { $_.key -notin $maintenance })
+            Reject 'Windows acceptance matrix incomplete' $check
+            $record.guests = $guests
+            foreach ($key in $maintenance) {
+                $guest = $record.guests | Where-Object key -ceq $key
+                $original = $guest.receipt
+                $guest.receipt = $original.Replace('HF PASS ', 'HF DIAGNOSTIC PASS ')
+                Reject "Invalid guest result: $key" $check
+                $guest.receipt = $original
+            }
             foreach ($recoveryKey in '11-managed','11-takeover') {
                 $guest = $record.guests | Where-Object key -ceq $recoveryKey
                 $guest.startupRecovery = $false
@@ -480,9 +498,9 @@ try {
         $options = @{Lab=$lab; Packages=$packages; Manifest="$packages/release-manifest.json"; Baseline=$previous; Tag=$tag; AcceptXiaomiTerms=$true}
         $preRun = { & $runner @options -Phase candidate -BaseKey '11' }
         $verified = @(& $preRun 6>&1 | Where-Object { "$_" -like 'Verified *' })
-        if ($verified.Count -ne 8 -or ($checked -join ',') -cne 'ordinary,6.0.2.47') { throw 'Wrong Win11 pre-run scope' }
+        if ($verified.Count -ne 9 -or ($checked -join ',') -cne 'ordinary,6.0.2.47') { throw 'Wrong Win11 pre-run scope' }
         if (Test-Path "$lab/candidate.json") { throw 'Pre-run wrote an acceptance summary' }
-        Write-Host 'PASS candidate pre-run: 8 verified ordinary Win11 receipts'
+        Write-Host 'PASS candidate pre-run: 9 verified ordinary Win11 receipts'
         Reject 'only available for candidate' { & $runner @options -Phase published -BaseKey '11' }
         Reject 'No candidate cases' { & $runner @options -Phase candidate -BaseKey '11-clean' }
         Reject 'BaseKey' { & $runner @options -Phase candidate -BaseKey '' }

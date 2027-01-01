@@ -5,17 +5,20 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
             if ($os -eq '10') { 'lifecycle' } else { 'lifecycle','update' }
         } else {
             'clean','interrupt','lifecycle','managed','takeover','coexist'
-            if ($os -eq '10') { 'managed-primary' } else { 'device','account','pickers','update' }
+            if ($os -eq '10') { 'managed-primary' } else {
+                'device','account','pickers','update','reentry','device-vfs-cli','device-vfs-external'
+            }
         }
         $cases = @($cases) + @('managed-upgrade','takeover-upgrade')
         foreach ($case in $cases) {
             $key = "$os-$case"
             $scenario = if ($case -eq 'managed-primary') { 'managed' } else { $case }
+            $device = $scenario -in 'device','device-vfs-cli','device-vfs-external'
             $tier = if ($key -eq '10-managed') { 'compatible' }
-                elseif ($scenario -in 'managed','account','device','takeover','coexist','managed-upgrade','takeover-upgrade') { 'primary' }
+                elseif ($device -or $scenario -in 'managed','account','takeover','coexist','managed-upgrade','takeover-upgrade','reentry') { 'primary' }
             [pscustomobject]@{
                 key = $key
-                baseKey = if ($scenario -eq 'device') { "$os-device" }
+                baseKey = if ($device) { "$os-device" }
                     elseif ($scenario -in 'takeover','takeover-upgrade','coexist') { "$os-oem" } else { $os }
                 phase = $Phase
                 os = $os

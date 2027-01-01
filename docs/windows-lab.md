@@ -41,7 +41,7 @@
 |---|---|---|---|
 | `10`、`11` | 其余普通场景 | `QEMU / HF-Board`，无网卡 | `HyperFluentDisposable` |
 | `10-oem`、`11-oem` | 同一系统的 `takeover`、`takeover-upgrade`、`coexist` 共用 | `Xiaomi / TM2420`，受限 e1000 | `HyperFluentDisposable` |
-| `11-device` | `device` | `Xiaomi / TM2420`，受限 e1000 | `HyperFluent/Disposable` |
+| `11-device` | `device`、`device-vfs-cli`、`device-vfs-external` | `Xiaomi / TM2420`，受限 e1000 | `HyperFluent/Disposable` |
 
 独立复验记录授权、OS 完整版本、WebView2 版本、前台遮挡、宿主归属与模块回读。
 
@@ -57,7 +57,7 @@ $Lab = (Get-Item -LiteralPath $env:HF_WINDOWS_LAB).FullName
 
 | 阶段 | 必需场景与证据 |
 |---|---|
-| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win10 增加 `10-managed-primary`，Win11 另跑 `device`、`account`、`pickers`、`update`，两系统各加独立、接管直升，共 21 例（9 + 12） |
+| `candidate` | 两版原包合同。Win10 和 Win11 各跑 `clean`、`interrupt`、`lifecycle`、`managed`、`takeover`、`coexist`。Win10 增加 `10-managed-primary`，Win11 另跑 `device`、`account`、`pickers`、`update`、`reentry`、`device-vfs-cli`、`device-vfs-external`，两系统各加独立、接管直升，共 24 例（9 + 15） |
 | `published` | 公开取回同一对资产，校验发布身份、摘要和稳定渠道。Win10、Win11 各跑 `lifecycle`，Win11 加 `update`，两系统还须复跑独立、接管直升并重新检查主维护原包，共 7 例。`lifecycle` 实装基线 MSI 再升级、重启和卸载。`update` 在来宾中以本地传输夹具驱动 WinUI，验证 ZIP、MSI 与偏好保留 |
 
 Win10 的两个独立部署用例从同一张 `10` 普通盘分别新建覆盖层，均使用 `--scenario managed`。`10-managed` 使用 `--tier compatible`（6.0.0.39）和 `--redist`，先验证缺少 VC++ 时无半部署。`10-managed-primary` 使用 `--tier primary`（6.0.2.47），直接验证原包自带的运行库。其他原包场景也采用主维护版。每份收据须匹配用例名、原包版本和同一冻结构建的两份资产。
@@ -81,7 +81,9 @@ $baseline = Get-UpgradeBaseline $repo '0.6.4'
     -Manifest $manifest -Baseline $baseline -Tag $tag -AcceptXiaomiTerms
 ```
 
-`11` 只预检 Win11 普通盘，核对本组原包并运行 8 例，含原版 0.6.3 直升。预跑仅保存原目录下的单例收据，不写汇总或发行环境变量，不触发发布。所有盘就绪后由发行负责人执行总入口，重新预检五个角色、核验双原包和每份收据，补跑缺项。候选仍须集齐 21 例，公开复验另需 7 例。
+`11` 只预检 Win11 普通盘，核对本组原包并运行 9 例。其中 `reentry` 验证解包中断重入、缺件修复保护、卸载中断续办及重启清理。预跑仅保存原目录下的单例收据。发行负责人执行总入口时重新预检五个角色、核验双原包和每份收据，补跑缺项。候选须集齐 24 例，公开复验另需 7 例。
+
+`11-device` 的两个 VFS 用例各开独立差分盘。`device-vfs-cli` 使用产品命令安装驱动，验证挂载期间拒绝移除与卸载预检、内存文件读写、释放、注销重启、重新安装及完整卸载。`device-vfs-external` 验证预存同版映像和已有登记均受保护，完整卸载重启后外部驱动仍运行。真实手机授权与远程文件读写另做双端验证。本地 RC 的 `HF DIAGNOSTIC PASS` 仅作诊断，候选收据须来自冻结 CI 资产。
 
 ### 失效与恢复
 
