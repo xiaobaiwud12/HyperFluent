@@ -29,6 +29,9 @@ fn main() {
 fn run() -> Result<()> {
     let argv: Vec<_> = env::args().skip(1).collect();
     let mut args = argv.as_slice();
+    if matches!(args, [command] if command == "--handoff-recovery-service") {
+        return services::handoff::dispatch();
+    }
     if let [flag, id, rest @ ..] = args
         && flag == "--progress"
     {

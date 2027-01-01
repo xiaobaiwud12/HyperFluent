@@ -563,31 +563,32 @@ $guard = [Diagnostics.Process]::Start($probe)
 $reason = $guard.StandardError.ReadToEndAsync()
 Require ($guard.WaitForExit(60000) -and $guard.ExitCode -eq 1 -and $reason.Result.Contains('启动未满 3 分钟') -and
     !$oldWorker.HasExited) 'premature repair rejected and worker preserved'
-$desktop = Start-Process $exe -PassThru
-$view = Deployment-View (App-Window $desktop)
+$helper = Get-CimInstance Win32_Service -Filter "Name='HyperFluentHandoffRecovery'"
+Require ($helper.StartMode -eq 'Manual' -and $helper.State -eq 'Stopped') 'demand recovery service idle'
+$task = 'HyperFluentLimitedHandoff'
+$action = New-ScheduledTaskAction -Execute $exe -Argument '--background'
+try {
+    Register-ScheduledTask -TaskName $task -User ([Environment]::UserName) -RunLevel Limited -Action $action | Out-Null
+    Start-ScheduledTask -TaskName $task
+    $desktop = Wait-For 'limited background desktop' { Get-Process HyperFluent.Desktop -ErrorAction SilentlyContinue }
+} finally {
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+}
 Wait-For 'automatic service wait' { (Startup-Events) -contains '29/1' } | Out-Null
-Require (!(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'foreground defers host while SCM pending'
+Require (!(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'background defers host while SCM pending'
 Write-Stage 'waiting for real 180s deadline'
 Wait-For 'service timeout diagnostic' {
     Dismiss-XiaomiFirewall
     (Startup-Events) -contains '29/5'
 } 215 | Out-Null
-Require (!$oldWorker.HasExited -and !(Get-Process MiSmartShareHost -ErrorAction SilentlyContinue)) 'timeout did not kill or launch anything'
-Wait-For 'repair on home' { (Find-Control $view SetupAction).Current.Name -eq '修复应用接力' } | Out-Null
-Invoke-Control $view SetupAction
-Invoke-Control $view '检查并修复' -ByName
-Write-Stage 'confirmed repair via real WinUI'
 Wait-For 'repair result' {
     Dismiss-XiaomiFirewall
     $trace = @(Startup-Events)
-    if ($trace -contains '31/3') {
-        $texts = $view.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-            [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } |
-            Where-Object { $_ -match '退出码|未完成|失败' }
-        Write-Stage ('repair failure UTF8base64=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($texts -join ' '))))
-        throw 'repair failed'
+    if ($trace -contains '33/3') {
+        $state = Get-CimInstance Win32_Service -Filter "Name='HyperFluentHandoffRecovery'"
+        throw "repair failed: $trace service=$($state.State) exit=$($state.ExitCode)"
     }
-    $trace -contains '31/2'
+    $trace -contains '33/2'
 } 135 | Out-Null
 Write-Stage "repair trace $((Startup-Events) -join ',')"
 $after = Get-CimInstance Win32_Service | Where-Object Name -in $serviceNames
@@ -598,6 +599,13 @@ Require (($after | Where-Object Name -eq 'micont_service').ProcessId -eq $micont
     (Core @('lan','status')).state -eq 'applied') 'micont PID and LAN policy retained'
 try {
     Assert-Listening $desktop $managed
+    $desktop.Refresh()
+    $trace = @(Startup-Events)
+    Require ($desktop.MainWindowHandle -eq [IntPtr]::Zero -and $trace -contains '24/1' -and
+        @($trace -eq '33/1').Count -eq 1 -and $trace -notcontains '31/1' -and $trace -notcontains '28/2' -and
+        (Get-Service HyperFluentHandoffRecovery).Status -eq 'Stopped') 'silent recovery once under limited login'
+    Invoke-LimitedLoginProcess -Executable $exe -Lab $lab
+    $view = Deployment-View (App-Window $desktop)
     Wait-For 'recovered dashboard' { Find-Control $view '独立互联已启动，正在监听设备和传输请求。' -ByName } | Out-Null
 } finally {
     Write-Stage "managed trace $((Startup-Events) -join ',')"

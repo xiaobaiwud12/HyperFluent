@@ -10,6 +10,57 @@ use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::core::w;
+
+const RECOVERY: *const u16 = w!("HyperFluentHandoffRecovery");
+
+pub(crate) fn dispatch() -> Result<()> {
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: RECOVERY.cast_mut(),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW::default(),
+    ];
+    check(unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) })
+}
+
+unsafe extern "system" fn control(_: u32) {}
+
+unsafe extern "system" fn service_main(count: u32, _: *mut *mut u16) {
+    let handle = unsafe { RegisterServiceCtrlHandlerW(RECOVERY, Some(control)) };
+    if handle.is_null() {
+        return;
+    }
+    let mut status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: SERVICE_RUNNING,
+        ..Default::default()
+    };
+    if unsafe { SetServiceStatus(handle, &status) } == 0 {
+        return;
+    }
+    // SCM supplies the service name. Never accept a path, PID or DLL approval
+    // from the requesting desktop.
+    if count != 1 || recover_automatic().is_err() {
+        status.dwWin32ExitCode = windows_sys::Win32::Foundation::ERROR_INVALID_STATE;
+    }
+    status.dwCurrentState = SERVICE_STOPPED;
+    unsafe { SetServiceStatus(handle, &status) };
+}
+
+fn recover_automatic() -> Result<()> {
+    let service = connect()?.open(HANDOFF.0, 0)?.context("应用接力未注册")?;
+    let current = service.process_status()?;
+    ensure!(pending(&current, current.dwProcessId), "应用接力未挂起");
+    for &profile in crate::adapter::PROFILES.iter() {
+        let root = runtime::managed(profile)?;
+        if service.owned_start_type(&root.join(HANDOFF.1))? == Some(SERVICE_AUTO_START) {
+            return repair_checked(profile, current.dwProcessId, None, true);
+        }
+    }
+    anyhow::bail!("没有自动启动的托管应用接力服务")
+}
 
 pub(super) fn pending(status: &SERVICE_STATUS_PROCESS, pid: u32) -> bool {
     pid != 0
@@ -102,6 +153,10 @@ fn restart(service: &Handle, path: &Path, pid: u32) -> Result<()> {
 }
 
 pub(super) fn repair(profile: Profile, pid: u32, confirmed: Option<&str>) -> Result<()> {
+    repair_checked(profile, pid, confirmed, false)
+}
+
+fn repair_checked(profile: Profile, pid: u32, confirmed: Option<&str>, automatic: bool) -> Result<()> {
     let root = runtime::managed(profile)?;
     let _lock = lan::lock(&root)?;
     lan::require_recoverable(&root)?;
@@ -120,12 +175,11 @@ pub(super) fn repair(profile: Profile, pid: u32, confirmed: Option<&str>) -> Res
     let _micont_file = trust::open_verified(&micont_path)?;
     let _handoff_file = trust::open_verified(&path)?;
     let check_services = || -> Result<u32> {
+        let start = service.owned_start_type(&path)?;
         ensure!(
             micont.owned_start_type(&micont_path)?.is_some()
-                && matches!(
-                    service.owned_start_type(&path)?,
-                    Some(SERVICE_AUTO_START | SERVICE_DEMAND_START)
-                ),
+                && (start == Some(SERVICE_AUTO_START)
+                    || (!automatic && start == Some(SERVICE_DEMAND_START))),
             "服务已禁用或属于其他安装"
         );
         lan::running_pid(&micont).context("请等待互联服务运行后再修复应用接力")

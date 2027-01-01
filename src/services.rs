@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::Services::*;
 
-mod handoff;
+pub(crate) mod handoff;
 pub mod lan;
 pub(crate) mod netfilter;
 pub(crate) mod vfs;

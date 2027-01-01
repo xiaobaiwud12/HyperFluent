@@ -19,6 +19,8 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer changes = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly DispatcherTimer loginWait = new() { Interval = TimeSpan.FromSeconds(2) };
     private long loginDeadline;
+    private uint? waitingHandoff;
+    private long handoffDeadline;
     private JsonElement? liveDevices;
     private JsonElement? liveConnections;
     private JsonElement? livePins;
@@ -587,6 +589,15 @@ public sealed partial class MainWindow
         }
     }
 
+    private void ObserveHandoff()
+    {
+        uint? automatic = InstalledApp && !manager.UsesModifiedManager && manager.MipcLanRecord == null &&
+            manager.StartupModes.GetValueOrDefault("handoff_service") == 2 ? manager.PendingHandoffPid : null;
+        if (waitingHandoff == automatic) return;
+        waitingHandoff = automatic;
+        handoffDeadline = Environment.TickCount64 + 180_000;
+    }
+
     private async void CheckLoginServices(object? sender, object args)
     {
         if (ExitPending || Busy.IsActive) return;
@@ -599,7 +610,8 @@ public sealed partial class MainWindow
         bool waiting = false;
         await Execute(async () =>
         {
-            if (Environment.TickCount64 < loginDeadline && manager.AwaitingAutomaticServices()
+            if ((Environment.TickCount64 < loginDeadline || (waitingHandoff != null && Environment.TickCount64 < handoffDeadline))
+                && manager.AwaitingAutomaticServices()
                 && !manager.AutomaticServicesChanged())
             {
                 waiting = true;
@@ -607,15 +619,28 @@ public sealed partial class MainWindow
             }
             await manager.RefreshServicesAsync();
             if (ExitPending) return;
+            ObserveHandoff();
             if (manager.AwaitingAutomaticServices())
             {
-                if (Environment.TickCount64 < loginDeadline)
+                bool recover = waitingHandoff != null && ManagerRuntime.Interconnect.All(name =>
+                    name == "handoff_service" || manager.Services[name] == "running");
+                if (Environment.TickCount64 < loginDeadline || (recover && Environment.TickCount64 < handoffDeadline))
                 {
                     UpdateDashboard();
                     waiting = true;
                     return;
                 }
                 DiagnosticHistory.Record(DiagnosticStep.ServiceWait, DiagnosticResult.Timeout);
+                if (recover)
+                {
+                    await manager.RecoverAutomaticHandoffAsync();
+                    ThrowIfExiting();
+                    if (ServicesReady)
+                    {
+                        await StartLoginShare(retryHost: true);
+                        return;
+                    }
+                }
                 throw new TimeoutException(manager.PendingHandoffPid != null
                     ? "应用接力仍在启动，请在「组件 → 系统服务」中选择「修复应用接力」。"
                     : "等待互联服务启动超时，请在「组件」中检查服务状态。");

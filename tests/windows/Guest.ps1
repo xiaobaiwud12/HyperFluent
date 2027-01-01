@@ -62,6 +62,7 @@ function Install-Msi([string]$Name, [string]$Action = '/i', [int[]]$Expected = @
     $script:msiCode = $process.ExitCode
 }
 function Assert-Clean {
+    Require (!(Get-Service HyperFluentHandoffRecovery -ErrorAction SilentlyContinue)) 'recovery service absent'
     Require (!(Test-Path $exe) -and !(Test-Path $link) -and !(Test-Path $prefs)) 'app shortcuts and preferences absent'
     $uninstallRoots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
     $registration = foreach ($root in $uninstallRoots) {

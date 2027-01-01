@@ -134,6 +134,7 @@ public sealed partial class MainWindow : Window
             {
                 DiagnosticHistory.Record(DiagnosticStep.ServiceWait, DiagnosticResult.Started);
                 loginDeadline = Environment.TickCount64 + 180_000;
+                ObserveHandoff();
                 loginWait.Start();
             }
             else await StartLoginShare(retryHost: startup);
@@ -439,6 +440,7 @@ public sealed partial class MainWindow : Window
         RemoveServices.IsEnabled = manager.LanServices.Count == 0;
         Summary.Text = recovery ? "请在「检查与修复」中核对运行时文件。若修改过 XiaomiPCManager.dll，可在这里确认或还原。" :
             !manager.Ready ? "先导入小米电脑管家运行时，再与附近设备互传文件。" :
+            loginWait.IsEnabled && waitingHandoff != null ? "正在等待应用接力启动，持续 3 分钟后检查进度。" :
             loginWait.IsEnabled ? "正在等待 Windows 启动互联服务，最长 3 分钟。" :
             manager.ManagedRuntime && manager.PendingHandoffPid != null ? "应用接力正在启动。如果持续超过 3 分钟，可检查并修复。" :
             needsServices ? $"互联服务已运行 {ManagedInterconnect("running").Length} / {ManagerRuntime.Interconnect.Length} 项。启用其余服务需要管理员权限。" :

@@ -389,6 +389,31 @@ internal sealed class ManagerRuntime
             throw new InvalidOperationException("局域网服务配置与预期不符，请重新检查。");
     }
 
+    internal Task RecoverAutomaticHandoffAsync() =>
+        DiagnosticHistory.Track(DiagnosticStep.AutoHandoff, async () =>
+        {
+            try
+            {
+                await Task.Run(() =>
+                {
+                    using var recovery = new System.ServiceProcess.ServiceController("HyperFluentHandoffRecovery");
+                    recovery.Start();
+                    recovery.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(110));
+                });
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or System.ServiceProcess.TimeoutException)
+            {
+                throw new InvalidOperationException("应用接力自动检查未完成，请在「组件 → 系统服务」检查应用接力。", error);
+            }
+            finally
+            {
+                await RefreshServicesAsync();
+            }
+            if (Services["handoff_service"] != "running")
+                throw new InvalidOperationException("应用接力未自动恢复，请在「组件 → 系统服务」检查启动进度并手动修复。");
+            return DiagnosticResult.Completed;
+        }, result => result);
+
     internal async Task RepairHandoffAsync(uint pid)
     {
         if (!ManagedRuntime || Running("XiaomiPCManager") || Running(ShareHost))

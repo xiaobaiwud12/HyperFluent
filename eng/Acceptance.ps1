@@ -12,10 +12,9 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase, [str
         $cases = @($cases) + @('managed-upgrade','takeover-upgrade')
         foreach ($case in $cases) {
             $key = "$os-$case"
-            # The 0.6.8 follow-up to RC 0.6.7 only reruns the affected MSI
-            # launch path and checks the public assets via the update client.
+            # 0.6.8 targets silent recovery and the MSI finish launch.
             if ($Version -ceq '0.6.8') {
-                if ($Phase -eq 'candidate' -and $key -ne '11-takeover-upgrade') { continue }
+                if ($Phase -eq 'candidate' -and $key -notin '11-managed','11-takeover-upgrade') { continue }
                 if ($Phase -eq 'published' -and $key -ne '11-update') { continue }
             }
             $scenario = if ($case -eq 'managed-primary') { 'managed' } else { $case }

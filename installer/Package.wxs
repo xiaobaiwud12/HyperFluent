@@ -40,8 +40,19 @@
           </Shortcut>
         </File>
       </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Id="RecoveryCore" Source="$(var.PublishDir)\hyperfluent-core.exe" KeyPath="yes" />
+        <ServiceInstall Name="HyperFluentHandoffRecovery" DisplayName="HyperFluent 应用接力恢复"
+                        Description="仅在独立部署的应用接力长时间无响应时按需核对并恢复。"
+                        Type="ownProcess" Start="demand" ErrorControl="normal" Arguments="--handoff-recovery-service">
+          <!-- Interactive users can only query status and request a start. -->
+          <PermissionEx Sddl="D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x14;;;IU)" />
+        </ServiceInstall>
+        <ServiceControl Name="HyperFluentHandoffRecovery" Remove="uninstall" Stop="both" Wait="yes" />
+      </Component>
       <Files Directory="INSTALLFOLDER" Include="$(var.PublishDir)\**">
         <Exclude Files="$(var.PublishDir)\HyperFluent.Desktop.exe" />
+        <Exclude Files="$(var.PublishDir)\hyperfluent-core.exe" />
       </Files>
     </Feature>
     <ui:WixUI Id="WixUI_Minimal" />
