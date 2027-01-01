@@ -123,6 +123,8 @@ function Install-AndLaunchUpgrade($Previous, [string]$Baseline) {
 }
 
 function Close-DeploymentDesktop($Desktop) {
+    # Get-Process does not retain a handle for a desktop launched by MSI or a task.
+    $null = $Desktop.Handle
     $closed = $Desktop.CloseMainWindow()
     $exited = $closed -and $Desktop.WaitForExit(20000)
     if (!$exited -or $Desktop.ExitCode -ne 0) {

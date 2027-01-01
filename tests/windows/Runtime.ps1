@@ -9,7 +9,7 @@ $core = Join-Path (Split-Path $exe) 'hyperfluent-core.exe'
 $serviceNames = 'MAFSvr','XiaomiService','micont_service','DistributedService','handoff_service','dist_service'
 $clients = 'HKLM:\SOFTWARE\Timi Personal Computing\Update\Clients'
 $startupRecoveryPath = Join-Path $PSScriptRoot 'StartupRecovery.ps1'
-$startupRecovery = Test-Path -LiteralPath $startupRecoveryPath
+$startupRecovery = $scenario -in 'managed','takeover' -and (Test-Path -LiteralPath $startupRecoveryPath)
 if ($startupRecovery) { . $startupRecoveryPath -StartupHelpersOnly }
 
 function Get-StartupPhase([string]$Stage) {
