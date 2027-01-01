@@ -413,6 +413,7 @@ public sealed partial class MainWindow : Window
         RemoveRuntime.Visibility = manager.ManagedRuntime ? Visibility.Visible : Visibility.Collapsed;
         DirectPanel.Visibility = RemoveRuntime.Visibility;
         PadDriversPanel.Visibility = CastDriversPanel.Visibility = CameraDriversPanel.Visibility = RemoveRuntime.Visibility;
+        VfsDriversPanel.Visibility = CanManageVfs && vfsState != "unsupported" ? Visibility.Visible : Visibility.Collapsed;
         Versions.Text = $"HyperFluent  {UpdateRelease.CurrentVersion}\n小米电脑管家  {(manager.Ready ? ManagerRuntime.Version : "未连接")}\n适配层  {(manager.Ready ? manager.Adapter : "未加载")}";
         ProcessRows.Children.Clear();
         var processes = new[] { ("主客户端", "XiaomiPCManager"), ("业务宿主", "XiaomiHost"),
@@ -674,6 +675,37 @@ public sealed partial class MainWindow : Window
         if (requested.HasValue && state != (requested.Value ? "enabled" : "missing"))
             throw new InvalidOperationException("直连规则未达到预期状态。");
     });
+    private bool CanManageVfs => !localView && !Configuring && ConfiguredMode == StandaloneMode &&
+        manager.ManagedRuntime && !ManagerRuntime.HasOfficialClient && ManagerRuntime.Version == "6.0.2.47";
+
+    private async void ManageVfsDrivers(object sender, RoutedEventArgs args) =>
+        await Execute(() => UpdateVfsDrivers(ReferenceEquals(sender, VfsRemove)));
+
+    private void DisplayVfsState(string? state)
+    {
+        vfsState = state;
+        VfsRemove.Visibility = state == "partial" ? Visibility.Visible : Visibility.Collapsed;
+        VfsDriversHint.Visibility = state == null ? Visibility.Collapsed : Visibility.Visible;
+        VfsDriversHint.Text = state switch
+        {
+            null or "unsupported" => "",
+            "missing" => "未安装。可从当前版本的原始管家安装包中提取。",
+            "installed" => "已安装。移除前请先关闭正在访问的手机文件。",
+            "external" => "检测到外部驱动或无法确认归属。已保留现有驱动，请通过原安装程序管理。",
+            "partial" => "已登记的驱动未运行。可选择原始管家安装包核对并启用。",
+            "pending" => "请保存工作并重启电脑，再重新检查驱动状态。",
+            _ => throw new InvalidDataException("无法识别手机文件访问驱动状态。")
+        };
+        VfsDriversAction.Content = state switch
+        {
+            null => "检查驱动",
+            "missing" => "安装驱动",
+            "partial" => "核对并启用",
+            "installed" => "移除驱动",
+            _ => "重新检查"
+        };
+    }
+
     private async void ManagePadDrivers(object sender, RoutedEventArgs args) => await Execute(() =>
         UpdatePadDrivers((Button)sender, ((Button)sender).Tag as bool?));
 
@@ -822,6 +854,7 @@ public sealed partial class MainWindow : Window
         CameraDriversAction.Tag = null;
         CameraDriversAction.Content = "检查摄像头驱动";
         CameraDriversHint.Text = "检查摄像头协同使用的小米虚拟摄像头驱动包。";
+        DisplayVfsState(null);
         if (HardwareRows.Visibility != Visibility.Visible) await manager.ConnectAsync();
         if (!loadPending) await LoadPage();
     });
