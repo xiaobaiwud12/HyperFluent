@@ -277,6 +277,12 @@ try {
         }
         $prefix = Get-LabPrefix $manifest $phase $tag $publication
         $cases = @(Get-LabCases $phase)
+        $focused = @(Get-LabCases $phase '0.6.8')
+        $expectedKey = if ($phase -eq 'candidate') { '11-takeover-upgrade' } else { '11-update' }
+        if ($focused.Count -ne 1 -or $focused[0].key -cne $expectedKey -or !$focused[0].upgrade -or
+            @(Get-LabCases $phase '0.6.9').Count -ne $cases.Count) {
+            throw "Wrong 0.6.8 upgrade scope: $phase"
+        }
         $maintenance = '11-reentry','11-device-vfs-cli','11-device-vfs-external'
         foreach ($key in $maintenance) {
             if (($key -cin $cases.key) -ne ($phase -eq 'candidate')) { throw "Wrong maintenance scope: $phase $key" }

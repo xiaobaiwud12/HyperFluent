@@ -17,7 +17,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/Acceptance.ps1"
 $preRun = $PSCmdlet.ParameterSetName -eq 'PreRun'
-$cases = @(Get-LabCases $Phase)
+$build = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
+$cases = @(Get-LabCases $Phase $build.version)
 if ($preRun) {
     if ($Phase -cne 'candidate') { throw 'BaseKey is only available for candidate pre-runs' }
     $cases = @($cases | Where-Object baseKey -ceq $BaseKey)
@@ -27,7 +28,6 @@ if ($preRun) {
 }
 $root = (Get-Item -LiteralPath $Lab).FullName
 $packagesPath = (Get-Item -LiteralPath $Packages).FullName
-$build = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 $commit = git -C "$PSScriptRoot/.." rev-parse HEAD
 & "$PSScriptRoot/Verify-ReleaseAssets.ps1" $packagesPath $Manifest $build.version $build.sourceRunId $commit $build.sourceAttempt
 if (!$AcceptXiaomiTerms) { throw 'Review the Xiaomi terms before running the official installer in the guest' }
@@ -51,7 +51,9 @@ try {
     $inputsByVersion = $settings.installers
     $upstream = @()
     foreach ($profile in Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json) {
-        if ($profile.version -cnotin $cases.runtime) { continue }
+        if ($preRun) {
+            if ($profile.version -cnotin $cases.runtime) { continue }
+        } elseif ($Phase -eq 'published' -and $profile.tier -ne 'primary') { continue }
         pwsh -NoProfile -File "$PSScriptRoot/Check-Upstream.ps1" -Installer $inputsByVersion.($profile.version) -Version $profile.version
         $upstream += $profile.version
     }

@@ -1,4 +1,4 @@
-function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
+function Get-LabCases([ValidateSet('candidate','published')][string]$Phase, [string]$Version) {
     $catalog = Get-Content "$PSScriptRoot/../compatibility/runtimes.json" -Raw | ConvertFrom-Json
     foreach ($os in '10','11') {
         $cases = if ($Phase -eq 'published') {
@@ -12,6 +12,12 @@ function Get-LabCases([ValidateSet('candidate','published')][string]$Phase) {
         $cases = @($cases) + @('managed-upgrade','takeover-upgrade')
         foreach ($case in $cases) {
             $key = "$os-$case"
+            # The 0.6.8 follow-up to RC 0.6.7 only reruns the affected MSI
+            # launch path and checks the public assets via the update client.
+            if ($Version -ceq '0.6.8') {
+                if ($Phase -eq 'candidate' -and $key -ne '11-takeover-upgrade') { continue }
+                if ($Phase -eq 'published' -and $key -ne '11-update') { continue }
+            }
             $scenario = if ($case -eq 'managed-primary') { 'managed' } else { $case }
             $device = $scenario -in 'device','device-vfs-cli','device-vfs-external'
             $tier = if ($key -eq '10-managed') { 'compatible' }
@@ -184,7 +190,7 @@ function Assert-Acceptance($Record, $Manifest, [ValidateSet('candidate','publish
         return
     }
     $prefix = Get-LabPrefix $Manifest $Phase $Tag $Verification
-    $matrix = @(Get-LabCases $Phase)
+    $matrix = @(Get-LabCases $Phase $Manifest.version)
     if ($Record.guests.Count -ne $matrix.Count) { throw 'Windows acceptance matrix incomplete' }
     foreach ($test in $matrix) {
         $guest = @($Record.guests | Where-Object key -ceq $test.key)
