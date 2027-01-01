@@ -678,8 +678,12 @@ public sealed partial class MainWindow : Window
     private bool CanManageVfs => !localView && !Configuring && ConfiguredMode == StandaloneMode &&
         manager.ManagedRuntime && !ManagerRuntime.HasOfficialClient && ManagerRuntime.Version == "6.0.2.47";
 
-    private async void ManageVfsDrivers(object sender, RoutedEventArgs args) =>
-        await Execute(() => UpdateVfsDrivers(ReferenceEquals(sender, VfsRemove)));
+    private async void ManageVfsDrivers(object sender, RoutedEventArgs args) => await Execute(async () =>
+    {
+        await UpdateVfsDrivers(ReferenceEquals(sender, VfsRemove));
+        if (vfsState == "unsupported")
+            Show("当前机型不在此版本小米电脑管家的手机文件访问驱动支持列表中。", InfoBarSeverity.Informational);
+    });
 
     private void DisplayVfsState(string? state)
     {
