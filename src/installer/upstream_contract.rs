@@ -8,12 +8,7 @@ use serde_json::json;
 use std::fs::{self, File};
 use std::path::Path;
 
-const DISTFILE_28: &[&str] = &[
-    "TM2205", "TM2209", "TM2211", "TM2301", "TM2303", "TM2305", "TM2307", "TM2309", "TM2401",
-    "TM2403", "TM2409", "TM2411", "TM2413", "TM2415", "TM2417", "TM2419", "TM2420", "TM2421",
-    "TM2422", "TM2423", "TM2424", "TM2425", "TM2426", "TM2427", "TM2428", "TM2429", "TM2430",
-    "TM2431",
-];
+use crate::services::vfs::DISTFILE_28;
 const DISTFILE_27: &[&str] = &[
     "TM2205", "TM2209", "TM2211", "TM2301", "TM2303", "TM2305", "TM2307", "TM2309", "TM2401",
     "TM2403", "TM2409", "TM2411", "TM2413", "TM2415", "TM2417", "TM2419", "TM2420", "TM2421",

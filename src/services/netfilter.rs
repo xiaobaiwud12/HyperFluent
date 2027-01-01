@@ -6,12 +6,10 @@ use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SUCCESS, FILETIME,
-};
+use std::ptr::null_mut;
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SERVICE_MARKED_FOR_DELETE};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ};
-use windows_sys::Win32::System::{Registry::*, Services::*};
+use windows_sys::Win32::System::Services::*;
 
 const NAME: &str = "netfilter2";
 const VERSION: &str = "6.0.2.47";
@@ -35,44 +33,7 @@ fn system_driver() -> Result<PathBuf> {
 
 // A replacement registration can point at the very same system file.
 fn key_time() -> Result<Option<u64>> {
-    let mut key = null_mut();
-    let mut time = FILETIME::default();
-    unsafe {
-        let result = RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            windows_sys::w!("SYSTEM\\CurrentControlSet\\Services\\netfilter2"),
-            0,
-            KEY_QUERY_VALUE,
-            &mut key,
-        );
-        if result == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        if result != ERROR_SUCCESS {
-            return Err(Error::from_raw_os_error(result as i32).into());
-        }
-        let result = RegQueryInfoKeyW(
-            key,
-            null_mut(),
-            null_mut(),
-            null(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            &mut time,
-        );
-        RegCloseKey(key);
-        if result != ERROR_SUCCESS {
-            return Err(Error::from_raw_os_error(result as i32).into());
-        }
-    }
-    Ok(Some(
-        (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime),
-    ))
+    super::service_key_time(windows_sys::w!("SYSTEM\\CurrentControlSet\\Services\\netfilter2"))
 }
 
 fn exclusive(profile: Profile, root: &Path) -> Result<bool> {

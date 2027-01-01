@@ -27,7 +27,6 @@ pub struct Archive {
 }
 
 pub struct Installer {
-    #[cfg(test)]
     pub actions: serde_json::Value,
     pub manifest: Manifest,
     pub archives: BTreeMap<String, Archive>,
@@ -105,7 +104,6 @@ fn parse_ts(input: &mut (impl Read + Seek)) -> Result<Installer> {
     ensure!(read_bytes::<4>(input)? == *b"TS\0\0", "不支持的安装包格式");
     let count = read_number(input)?;
     let mut manifest = None;
-    #[cfg(test)]
     let mut actions = serde_json::Value::Null;
     let mut archives = BTreeMap::new();
     for index in 0..count {
@@ -123,10 +121,7 @@ fn parse_ts(input: &mut (impl Read + Seek)) -> Result<Installer> {
             let mut bytes = Vec::new();
             input.take(size).read_to_end(&mut bytes)?;
             manifest = Some(serde_json::from_slice::<Manifest>(&bytes).context("清单格式错误")?);
-            #[cfg(test)]
-            {
-                actions = serde_json::from_slice(&bytes)?;
-            }
+            actions = serde_json::from_slice(&bytes)?;
         } else {
             ensure!(kind == 2 && !name.is_empty(), "未知归档记录 {index}");
             ensure!(
@@ -156,7 +151,6 @@ fn parse_ts(input: &mut (impl Read + Seek)) -> Result<Installer> {
     Ok(Installer {
         manifest,
         archives,
-        #[cfg(test)]
         actions,
     })
 }
